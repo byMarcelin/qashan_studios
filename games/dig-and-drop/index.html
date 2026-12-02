@@ -1,0 +1,1259 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dig &amp; Drop</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #090c12;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: none;
+  }
+</style>
+<canvas aria-label="Dig and Drop"></canvas>
+<script type="module">
+  import { createGame } from '../../base/runtime.js';
+
+  const LOGICAL_W = 960;
+  const LOGICAL_H = 540;
+
+  // Dig cliff grid layout (3 columns x 12 sub-cells = 36 cols, 20 rows, 15px cells)
+  const CELL = 15;
+  const COLS_PER_COL = 12;
+  const NUM_COLS = 3;
+  const GRID_COLS = COLS_PER_COL * NUM_COLS; // 36 -> 540px
+  const GRID_ROWS = 20; // 300px
+  const CLIFF_X = 48;
+  const CLIFF_Y = 58;
+  const CLIFF_W = GRID_COLS * CELL; // 540
+  const CLIFF_H = GRID_ROWS * CELL; // 300
+  const COL_W = COLS_PER_COL * CELL; // 180
+
+  const RIM_Y = 432;
+  const RAIL_Y = 480;
+  const CRUSHER_Y = 496;
+  const TROLLEY_W = 152;
+  const CATCH_HALF_W = 72; // Covers strictly one column (col spacing = 180)
+  const TROLLEY_SPEED = 1220;
+  const AI_DELAY = 0.22;
+  const GRAVITY = 680;
+  const INITIAL_DROP_VY = 26;
+  const BRUSH_RADIUS = 22;
+  const ROUND_TIME = 30;
+  const TARGET_CATCHES = 5;
+  const MAX_MISSES = 2;
+
+  // Skeleton rig display area on right
+  const SKEL_X = 612;
+  const SKEL_Y = 58;
+  const SKEL_W = 312;
+  const SKEL_H = 466;
+
+  // Six bones across 3 columns.
+  // Lower bones sit in local grid cols 1..5, upper bones in local cols 6..10 (no vertical overlap).
+  const BONE_DEFS = [
+    {
+      id: 'skull',
+      label: 'Skull',
+      col: 0,
+      localC0: 1,
+      localC1: 5,
+      r0: 13,
+      r1: 15,
+      supportCols: [2, 3], // thin 2-cell sliver of sand!
+      slot: { x: SKEL_X + 94, y: SKEL_Y + 98, w: 66, h: 52, rot: -0.06 },
+    },
+    {
+      id: 'rib',
+      label: 'Ribcage',
+      col: 1,
+      localC0: 6,
+      localC1: 10,
+      r0: 8,
+      r1: 10,
+      supportCols: [7, 8, 9],
+      slot: { x: SKEL_X + 166, y: SKEL_Y + 190, w: 68, h: 50, rot: 0.08 },
+    },
+    {
+      id: 'femur',
+      label: 'Femur',
+      col: 2,
+      localC0: 1,
+      localC1: 5,
+      r0: 11,
+      r1: 13,
+      supportCols: [2, 3, 4],
+      slot: { x: SKEL_X + 150, y: SKEL_Y + 324, w: 68, h: 42, rot: 1.25 },
+    },
+    {
+      id: 'spine',
+      label: 'Spine',
+      col: 0,
+      localC0: 6,
+      localC1: 10,
+      r0: 2,
+      r1: 4,
+      supportCols: [7, 8, 9],
+      slot: { x: SKEL_X + 148, y: SKEL_Y + 144, w: 70, h: 36, rot: 0.25 },
+    },
+    {
+      id: 'pelvis',
+      label: 'Pelvis',
+      col: 1,
+      localC0: 1,
+      localC1: 5,
+      r0: 1,
+      r1: 3,
+      supportCols: [2, 3, 4],
+      slot: { x: SKEL_X + 192, y: SKEL_Y + 252, w: 66, h: 46, rot: 0.12 },
+    },
+    {
+      id: 'tail',
+      label: 'Tail',
+      col: 2,
+      localC0: 6,
+      localC1: 10,
+      r0: 3,
+      r1: 5,
+      supportCols: [7, 8, 9],
+      slot: { x: SKEL_X + 244, y: SKEL_Y + 286, w: 68, h: 38, rot: -0.32 },
+    },
+  ];
+
+  // Persist P2 mode across R restarts; defaults to delayed AI helper on boot.
+  let p2HumanMode = false;
+
+  function colCenterX(col) {
+    return CLIFF_X + col * COL_W + COL_W / 2;
+  }
+
+  function buildSandGrid(bones) {
+    // 0 = empty, 1 = cliff sand, 2 = bone support sand
+    const grid = Array.from({ length: GRID_ROWS }, () => new Uint8Array(GRID_COLS));
+
+    // Fill natural stepped cliff profile
+    for (let r = 0; r < GRID_ROWS; r++) {
+      for (let c = 0; c < GRID_COLS; c++) {
+        const localC = c % COLS_PER_COL;
+        // Leave top row mostly sculpted, side pillars solid, lower arch carved
+        if (r === 0 && (localC >= 2 && localC <= 9)) continue;
+        if (r >= 18 && localC >= 1 && localC <= 10) continue;
+        grid[r][c] = 1;
+      }
+    }
+
+    // Carve alcoves, open drop chutes, and place visible support cells for each bone
+    for (const bone of bones) {
+      const baseC = bone.col * COLS_PER_COL;
+      const cStart = baseC + bone.localC0;
+      const cEnd = baseC + bone.localC1;
+
+      // Clear bone alcove + 1 row above for clear silhouette
+      const topClear = Math.max(0, bone.r0 - 1);
+      for (let r = topClear; r <= bone.r1; r++) {
+        for (let c = cStart; c <= cEnd; c++) {
+          grid[r][c] = 0;
+        }
+      }
+
+      // Support row directly beneath bone
+      const supRow = bone.r1 + 1;
+      for (let c = cStart; c <= cEnd; c++) {
+        grid[supRow][c] = 0;
+      }
+      for (const sc of bone.supportCols) {
+        grid[supRow][baseC + sc] = 2;
+      }
+
+      // Open drop chute below support row to cliff bottom
+      for (let r = supRow + 1; r < GRID_ROWS; r++) {
+        for (let c = cStart; c <= cEnd; c++) {
+          grid[r][c] = 0;
+        }
+      }
+
+      // For the hero skull in col 0, carve a dramatic open pocket around its sliver
+      if (bone.id === 'skull') {
+        for (let r = bone.r0 - 1; r <= bone.r1; r++) {
+          grid[r][baseC + 0] = 1;
+        }
+        // Leave left ledge up to col 1 at support row so sliver juts out visibly
+        grid[supRow][baseC + 0] = 1;
+        grid[supRow][baseC + 1] = 1;
+      }
+    }
+
+    return grid;
+  }
+
+  function createBones() {
+    return BONE_DEFS.map((def) => {
+      const baseC = def.col * COLS_PER_COL;
+      const cStart = baseC + def.localC0;
+      const cEnd = baseC + def.localC1;
+      const w = (cEnd - cStart + 1) * CELL - 6;
+      const h = (def.r1 - def.r0 + 1) * CELL - 4;
+      const x = CLIFF_X + (cStart + (cEnd - cStart + 1) / 2) * CELL;
+      const y = CLIFF_Y + (def.r0 + (def.r1 - def.r0 + 1) / 2) * CELL + 2;
+      const supportCells = def.supportCols.map((sc) => ({
+        r: def.r1 + 1,
+        c: baseC + sc,
+      }));
+      return {
+        ...def,
+        x,
+        y,
+        homeX: x,
+        homeY: y,
+        w,
+        h,
+        vy: 0,
+        rot: 0,
+        vr: 0,
+        state: 'supported', // 'supported' | 'falling' | 'snapping' | 'mounted' | 'crushed'
+        missedRim: false,
+        supportCells,
+        remainingSupport: supportCells.length,
+        snapT: 0,
+        snapFromX: x,
+        snapFromY: y,
+        snapFromRot: 0,
+        flash: 0,
+      };
+    });
+  }
+
+  function spawnParticles(state, x, y, count, color, speed = 130, gravity = 420, size = 3.5) {
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const spd = (0.3 + Math.random() * 0.7) * speed;
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd - 45,
+        life: 0.35 + Math.random() * 0.35,
+        maxLife: 0.7,
+        color,
+        gravity,
+        size: size * (0.7 + Math.random() * 0.6),
+      });
+    }
+  }
+
+  function eraseAt(state, px, py) {
+    const minC = Math.max(0, Math.floor((px - BRUSH_RADIUS - CLIFF_X) / CELL));
+    const maxC = Math.min(GRID_COLS - 1, Math.floor((px + BRUSH_RADIUS - CLIFF_X) / CELL));
+    const minR = Math.max(0, Math.floor((py - BRUSH_RADIUS - CLIFF_Y) / CELL));
+    const maxR = Math.min(GRID_ROWS - 1, Math.floor((py + BRUSH_RADIUS - CLIFF_Y) / CELL));
+    if (minC > maxC || minR > maxR) return 0;
+
+    let erased = 0;
+    const r2 = BRUSH_RADIUS * BRUSH_RADIUS;
+    for (let r = minR; r <= maxR; r++) {
+      const cy = CLIFF_Y + (r + 0.5) * CELL;
+      for (let c = minC; c <= maxC; c++) {
+        const type = state.grid[r][c];
+        if (type === 0) continue;
+        const cx = CLIFF_X + (c + 0.5) * CELL;
+        const dx = cx - px;
+        const dy = cy - py;
+        if (dx * dx + dy * dy <= r2) {
+          state.grid[r][c] = 0;
+          erased++;
+          const col = type === 2 ? '#f3c169' : '#c69357';
+          spawnParticles(state, cx, cy, 3, col, 95, 380, 3);
+        }
+      }
+    }
+    return erased;
+  }
+
+  function brushLine(state, x0, y0, x1, y1) {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const dist = Math.hypot(dx, dy);
+    const steps = Math.max(1, Math.ceil(dist / 6));
+    let total = 0;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      total += eraseAt(state, x0 + dx * t, y0 + dy * t);
+    }
+    return total;
+  }
+
+  function estimateLandingTime(bone) {
+    const dist = Math.max(0, RIM_Y - (bone.y + bone.h / 2));
+    // dist = vy*t + 0.5*g*t^2
+    const disc = bone.vy * bone.vy + 2 * GRAVITY * dist;
+    return (-bone.vy + Math.sqrt(Math.max(0, disc))) / GRAVITY;
+  }
+
+  function updateHelper(state, dt) {
+    const ai = state.ai;
+    // Find soonest falling bone still above the rim
+    let bestBone = null;
+    let bestEta = Infinity;
+    for (const bone of state.bones) {
+      if (bone.state !== 'falling' || bone.missedRim) continue;
+      const eta = estimateLandingTime(bone);
+      if (eta < bestEta) {
+        bestEta = eta;
+        bestBone = bone;
+      }
+    }
+
+    if (!bestBone) {
+      ai.desiredCol = null;
+      ai.delayLeft = 0;
+      return;
+    }
+
+    if (ai.desiredCol !== bestBone.col) {
+      ai.desiredCol = bestBone.col;
+      if (state.trolley.col !== bestBone.col) {
+        ai.delayLeft = AI_DELAY;
+      } else {
+        ai.delayLeft = 0;
+      }
+    }
+
+    if (ai.delayLeft > 0) {
+      ai.delayLeft = Math.max(0, ai.delayLeft - dt);
+      return;
+    }
+
+    state.trolley.col = ai.desiredCol;
+  }
+
+  function startRound() {
+    const bones = createBones();
+    const grid = buildSandGrid(bones);
+    return {
+      elapsed: 0,
+      timeLeft: ROUND_TIME,
+      status: 'playing', // 'playing' | 'won' | 'lost'
+      lossReason: '',
+      caught: 0,
+      misses: 0,
+      grid,
+      bones,
+      particles: [],
+      popups: [],
+      trolley: {
+        col: 1,
+        x: colCenterX(1),
+        vx: 0,
+        bounce: 0,
+        catchGlow: 0,
+      },
+      ai: {
+        desiredCol: null,
+        delayLeft: 0,
+      },
+      crusher: {
+        angle: 0,
+        clench: 0,
+        flash: 0,
+      },
+      prevPointer: null,
+      brushSoundCooldown: 0,
+    };
+  }
+
+  function update(state, dt, api) {
+    state.elapsed += dt;
+    state.crusher.angle += dt * (state.status === 'lost' ? 1.2 : 2.8);
+    state.crusher.clench = Math.max(0, state.crusher.clench - dt * 3.8);
+    state.crusher.flash = Math.max(0, state.crusher.flash - dt * 3.2);
+    state.trolley.bounce = Math.max(0, state.trolley.bounce - dt * 5);
+    state.trolley.catchGlow = Math.max(0, state.trolley.catchGlow - dt * 3);
+    state.brushSoundCooldown = Math.max(0, state.brushSoundCooldown - dt);
+
+    if (api.pressed('KeyP')) {
+      p2HumanMode = !p2HumanMode;
+      state.ai.desiredCol = null;
+      state.ai.delayLeft = 0;
+      api.sound('click');
+    }
+
+    // Update particles & popups even after win/loss so impacts settle cleanly
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const p = state.particles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        state.particles.splice(i, 1);
+        continue;
+      }
+      p.vy += p.gravity * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+    }
+
+    for (let i = state.popups.length - 1; i >= 0; i--) {
+      const pop = state.popups[i];
+      pop.life -= dt;
+      pop.y -= 26 * dt;
+      if (pop.life <= 0) state.popups.splice(i, 1);
+    }
+
+    // Continue animating snapping bones & slot flashes even right after 5th catch
+    for (const bone of state.bones) {
+      bone.flash = Math.max(0, bone.flash - dt * 2.5);
+      if (bone.state === 'snapping') {
+        bone.snapT = Math.min(1, bone.snapT + dt / 0.30);
+        const t = 1 - Math.pow(1 - bone.snapT, 3);
+        const arc = Math.sin(bone.snapT * Math.PI) * -46;
+        bone.x = bone.snapFromX + (bone.slot.x - bone.snapFromX) * t;
+        bone.y = bone.snapFromY + (bone.slot.y - bone.snapFromY) * t + arc;
+        bone.rot = bone.snapFromRot + (bone.slot.rot - bone.snapFromRot) * t;
+        if (bone.snapT >= 1) {
+          bone.state = 'mounted';
+          bone.flash = 1;
+          spawnParticles(state, bone.slot.x, bone.slot.y, 12, '#ffe89e', 120, 180, 3);
+        }
+      }
+    }
+
+    if (state.status !== 'playing') return;
+
+    // Timer
+    state.timeLeft = Math.max(0, state.timeLeft - dt);
+    if (state.timeLeft <= 0 && state.caught < TARGET_CATCHES) {
+      state.status = 'lost';
+      state.lossReason = 'timeout';
+      api.sound('fail');
+      api.hitstop(0.06);
+      api.shake(5, 0.16);
+      return;
+    }
+
+    // P1: Left mouse button sand brush
+    if (api.pointer.down) {
+      const px = api.pointer.x;
+      const py = api.pointer.y;
+      const prev = api.pointer.pressed || !state.prevPointer ? { x: px, y: py } : state.prevPointer;
+      const erased = brushLine(state, prev.x, prev.y, px, py);
+      state.prevPointer = { x: px, y: py };
+      if (erased > 0 && state.brushSoundCooldown <= 0) {
+        api.sound('click');
+        state.brushSoundCooldown = 0.065;
+      }
+    } else {
+      state.prevPointer = null;
+    }
+
+    // Check bone support cells & release unsupported bones
+    for (const bone of state.bones) {
+      if (bone.state !== 'supported') continue;
+      let count = 0;
+      for (const sc of bone.supportCells) {
+        if (state.grid[sc.r][sc.c] !== 0) count++;
+      }
+      bone.remainingSupport = count;
+      if (count === 0) {
+        bone.state = 'falling';
+        bone.vy = INITIAL_DROP_VY;
+        bone.vr = (Math.random() - 0.5) * 1.4;
+        api.sound('click');
+        spawnParticles(state, bone.x, bone.y + bone.h / 2, 10, '#f3c169', 110, 320, 3.2);
+      }
+    }
+
+    // P2: Trolley control (Human or delayed AI helper)
+    if (p2HumanMode) {
+      let moved = false;
+      if (api.pressed('ArrowLeft') && state.trolley.col > 0) {
+        state.trolley.col -= 1;
+        moved = true;
+      }
+      if (api.pressed('ArrowRight') && state.trolley.col < NUM_COLS - 1) {
+        state.trolley.col += 1;
+        moved = true;
+      }
+      if (moved) api.sound('click');
+    } else {
+      updateHelper(state, dt);
+    }
+
+    // Slide trolley smoothly toward target column center
+    const targetX = colCenterX(state.trolley.col);
+    const diff = targetX - state.trolley.x;
+    const step = TROLLEY_SPEED * dt;
+    if (Math.abs(diff) <= step) {
+      state.trolley.vx = (targetX - state.trolley.x) / Math.max(dt, 0.001);
+      state.trolley.x = targetX;
+    } else {
+      const dir = Math.sign(diff);
+      state.trolley.x += dir * step;
+      state.trolley.vx = dir * TROLLEY_SPEED;
+    }
+
+    // Advance falling bones
+    for (const bone of state.bones) {
+      if (bone.state !== 'falling') continue;
+      bone.vy += GRAVITY * dt;
+      bone.y += bone.vy * dt;
+      bone.rot = Math.max(-0.28, Math.min(0.28, bone.rot + bone.vr * dt));
+
+      const bottom = bone.y + bone.h / 2;
+
+      // Trolley rim check (covers strictly one column)
+      if (!bone.missedRim && bottom >= RIM_Y) {
+        const distFromTrolley = Math.abs(state.trolley.x - colCenterX(bone.col));
+        if (distFromTrolley <= CATCH_HALF_W) {
+          bone.state = 'snapping';
+          bone.snapT = 0;
+          bone.snapFromX = state.trolley.x;
+          bone.snapFromY = RIM_Y - 8;
+          bone.snapFromRot = bone.rot;
+          state.caught += 1;
+          state.trolley.bounce = 1;
+          state.trolley.catchGlow = 1;
+          state.popups.push({
+            x: state.trolley.x,
+            y: RIM_Y - 24,
+            text: `${bone.label.toUpperCase()}!`,
+            color: '#9cf6d4',
+            life: 0.85,
+          });
+          spawnParticles(state, state.trolley.x, RIM_Y, 16, '#9cf6d4', 160, 260, 3.6);
+          api.sound('score');
+          api.hitstop(0.045);
+          api.shake(3.5, 0.12);
+
+          if (state.caught >= TARGET_CATCHES) {
+            state.status = 'won';
+            return;
+          }
+          continue;
+        } else {
+          bone.missedRim = true;
+        }
+      }
+
+      // Crusher impact check
+      if (bottom >= CRUSHER_Y) {
+        bone.state = 'crushed';
+        state.misses += 1;
+        state.crusher.clench = 1;
+        state.crusher.flash = 1;
+        const impactX = colCenterX(bone.col);
+        spawnParticles(state, impactX, CRUSHER_Y, 22, '#ff6d4d', 210, 420, 4);
+        spawnParticles(state, impactX, CRUSHER_Y, 14, '#efe5cc', 180, 480, 3.2);
+        state.popups.push({
+          x: impactX,
+          y: CRUSHER_Y - 22,
+          text: state.misses >= MAX_MISSES ? 'CRUSHED!' : 'MISS!',
+          color: '#ff7d66',
+          life: 0.95,
+        });
+
+        if (state.misses >= MAX_MISSES) {
+          state.status = 'lost';
+          state.lossReason = 'crushed';
+          api.sound('fail');
+          api.hitstop(0.08);
+          api.shake(7, 0.22);
+          return;
+        } else {
+          api.sound('hit');
+          api.hitstop(0.065);
+          api.shake(5.5, 0.18);
+        }
+      }
+    }
+  }
+
+  // ---- Code-drawn Bone Art ----
+  function drawBoneShape(ctx, id, x, y, w, h, rot, alpha = 1, outlineOnly = false, tint = null) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.globalAlpha = alpha;
+
+    const fill = tint || '#efe5cc';
+    const shade = '#cab78f';
+    const stroke = outlineOnly ? (tint || '#566885') : '#5d4a31';
+
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = outlineOnly ? 1.8 : 2.2;
+    ctx.strokeStyle = stroke;
+    ctx.fillStyle = fill;
+
+    if (id === 'skull') {
+      const rw = w * 0.48;
+      const rh = h * 0.46;
+      ctx.beginPath();
+      ctx.moveTo(-rw * 0.85, rh * 0.15);
+      ctx.quadraticCurveTo(-rw * 0.95, -rh * 0.95, 0, -rh * 0.95);
+      ctx.quadraticCurveTo(rw * 0.95, -rh * 0.95, rw * 0.9, 0);
+      ctx.lineTo(rw * 0.75, rh * 0.85);
+      ctx.lineTo(rw * 0.15, rh * 0.85);
+      ctx.lineTo(rw * 0.1, rh * 0.45);
+      ctx.lineTo(-rw * 0.3, rh * 0.45);
+      ctx.lineTo(-rw * 0.4, rh * 0.82);
+      ctx.lineTo(-rw * 0.85, rh * 0.55);
+      ctx.closePath();
+      if (!outlineOnly) {
+        ctx.fill();
+        ctx.fillStyle = shade;
+        ctx.beginPath();
+        ctx.ellipse(-rw * 0.22, -rh * 0.15, rw * 0.22, rh * 0.24, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Eye socket & teeth
+        ctx.fillStyle = '#201912';
+        ctx.beginPath();
+        ctx.ellipse(-rw * 0.18, -rh * 0.14, rw * 0.16, rh * 0.18, -0.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(rw * 0.5, -rh * 0.1, rw * 0.1, rh * 0.12, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        for (let t = 0; t < 3; t++) {
+          const tx = rw * (0.24 + t * 0.19);
+          ctx.moveTo(tx, rh * 0.52);
+          ctx.lineTo(tx, rh * 0.82);
+        }
+        ctx.stroke();
+      } else {
+        ctx.setLineDash([4, 4]);
+      }
+      ctx.stroke();
+    } else if (id === 'rib') {
+      const rw = w * 0.46;
+      const rh = h * 0.44;
+      if (outlineOnly) ctx.setLineDash([4, 4]);
+      // Spine bar + 3 curved ribs
+      ctx.beginPath();
+      ctx.roundRect(-rw * 0.85, -rh * 0.82, rw * 0.28, rh * 1.64, 4);
+      if (!outlineOnly) ctx.fill();
+      ctx.stroke();
+      for (let i = -1; i <= 1; i++) {
+        const ry = i * rh * 0.56;
+        ctx.beginPath();
+        ctx.moveTo(-rw * 0.58, ry - 4);
+        ctx.quadraticCurveTo(rw * 0.55, ry - 11, rw * 0.86, ry + 2);
+        ctx.quadraticCurveTo(rw * 0.5, ry + 8, -rw * 0.58, ry + 5);
+        ctx.closePath();
+        if (!outlineOnly) ctx.fill();
+        ctx.stroke();
+      }
+    } else if (id === 'femur') {
+      const rw = w * 0.46;
+      const rh = h * 0.38;
+      if (outlineOnly) ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(-rw * 0.6, -rh * 0.28);
+      ctx.lineTo(rw * 0.6, -rh * 0.28);
+      ctx.arc(rw * 0.72, -rh * 0.42, rh * 0.34, Math.PI, -0.2, false);
+      ctx.arc(rw * 0.72, rh * 0.42, rh * 0.34, 0.2, Math.PI, false);
+      ctx.lineTo(-rw * 0.6, rh * 0.28);
+      ctx.arc(-rw * 0.72, rh * 0.42, rh * 0.34, 0, Math.PI + 0.2, false);
+      ctx.arc(-rw * 0.72, -rh * 0.42, rh * 0.34, Math.PI - 0.2, 0, false);
+      ctx.closePath();
+      if (!outlineOnly) ctx.fill();
+      ctx.stroke();
+    } else if (id === 'spine') {
+      const rw = w * 0.45;
+      const rh = h * 0.42;
+      if (outlineOnly) ctx.setLineDash([4, 4]);
+      for (let i = 0; i < 4; i++) {
+        const vx = -rw * 0.72 + i * (rw * 0.48);
+        ctx.beginPath();
+        ctx.roundRect(vx - 6, -rh * 0.35, 13, rh * 0.85, 3);
+        if (!outlineOnly) ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(vx - 2, -rh * 0.35);
+        ctx.lineTo(vx + 2, -rh * 0.92);
+        ctx.lineTo(vx + 6, -rh * 0.35);
+        ctx.closePath();
+        if (!outlineOnly) ctx.fill();
+        ctx.stroke();
+      }
+    } else if (id === 'pelvis') {
+      const rw = w * 0.46;
+      const rh = h * 0.45;
+      if (outlineOnly) ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, -rh * 0.45);
+      ctx.quadraticCurveTo(rw * 0.95, -rh * 0.95, rw * 0.82, rh * 0.15);
+      ctx.quadraticCurveTo(rw * 0.65, rh * 0.95, rw * 0.12, rh * 0.52);
+      ctx.lineTo(-rw * 0.12, rh * 0.52);
+      ctx.quadraticCurveTo(-rw * 0.65, rh * 0.95, -rw * 0.82, rh * 0.15);
+      ctx.quadraticCurveTo(-rw * 0.95, -rh * 0.95, 0, -rh * 0.45);
+      ctx.closePath();
+      if (!outlineOnly) {
+        ctx.fill();
+        ctx.fillStyle = '#1b2434';
+        ctx.beginPath();
+        ctx.ellipse(-rw * 0.4, rh * 0.18, rw * 0.15, rh * 0.22, 0.2, 0, Math.PI * 2);
+        ctx.ellipse(rw * 0.4, rh * 0.18, rw * 0.15, rh * 0.22, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.stroke();
+    } else {
+      // tail
+      const rw = w * 0.46;
+      const rh = h * 0.42;
+      if (outlineOnly) ctx.setLineDash([4, 4]);
+      for (let i = 0; i < 5; i++) {
+        const t = i / 4;
+        const vx = -rw * 0.78 + t * rw * 1.54;
+        const vy = Math.sin(t * 2.1) * -rh * 0.25;
+        const bw = (1 - t * 0.52) * 11;
+        const bh = (1 - t * 0.52) * 14;
+        ctx.beginPath();
+        ctx.roundRect(vx - bw / 2, vy - bh / 2, bw, bh, 3);
+        if (!outlineOnly) ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  function drawBackgroundAndLights(ctx, state) {
+    // Deep night quarry sky
+    const bg = ctx.createLinearGradient(0, 0, 0, LOGICAL_H);
+    bg.addColorStop(0, '#0d1320');
+    bg.addColorStop(0.65, '#161e2e');
+    bg.addColorStop(1, '#1c1719');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+    // Distant canyon ridge silhouettes
+    ctx.fillStyle = '#121927';
+    ctx.beginPath();
+    ctx.moveTo(0, 390);
+    ctx.lineTo(130, 310);
+    ctx.lineTo(290, 360);
+    ctx.lineTo(470, 290);
+    ctx.lineTo(640, 355);
+    ctx.lineTo(810, 295);
+    ctx.lineTo(960, 360);
+    ctx.lineTo(960, 540);
+    ctx.lineTo(0, 540);
+    ctx.closePath();
+    ctx.fill();
+
+    // Dig cliff rocky backing frame
+    ctx.fillStyle = '#1a2130';
+    ctx.fillRect(CLIFF_X - 8, CLIFF_Y - 6, CLIFF_W + 16, CLIFF_H + 12);
+    ctx.fillStyle = '#101622';
+    ctx.fillRect(CLIFF_X, CLIFF_Y, CLIFF_W, CLIFF_H);
+
+    // Column drop guides in shaft
+    for (let c = 0; c < NUM_COLS; c++) {
+      const cx = CLIFF_X + c * COL_W;
+      ctx.fillStyle = c % 2 === 0 ? 'rgba(255,255,255,0.018)' : 'rgba(0,0,0,0.08)';
+      ctx.fillRect(cx, CLIFF_Y, COL_W, CRUSHER_Y - CLIFF_Y);
+      if (c > 0) {
+        ctx.strokeStyle = 'rgba(130, 155, 195, 0.14)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.moveTo(cx, CLIFF_Y);
+        ctx.lineTo(cx, CRUSHER_Y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    // Hero Spotlight 1: Rig lamp illuminating the Skull & upper cliff in one frame
+    const skull = state.bones[0];
+    const lampGrad = ctx.createRadialGradient(
+      skull.homeX, skull.homeY, 12,
+      skull.homeX + 40, skull.homeY - 20, 260
+    );
+    lampGrad.addColorStop(0, 'rgba(255, 224, 150, 0.24)');
+    lampGrad.addColorStop(0.45, 'rgba(255, 200, 110, 0.09)');
+    lampGrad.addColorStop(1, 'rgba(255, 190, 90, 0)');
+    ctx.fillStyle = lampGrad;
+    ctx.fillRect(CLIFF_X - 20, CLIFF_Y - 10, CLIFF_W + 40, CLIFF_H + 40);
+
+    // Hero Spotlight 2: Warm hazard light rising from the Crusher pit in the same frame
+    const crushGrad = ctx.createLinearGradient(0, CRUSHER_Y - 75, 0, LOGICAL_H);
+    crushGrad.addColorStop(0, 'rgba(255, 92, 48, 0)');
+    crushGrad.addColorStop(0.65, `rgba(255, 96, 46, ${0.18 + state.crusher.flash * 0.22})`);
+    crushGrad.addColorStop(1, `rgba(255, 120, 52, ${0.34 + state.crusher.flash * 0.28})`);
+    ctx.fillStyle = crushGrad;
+    ctx.fillRect(CLIFF_X - 10, CRUSHER_Y - 75, CLIFF_W + 20, LOGICAL_H - (CRUSHER_Y - 75));
+  }
+
+  function drawSandCliff(ctx, state) {
+    for (let r = 0; r < GRID_ROWS; r++) {
+      const y = CLIFF_Y + r * CELL;
+      for (let c = 0; c < GRID_COLS; c++) {
+        const cell = state.grid[r][c];
+        if (cell === 0) continue;
+        const x = CLIFF_X + c * CELL;
+        if (cell === 1) {
+          // Stratified cliff sand
+          const stripe = ((r + (c % 2)) % 3) * 0.04;
+          ctx.fillStyle = r < 7 ? '#9c7246' : r < 14 ? '#8a623b' : '#7a5432';
+          ctx.fillRect(x, y, CELL, CELL);
+          ctx.fillStyle = `rgba(255, 226, 175, ${0.06 + stripe})`;
+          ctx.fillRect(x, y, CELL, 3);
+          ctx.fillStyle = 'rgba(20, 12, 6, 0.16)';
+          ctx.fillRect(x, y + CELL - 2, CELL, 2);
+        } else {
+          // Visible erasable support cell (bright warm ochre sandstone)
+          ctx.fillStyle = '#e3ab4c';
+          ctx.fillRect(x, y, CELL, CELL);
+          ctx.fillStyle = '#ffd98a';
+          ctx.fillRect(x + 1, y + 1, CELL - 2, 4);
+          ctx.strokeStyle = '#6f4716';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x + 0.5, y + 0.5, CELL - 1, CELL - 1);
+        }
+      }
+    }
+
+    // Cliff rim border
+    ctx.strokeStyle = '#33415c';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(CLIFF_X - 1.5, CLIFF_Y - 1.5, CLIFF_W + 3, CLIFF_H + 3);
+  }
+
+  function drawTrolleyAndCrusher(ctx, state) {
+    // Steel rail
+    ctx.fillStyle = '#2d3748';
+    ctx.fillRect(CLIFF_X - 6, RAIL_Y, CLIFF_W + 12, 8);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(CLIFF_X - 6, RAIL_Y, CLIFF_W + 12, 2);
+
+    // Column alignment ticks on rail
+    for (let c = 0; c < NUM_COLS; c++) {
+      const cx = colCenterX(c);
+      ctx.fillStyle = state.trolley.col === c ? '#8de9c9' : '#475569';
+      ctx.fillRect(cx - 18, RAIL_Y + 3, 36, 3);
+    }
+
+    // Crusher pit housing under all 3 columns
+    const pitX = CLIFF_X - 4;
+    const pitW = CLIFF_W + 8;
+    const clenchOffset = state.crusher.clench * 5;
+
+    ctx.fillStyle = '#181316';
+    ctx.fillRect(pitX, CRUSHER_Y - 4, pitW, LOGICAL_H - CRUSHER_Y + 4);
+
+    // Rotating toothed crusher rollers
+    const rollerCount = 9;
+    const spacing = pitW / rollerCount;
+    for (let i = 0; i < rollerCount; i++) {
+      const rx = pitX + spacing * (i + 0.5);
+      const ry = CRUSHER_Y + 18 - clenchOffset;
+      const dir = i % 2 === 0 ? 1 : -1;
+      ctx.save();
+      ctx.translate(rx, ry);
+      ctx.rotate(state.crusher.angle * dir);
+      ctx.fillStyle = '#4a525e';
+      ctx.strokeStyle = '#14171c';
+      ctx.lineWidth = 1.5;
+      const teeth = 8;
+      ctx.beginPath();
+      for (let t = 0; t < teeth * 2; t++) {
+        const a = (t / (teeth * 2)) * Math.PI * 2;
+        const rad = t % 2 === 0 ? 22 : 13;
+        const px = Math.cos(a) * rad;
+        const py = Math.sin(a) * rad;
+        if (t === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = state.crusher.flash > 0.1 ? '#ff8b5e' : '#c94c2e';
+      ctx.beginPath();
+      ctx.arc(0, 0, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Hazard stripe lip along crusher top
+    ctx.fillStyle = '#291c1a';
+    ctx.fillRect(pitX, CRUSHER_Y + 26, pitW, 18);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pitX, CRUSHER_Y + 26, pitW, 14);
+    ctx.clip();
+    ctx.fillStyle = '#e0632c';
+    for (let sx = -20; sx < pitW + 20; sx += 28) {
+      ctx.beginPath();
+      ctx.moveTo(pitX + sx, CRUSHER_Y + 40);
+      ctx.lineTo(pitX + sx + 14, CRUSHER_Y + 40);
+      ctx.lineTo(pitX + sx + 22, CRUSHER_Y + 26);
+      ctx.lineTo(pitX + sx + 8, CRUSHER_Y + 26);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Crusher label pill for crisp contrast over hazard stripes
+    ctx.fillStyle = 'rgba(18, 12, 14, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(CLIFF_X + CLIFF_W / 2 - 104, LOGICAL_H - 18, 208, 16, 4);
+    ctx.fill();
+    ctx.fillStyle = '#ff9a76';
+    ctx.font = 'bold 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('CRUSHER PIT · 2 MISSES LOSE', CLIFF_X + CLIFF_W / 2, LOGICAL_H - 6);
+
+    // Trolley
+    const tx = state.trolley.x;
+    const bounceY = state.trolley.bounce * 5;
+    const ty = RIM_Y + bounceY;
+    const tilt = Math.max(-0.04, Math.min(0.04, -state.trolley.vx * 0.00003));
+
+    ctx.save();
+    ctx.translate(tx, ty);
+    ctx.rotate(tilt);
+
+    // Catch rim cushion glow
+    if (state.trolley.catchGlow > 0) {
+      ctx.fillStyle = `rgba(141, 233, 201, ${state.trolley.catchGlow * 0.45})`;
+      ctx.fillRect(-TROLLEY_W / 2 - 4, -8, TROLLEY_W + 8, 16);
+    }
+
+    // Cart body
+    ctx.fillStyle = '#2e4057';
+    ctx.strokeStyle = '#90a4c2';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-TROLLEY_W / 2, 0);
+    ctx.lineTo(TROLLEY_W / 2, 0);
+    ctx.lineTo(TROLLEY_W / 2 - 14, 36);
+    ctx.lineTo(-TROLLEY_W / 2 + 14, 36);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Catch net/rim at top
+    ctx.fillStyle = p2HumanMode ? '#52d6a6' : '#f2b749';
+    ctx.fillRect(-TROLLEY_W / 2 - 2, -4, TROLLEY_W + 4, 8);
+    ctx.fillStyle = '#182433';
+    ctx.fillRect(-TROLLEY_W / 2 + 6, 0, TROLLEY_W - 12, 4);
+
+    // Mode badge & AI delay progress bar on trolley
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = 'bold 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(p2HumanMode ? 'P2 TROLLEY' : 'AUTO HELPER', 0, 22);
+
+    if (!p2HumanMode && state.ai.delayLeft > 0) {
+      const pct = 1 - state.ai.delayLeft / AI_DELAY;
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fillRect(-34, 27, 68, 4);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(-34, 27, 68 * pct, 4);
+    }
+
+    // Wheels
+    for (const wx of [-44, 44]) {
+      ctx.fillStyle = '#1b2432';
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(wx, 42 - bounceY, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawSkeletonPanel(ctx, state) {
+    // Rig frame
+    ctx.fillStyle = '#121926';
+    ctx.strokeStyle = '#2d3c56';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(SKEL_X, SKEL_Y, SKEL_W, SKEL_H, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    // Blueprint gridlines inside panel
+    ctx.strokeStyle = 'rgba(105, 145, 210, 0.08)';
+    ctx.lineWidth = 1;
+    for (let gx = SKEL_X + 24; gx < SKEL_X + SKEL_W; gx += 24) {
+      ctx.beginPath();
+      ctx.moveTo(gx, SKEL_Y + 42);
+      ctx.lineTo(gx, SKEL_Y + SKEL_H - 16);
+      ctx.stroke();
+    }
+    for (let gy = SKEL_Y + 48; gy < SKEL_Y + SKEL_H; gy += 24) {
+      ctx.beginPath();
+      ctx.moveTo(SKEL_X + 12, gy);
+      ctx.lineTo(SKEL_X + SKEL_W - 12, gy);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('SPECIMEN RIG', SKEL_X + 16, SKEL_Y + 26);
+    ctx.fillStyle = '#8de9c9';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${state.caught} / ${TARGET_CATCHES} BONES`, SKEL_X + SKEL_W - 16, SKEL_Y + 26);
+
+    // Subtle dino leg/rib connector lines for visual cohesion
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(SKEL_X + 102, SKEL_Y + 112);
+    ctx.lineTo(SKEL_X + 148, SKEL_Y + 146);
+    ctx.lineTo(SKEL_X + 192, SKEL_Y + 252);
+    ctx.lineTo(SKEL_X + 244, SKEL_Y + 286);
+    ctx.moveTo(SKEL_X + 190, SKEL_Y + 258);
+    ctx.lineTo(SKEL_X + 150, SKEL_Y + 324);
+    ctx.stroke();
+
+    // Draw empty / crushed slot outlines, or mounted bones
+    for (const bone of state.bones) {
+      const s = bone.slot;
+      if (bone.state === 'mounted') {
+        drawBoneShape(ctx, bone.id, s.x, s.y, s.w, s.h, s.rot, 1, false);
+        if (bone.flash > 0) {
+          drawBoneShape(ctx, bone.id, s.x, s.y, s.w, s.h, s.rot, bone.flash * 0.65, false, '#fff8dc');
+        }
+      } else if (bone.state === 'crushed') {
+        drawBoneShape(ctx, bone.id, s.x, s.y, s.w, s.h, s.rot, 0.35, true, '#ff6d4d');
+        ctx.strokeStyle = 'rgba(255, 109, 77, 0.7)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(s.x - 10, s.y - 10);
+        ctx.lineTo(s.x + 10, s.y + 10);
+        ctx.moveTo(s.x + 10, s.y - 10);
+        ctx.lineTo(s.x - 10, s.y + 10);
+        ctx.stroke();
+      } else {
+        drawBoneShape(ctx, bone.id, s.x, s.y, s.w, s.h, s.rot, 0.55, true, '#647d9e');
+      }
+    }
+
+    // Bottom legend inside skeleton panel
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('P1: Drag LMB to brush sand', SKEL_X + SKEL_W / 2, SKEL_Y + SKEL_H - 42);
+    ctx.fillText(
+      p2HumanMode ? 'P2: ← / → slide trolley · P: Auto' : 'P2: Auto helper · P: Human ← / →',
+      SKEL_X + SKEL_W / 2,
+      SKEL_Y + SKEL_H - 22
+    );
+  }
+
+  function drawBonesInPlay(ctx, state) {
+    for (const bone of state.bones) {
+      if (bone.state === 'mounted' || bone.state === 'crushed') continue;
+      let jitterX = 0;
+      let jitterY = 0;
+      if (bone.state === 'supported' && bone.remainingSupport === 1) {
+        jitterX = Math.sin(state.elapsed * 42) * 1.1;
+        jitterY = Math.cos(state.elapsed * 37) * 0.6;
+      }
+      drawBoneShape(
+        ctx,
+        bone.id,
+        bone.x + jitterX,
+        bone.y + jitterY,
+        bone.w,
+        bone.h,
+        bone.rot,
+        1,
+        false
+      );
+    }
+  }
+
+  function drawHUD(ctx, state) {
+    ctx.fillStyle = '#0f1623';
+    ctx.fillRect(0, 0, LOGICAL_W, 46);
+    ctx.fillStyle = '#25324a';
+    ctx.fillRect(0, 45, LOGICAL_W, 1.5);
+
+    ctx.textBaseline = 'middle';
+    const cy = 23;
+
+    // Title
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 17px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('DIG & DROP', 20, cy);
+
+    // Timer pill
+    const urgent = state.timeLeft <= 5;
+    const warn = state.timeLeft <= 10;
+    ctx.fillStyle = urgent ? '#541b22' : warn ? '#473014' : '#1b263b';
+    ctx.beginPath();
+    ctx.roundRect(160, 9, 96, 28, 6);
+    ctx.fill();
+    ctx.fillStyle = urgent ? '#ff8a8a' : warn ? '#ffd166' : '#e2e8f0';
+    ctx.font = 'bold 15px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${state.timeLeft.toFixed(1)}s`, 208, cy);
+
+    // Catches
+    ctx.fillStyle = '#9cf6d4';
+    ctx.font = 'bold 14px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`CAUGHT ${state.caught}/${TARGET_CATCHES}`, 280, cy);
+    for (let i = 0; i < TARGET_CATCHES; i++) {
+      ctx.fillStyle = i < state.caught ? '#8de9c9' : '#26344d';
+      ctx.beginPath();
+      ctx.arc(392 + i * 15, cy, 4.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Misses
+    ctx.fillStyle = '#ff9885';
+    ctx.fillText(`MISSES ${state.misses}/${MAX_MISSES}`, 484, cy);
+    for (let i = 0; i < MAX_MISSES; i++) {
+      ctx.fillStyle = i < state.misses ? '#ff6d4d' : '#2c2228';
+      ctx.strokeStyle = '#ff6d4d';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(582 + i * 17, cy, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // P2 mode pill
+    ctx.fillStyle = p2HumanMode ? '#143d33' : '#3a2d14';
+    ctx.beginPath();
+    ctx.roundRect(634, 9, 198, 28, 6);
+    ctx.fill();
+    ctx.fillStyle = p2HumanMode ? '#8de9c9' : '#ffd166';
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(p2HumanMode ? '[P] P2: HUMAN (←/→)' : '[P] P2: AUTO HELPER', 733, cy);
+
+    // Reset pill
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.roundRect(844, 9, 96, 28, 6);
+    ctx.fill();
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText('[R] RESET', 892, cy);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  function drawBrushCursor(ctx, api) {
+    if (!api.pointer.inside) return;
+    const { x, y, down } = api.pointer;
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Brush ring
+    ctx.strokeStyle = down ? 'rgba(255, 224, 140, 0.92)' : 'rgba(226, 232, 240, 0.72)';
+    ctx.lineWidth = down ? 2.2 : 1.5;
+    ctx.setLineDash(down ? [] : [4, 4]);
+    ctx.beginPath();
+    ctx.arc(0, 0, BRUSH_RADIUS, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Small wooden brush icon
+    ctx.rotate(down ? -0.45 : -0.2);
+    ctx.fillStyle = '#c88d55';
+    ctx.fillRect(3, -15, 5, 13);
+    ctx.fillStyle = '#f2d492';
+    ctx.fillRect(1, -3, 9, 6);
+    ctx.restore();
+  }
+
+  function drawOverlay(ctx, state) {
+    if (state.status === 'playing') return;
+
+    ctx.fillStyle = 'rgba(7, 10, 16, 0.64)';
+    ctx.fillRect(0, 46, LOGICAL_W, LOGICAL_H - 46);
+
+    const cardW = 400;
+    const cardH = 176;
+    const cardX = (LOGICAL_W - cardW) / 2;
+    const cardY = (LOGICAL_H - cardH) / 2 + 12;
+
+    const won = state.status === 'won';
+    ctx.fillStyle = '#121a28';
+    ctx.strokeStyle = won ? '#8de9c9' : '#ff7d66';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(cardX, cardY, cardW, cardH, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = won ? '#9cf6d4' : '#ff8c78';
+    ctx.font = 'bold 30px system-ui, sans-serif';
+    ctx.fillText(
+      won ? 'SPECIMEN COMPLETE!' : state.lossReason === 'timeout' ? 'TIME UP!' : 'CRUSHED!',
+      LOGICAL_W / 2,
+      cardY + 54
+    );
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '16px system-ui, sans-serif';
+    const sub = won
+      ? `Caught ${state.caught} bones with ${state.timeLeft.toFixed(1)}s left`
+      : state.lossReason === 'timeout'
+        ? `Caught ${state.caught}/${TARGET_CATCHES} bones before 30s expired`
+        : `${state.misses} bones hit the crusher (${state.caught}/${TARGET_CATCHES} caught)`;
+    ctx.fillText(sub, LOGICAL_W / 2, cardY + 94);
+
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 15px system-ui, sans-serif';
+    ctx.fillText('Press R to restore the dig wall and play again', LOGICAL_W / 2, cardY + 138);
+  }
+
+  function draw(state, ctx, api) {
+    drawBackgroundAndLights(ctx, state);
+    drawSandCliff(ctx, state);
+    drawBonesInPlay(ctx, state);
+    drawTrolleyAndCrusher(ctx, state);
+    drawSkeletonPanel(ctx, state);
+
+    // Particles
+    for (const p of state.particles) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.life / p.maxLife));
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+    }
+    ctx.globalAlpha = 1;
+
+    // Popups
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 14px system-ui, sans-serif';
+    for (const pop of state.popups) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, pop.life * 1.4));
+      ctx.fillStyle = pop.color;
+      ctx.fillText(pop.text, pop.x, pop.y);
+    }
+    ctx.globalAlpha = 1;
+
+    drawHUD(ctx, state);
+    drawOverlay(ctx, state);
+    drawBrushCursor(ctx, api);
+  }
+
+  createGame({
+    canvas: document.querySelector('canvas'),
+    width: LOGICAL_W,
+    height: LOGICAL_H,
+    start: startRound,
+    update,
+    draw,
+  });
+</script>
+</html>

@@ -1,0 +1,1200 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Last Straw</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #090c12;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+</style>
+<canvas aria-label="Last Straw"></canvas>
+<script type="module">
+  import { createGame } from '../../base/runtime.js';
+
+  const LOGICAL_WIDTH = 960;
+  const LOGICAL_HEIGHT = 540;
+  const ROUND_SECONDS = 25;
+  const WATER_Y = 396;
+  const LEFT_CX = 276;
+  const RIGHT_CX = 684;
+  const WALK_LIMIT = 104;
+  const MOVE_SPEED = 248;
+  const SPOT_SPEED = 124;
+  const HIT_RADIUS = 22;
+  const HIT_TRANSFER = 0.125;
+  const HIT_COOLDOWN = 0.40;
+  const MISS_RECOVERY = 1.05;
+  const PULSE_DURATION = 0.16;
+
+  // Persists across R restarts so 2P testers stay in 2P mode until toggled back.
+  let twoHumans = false;
+
+  function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function createSynth() {
+    let ctx = null;
+    let noiseBuffer = null;
+
+    function unlock() {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!ctx) {
+        ctx = new AudioCtx();
+        const sampleRate = ctx.sampleRate;
+        const length = Math.floor(sampleRate * 0.9);
+        noiseBuffer = ctx.createBuffer(1, length, sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < length; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+      }
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+    }
+
+    function ready() {
+      return ctx && ctx.state === 'running';
+    }
+
+    function creak(intensity = 0.5) {
+      if (!ready()) return;
+      try {
+        const now = ctx.currentTime;
+        const dur = 0.16 + intensity * 0.14;
+        const osc = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+
+        const baseFreq = 115 + intensity * 95 + Math.random() * 25;
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(baseFreq, now);
+        osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.42, now + dur * 0.45);
+        osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.84, now + dur);
+
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(420 + intensity * 520, now);
+        filter.Q.setValueAtTime(5.5, now);
+
+        const vol = 0.045 + intensity * 0.055;
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(vol, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+        osc.connect(filter).connect(gain).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur + 0.01);
+      } catch {}
+    }
+
+    function stompHit(stress = 0.5) {
+      if (!ready()) return;
+      try {
+        const now = ctx.currentTime;
+
+        // Low rubber thud
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(165, now);
+        osc.frequency.exponentialRampToValueAtTime(48, now + 0.13);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(0.22, now + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.15);
+
+        // Air pump whoosh
+        if (noiseBuffer) {
+          const src = ctx.createBufferSource();
+          src.buffer = noiseBuffer;
+          const filter = ctx.createBiquadFilter();
+          const nGain = ctx.createGain();
+          filter.type = 'bandpass';
+          filter.frequency.setValueAtTime(360, now);
+          filter.frequency.exponentialRampToValueAtTime(1400 + stress * 600, now + 0.14);
+          filter.Q.setValueAtTime(2.2, now);
+
+          nGain.gain.setValueAtTime(0.001, now);
+          nGain.gain.exponentialRampToValueAtTime(0.11, now + 0.025);
+          nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+          src.connect(filter).connect(nGain).connect(ctx.destination);
+          src.start(now);
+          src.stop(now + 0.18);
+        }
+
+        creak(clamp(0.35 + stress * 0.65, 0.2, 1));
+      } catch {}
+    }
+
+    function stompMiss() {
+      if (!ready()) return;
+      try {
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(190, now);
+        osc.frequency.exponentialRampToValueAtTime(72, now + 0.16);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(0.11, now + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.18);
+      } catch {}
+    }
+
+    function burst() {
+      if (!ready()) return;
+      try {
+        const now = ctx.currentTime;
+
+        // Sub boom
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(180, now);
+        osc.frequency.exponentialRampToValueAtTime(28, now + 0.36);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(0.34, now + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.40);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.42);
+
+        // Big pop + escaping air hiss
+        if (noiseBuffer) {
+          const src = ctx.createBufferSource();
+          src.buffer = noiseBuffer;
+          const filter = ctx.createBiquadFilter();
+          const nGain = ctx.createGain();
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(3400, now);
+          filter.frequency.exponentialRampToValueAtTime(420, now + 0.65);
+
+          nGain.gain.setValueAtTime(0.001, now);
+          nGain.gain.exponentialRampToValueAtTime(0.36, now + 0.008);
+          nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+
+          src.connect(filter).connect(nGain).connect(ctx.destination);
+          src.start(now);
+          src.stop(now + 0.75);
+        }
+      } catch {}
+    }
+
+    function tick(urgent) {
+      if (!ready()) return;
+      try {
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(urgent ? 780 : 540, now);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(0.06, now + 0.005);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.06);
+      } catch {}
+    }
+
+    function roundEnd(isDraw) {
+      if (!ready()) return;
+      try {
+        const now = ctx.currentTime;
+        const notes = isDraw ? [392, 392] : [440, 554.37, 659.25];
+        notes.forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const t = now + idx * 0.07;
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(freq, t);
+          gain.gain.setValueAtTime(0.001, t);
+          gain.gain.exponentialRampToValueAtTime(0.11, t + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+          osc.connect(gain).connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.30);
+        });
+      } catch {}
+    }
+
+    return { unlock, creak, stompHit, stompMiss, burst, tick, roundEnd };
+  }
+
+  const synth = createSynth();
+  window.addEventListener('keydown', () => synth.unlock(), { passive: true });
+  window.addEventListener('pointerdown', () => synth.unlock(), { passive: true });
+
+  function createChamber(side, initialWobble, phase) {
+    return {
+      side, // 'left' | 'right'
+      cx: side === 'left' ? LEFT_CX : RIGHT_CX,
+      wobble: initialWobble,
+      wobbleVel: side === 'left' ? -1.4 : 1.5,
+      wobblePhase: phase,
+      bulge: 0,
+      bulgeVel: 0,
+      dent: 0,
+      dentX: 0,
+      spotX: side === 'left' ? -42 : 48,
+      spotDir: side === 'left' ? 1 : -1,
+      burst: false,
+      burstTime: 0,
+    };
+  }
+
+  function createPlayer(side, isAI) {
+    return {
+      side,
+      isAI,
+      x: side === 'left' ? 28 : -28,
+      vx: 0,
+      stompAnim: 0,
+      hitCooldown: 0,
+      recovery: 0,
+      squash: 0,
+      facing: side === 'left' ? 1 : -1,
+      // AI assist state
+      aiTimer: 0.16,
+      aiOffset: 18,
+      aiOffsetPhase: 0.8,
+      aiCommitDelay: 0,
+      // Burst launch state
+      launched: false,
+      launchX: 0,
+      launchY: 0,
+      launchVx: 0,
+      launchVy: 0,
+      launchRot: 0,
+      splashed: false,
+    };
+  }
+
+  function getChamberLoad(side, pressure) {
+    // Single shared amount of air: loadL + loadR === 1.0 always.
+    return side === 'left' ? 0.5 - 0.4 * pressure : 0.5 + 0.4 * pressure;
+  }
+
+  function getChamberMetrics(chamber, state) {
+    const load = getChamberLoad(chamber.side, state.pressure);
+    const inf = chamber.burst
+      ? 0.08
+      : clamp(load + chamber.bulge, 0.06, 1.06);
+    const halfW = 132 + (inf - 0.5) * 28;
+    const domeH = 26 + inf * 92;
+    const danger = clamp((load - 0.68) / 0.22, 0, 1);
+    const tiltOffset = (chamber.side === 'left' ? -1 : 1) * state.raftTilt * 16;
+    const waterBob =
+      Math.sin(state.elapsed * 3.1 + chamber.wobblePhase) * 4.5 +
+      chamber.wobble * 11 +
+      tiltOffset;
+    const baseY = WATER_Y + 6 + waterBob;
+    const trembleX = danger > 0.15 && !chamber.burst
+      ? Math.sin(state.elapsed * 52 + chamber.wobblePhase) * danger * 2.4
+      : 0;
+    const trembleY = danger > 0.15 && !chamber.burst
+      ? Math.cos(state.elapsed * 46 + chamber.wobblePhase) * danger * 1.8
+      : 0;
+    return { load, inf, halfW, domeH, danger, baseY, trembleX, trembleY };
+  }
+
+  function chamberSurfaceY(chamber, localX, state) {
+    const m = getChamberMetrics(chamber, state);
+    const norm = clamp(localX / m.halfW, -1, 1);
+    const arch = Math.sqrt(Math.max(0, 1 - norm * norm * 0.82));
+    const sway = Math.sin(state.elapsed * 4.4 + chamber.wobblePhase) * 2.2 * (1 - Math.abs(norm));
+    const dentFactor = chamber.dent > 0.001
+      ? chamber.dent * Math.exp(-Math.pow((localX - chamber.dentX) / 34, 2)) * 22
+      : 0;
+    const burstDip = chamber.burst ? 24 * (1 - Math.abs(norm) * 0.5) : 0;
+    return m.baseY + m.trembleY - m.domeH * arch + sway + dentFactor + burstDip;
+  }
+
+  function spawnParticles(state, x, y, color, count, speed = 170, upward = 120) {
+    for (let i = 0; i < count; i++) {
+      const angle = -Math.PI * Math.random();
+      const mag = (0.35 + Math.random() * 0.75) * speed;
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * mag + (Math.random() - 0.5) * 40,
+        vy: Math.sin(angle) * mag - upward * Math.random(),
+        r: 2.5 + Math.random() * 4.5,
+        life: 0.35 + Math.random() * 0.45,
+        maxLife: 0.8,
+        color,
+        gravity: 340,
+      });
+    }
+  }
+
+  function addFloater(state, x, y, text, color) {
+    state.floaters.push({ x, y, text, color, life: 0.75, maxLife: 0.75 });
+  }
+
+  function attemptStomp(player, chamber, otherChamber, state, api) {
+    if (player.recovery > 0 || player.hitCooldown > 0 || state.phase !== 'play') return;
+
+    const dist = Math.abs(player.x - chamber.spotX);
+    const hit = dist <= HIT_RADIUS;
+    player.stompAnim = 0.24;
+    player.squash = 1;
+    chamber.dent = 1;
+    chamber.dentX = player.x;
+
+    const worldX = chamber.cx + player.x;
+    const worldY = chamberSurfaceY(chamber, player.x, state);
+
+    if (hit) {
+      player.hitCooldown = HIT_COOLDOWN;
+      chamber.wobbleVel += (player.side === 'left' ? -3.4 : 3.4);
+      state.raftTiltVel += (player.side === 'left' ? -0.9 : 0.9);
+      const stress = getChamberLoad(otherChamber.side, state.pressure);
+
+      state.pulses.push({
+        from: player.side,
+        to: otherChamber.side,
+        progress: 0,
+        duration: PULSE_DURATION,
+        amount: HIT_TRANSFER,
+      });
+
+      spawnParticles(state, worldX, worldY - 4, '#fff4b8', 10, 150, 90);
+      addFloater(state, worldX, worldY - 56, 'PUMP!', '#ffe066');
+      synth.stompHit(stress);
+      api.shake(4.5, 0.11);
+      api.hitstop(0.032);
+    } else {
+      // Miss transfers ZERO pressure and incurs recovery penalty.
+      player.recovery = MISS_RECOVERY;
+      chamber.wobbleVel += (Math.random() - 0.5) * 2.2;
+      spawnParticles(state, worldX, worldY - 2, 'rgba(200,225,255,0.5)', 5, 85, 35);
+      addFloater(state, worldX, worldY - 52, 'MISS', '#ff8e8e');
+      synth.stompMiss();
+      api.shake(2.2, 0.08);
+    }
+  }
+
+  function triggerBurst(state, loserSide, api) {
+    state.phase = 'ended';
+    state.winReason = 'burst';
+    state.winner = loserSide === 'left' ? 'right' : 'left';
+    const loserChamber = state[loserSide];
+    const loserPlayer = loserSide === 'left' ? state.p1 : state.p2;
+    loserChamber.burst = true;
+    loserChamber.burstTime = 0;
+
+    const m = getChamberMetrics(loserChamber, state);
+    const popX = loserChamber.cx;
+    const popY = m.baseY - m.domeH * 0.55;
+    const burstColor = loserSide === 'left' ? '#ff6b4a' : '#38d9f5';
+
+    spawnParticles(state, popX, popY, burstColor, 34, 320, 210);
+    spawnParticles(state, popX, popY, '#ffffff', 22, 260, 180);
+
+    // Launch the rival off the burst chamber!
+    loserPlayer.launched = true;
+    loserPlayer.launchX = loserChamber.cx + loserPlayer.x;
+    loserPlayer.launchY = chamberSurfaceY(loserChamber, loserPlayer.x, state);
+    loserPlayer.launchVx = (loserSide === 'left' ? -1 : 1) * 140;
+    loserPlayer.launchVy = -390;
+
+    state.raftTiltVel += (loserSide === 'left' ? 3.2 : -3.2);
+    synth.burst();
+    api.hitstop(0.14);
+    api.shake(12, 0.38);
+  }
+
+  function updateAI(player, chamber, state, dt) {
+    player.aiOffsetPhase += dt * 1.7;
+    // Imperfect tracking: follows the moving spot with slight lag/weave
+    const drift = Math.sin(player.aiOffsetPhase) * 12 + Math.cos(player.aiOffsetPhase * 2.1) * 7;
+    const targetX = clamp(chamber.spotX + drift, -WALK_LIMIT, WALK_LIMIT);
+    const delta = targetX - player.x;
+
+    let moveDir = 0;
+    if (Math.abs(delta) > 5) {
+      moveDir = Math.sign(delta);
+    }
+
+    player.aiTimer -= dt;
+    let wantsStomp = false;
+    if (player.aiTimer <= 0 && player.recovery <= 0 && player.hitCooldown <= 0) {
+      player.aiTimer = 0.20 + Math.random() * 0.22;
+      const distToSpot = Math.abs(player.x - chamber.spotX);
+      if (distToSpot <= HIT_RADIUS - 2) {
+        if (Math.random() < 0.78) wantsStomp = true;
+      } else if (distToSpot <= HIT_RADIUS + 11 && Math.random() < 0.20) {
+        // Sometimes mistimes a stomp just as the spot passes
+        wantsStomp = true;
+      }
+    }
+
+    return { moveDir, wantsStomp };
+  }
+
+  function updatePlayer(player, chamber, otherChamber, state, dt, api) {
+    if (player.launched) {
+      player.launchVy += 920 * dt;
+      player.launchX += player.launchVx * dt;
+      player.launchY += player.launchVy * dt;
+      player.launchRot += (player.side === 'left' ? -5.5 : 5.5) * dt;
+      if (!player.splashed && player.launchY > WATER_Y + 6) {
+        player.splashed = true;
+        spawnParticles(state, player.launchX, WATER_Y + 4, '#8ad8ff', 18, 170, 160);
+      }
+      return;
+    }
+
+    player.hitCooldown = Math.max(0, player.hitCooldown - dt);
+    player.recovery = Math.max(0, player.recovery - dt);
+    player.stompAnim = Math.max(0, player.stompAnim - dt);
+    player.squash = Math.max(0, player.squash - dt * 5.2);
+
+    let moveDir = 0;
+    let wantsStomp = false;
+
+    if (state.phase === 'play') {
+      if (player.side === 'left') {
+        if (api.down('KeyA')) moveDir -= 1;
+        if (api.down('KeyD')) moveDir += 1;
+        if (api.pressed('KeyF')) wantsStomp = true;
+      } else if (!player.isAI) {
+        if (api.down('ArrowLeft')) moveDir -= 1;
+        if (api.down('ArrowRight')) moveDir += 1;
+        if (api.pressed('Enter') || api.pressed('NumpadEnter')) wantsStomp = true;
+      } else {
+        const ai = updateAI(player, chamber, state, dt);
+        moveDir = ai.moveDir;
+        wantsStomp = ai.wantsStomp;
+      }
+    }
+
+    if (moveDir !== 0) player.facing = moveDir;
+
+    // Recovery slows movement heavily for the first moment and blocks stomping.
+    const speedFactor = player.recovery > 0 ? 0.34 : 1;
+    const targetVx = moveDir * MOVE_SPEED * speedFactor;
+    player.vx = lerp(player.vx, targetVx, Math.min(1, dt * 18));
+    player.x = clamp(player.x + player.vx * dt, -WALK_LIMIT, WALK_LIMIT);
+
+    if (wantsStomp) {
+      attemptStomp(player, chamber, otherChamber, state, api);
+    }
+  }
+
+  function updateChamber(chamber, state, dt) {
+    // Spring-damper wobble so both sides visibly rock and slosh from frame 1
+    const waveForce = Math.sin(state.elapsed * 2.7 + chamber.wobblePhase) * 1.15;
+    chamber.wobbleVel += (-26 * chamber.wobble + waveForce) * dt;
+    chamber.wobbleVel *= Math.exp(-3.4 * dt);
+    chamber.wobble += chamber.wobbleVel * dt;
+
+    // Elastic bulge spring when receiving air
+    chamber.bulgeVel += (-55 * chamber.bulge) * dt;
+    chamber.bulgeVel *= Math.exp(-6.5 * dt);
+    chamber.bulge += chamber.bulgeVel * dt;
+
+    chamber.dent = Math.max(0, chamber.dent - dt * 5.5);
+
+    if (chamber.burst) {
+      chamber.burstTime += dt;
+      return;
+    }
+
+    // Soft spot patrols smoothly across the chamber
+    if (state.phase === 'play') {
+      const speedMod = 1 + 0.14 * Math.sin(state.elapsed * 1.7 + chamber.wobblePhase);
+      chamber.spotX += chamber.spotDir * SPOT_SPEED * speedMod * dt;
+      if (chamber.spotX >= WALK_LIMIT - 4) {
+        chamber.spotX = WALK_LIMIT - 4;
+        chamber.spotDir = -1;
+      } else if (chamber.spotX <= -(WALK_LIMIT - 4)) {
+        chamber.spotX = -(WALK_LIMIT - 4);
+        chamber.spotDir = 1;
+      }
+    }
+  }
+
+  function updatePulses(state, dt, api) {
+    for (let i = state.pulses.length - 1; i >= 0; i--) {
+      const pulse = state.pulses[i];
+      pulse.progress += dt / pulse.duration;
+      if (pulse.progress >= 1) {
+        const sign = pulse.to === 'right' ? 1 : -1;
+        state.pressure = clamp(state.pressure + sign * pulse.amount, -1, 1);
+
+        const targetChamber = state[pulse.to];
+        targetChamber.bulge += 0.14;
+        targetChamber.bulgeVel += 1.9;
+        targetChamber.wobbleVel += sign * 2.5;
+
+        const m = getChamberMetrics(targetChamber, state);
+        const bulgeColor = pulse.to === 'right' ? '#7ef0ff' : '#ff9d7e';
+        spawnParticles(state, targetChamber.cx, m.baseY - m.domeH, bulgeColor, 8, 120, 75);
+
+        const load = getChamberLoad(pulse.to, state.pressure);
+        if (load > 0.72) {
+          synth.creak(0.88);
+        }
+
+        state.pulses.splice(i, 1);
+
+        if (state.phase === 'play') {
+          if (state.pressure >= 1) {
+            triggerBurst(state, 'right', api);
+            return;
+          } else if (state.pressure <= -1) {
+            triggerBurst(state, 'left', api);
+            return;
+          }
+        }
+      }
+    }
+  }
+
+  function drawWater(ctx, state) {
+    const grad = ctx.createLinearGradient(0, 0, 0, LOGICAL_HEIGHT);
+    grad.addColorStop(0, '#09111e');
+    grad.addColorStop(0.55, '#0e1b2d');
+    grad.addColorStop(0.73, '#0a1728');
+    grad.addColorStop(1, '#040a12');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+    // Subtle moonlit horizon glow
+    const moonGlow = ctx.createRadialGradient(480, 320, 20, 480, 320, 380);
+    moonGlow.addColorStop(0, 'rgba(62, 118, 175, 0.16)');
+    moonGlow.addColorStop(1, 'rgba(9, 17, 30, 0)');
+    ctx.fillStyle = moonGlow;
+    ctx.fillRect(0, 60, LOGICAL_WIDTH, 380);
+
+    // Back wave band
+    ctx.beginPath();
+    ctx.moveTo(0, LOGICAL_HEIGHT);
+    for (let x = 0; x <= LOGICAL_WIDTH; x += 20) {
+      const y = WATER_Y - 3 + Math.sin(x * 0.022 + state.elapsed * 2.1) * 4;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    ctx.closePath();
+    ctx.fillStyle = '#0c1f35';
+    ctx.fill();
+
+    // Water surface shimmer lines behind raft
+    ctx.strokeStyle = 'rgba(130, 195, 255, 0.14)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let x = 0; x <= LOGICAL_WIDTH; x += 18) {
+      const y = WATER_Y - 3 + Math.sin(x * 0.022 + state.elapsed * 2.1) * 4;
+      if (x === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  function drawForegroundWater(ctx, state) {
+    ctx.beginPath();
+    ctx.moveTo(0, LOGICAL_HEIGHT);
+    for (let x = 0; x <= LOGICAL_WIDTH; x += 16) {
+      const y = WATER_Y + 14 +
+        Math.sin(x * 0.028 - state.elapsed * 2.8) * 4.5 +
+        Math.cos(x * 0.013 + state.elapsed * 1.4) * 2.5;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(7, 17, 30, 0.86)';
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(120, 192, 255, 0.20)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let x = 0; x <= LOGICAL_WIDTH; x += 16) {
+      const y = WATER_Y + 14 +
+        Math.sin(x * 0.028 - state.elapsed * 2.8) * 4.5 +
+        Math.cos(x * 0.013 + state.elapsed * 1.4) * 2.5;
+      if (x === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  function drawPipe(ctx, state) {
+    const lm = getChamberMetrics(state.left, state);
+    const rm = getChamberMetrics(state.right, state);
+
+    const x1 = state.left.cx + lm.halfW - 10;
+    const y1 = lm.baseY - 22;
+    const x2 = state.right.cx - rm.halfW + 10;
+    const y2 = rm.baseY - 22;
+    const midX = (x1 + x2) / 2;
+    const midY = (y1 + y2) / 2 - 12;
+
+    // Outer pipe shadow & casing
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(midX, midY, x2, y2);
+    ctx.strokeStyle = '#090f18';
+    ctx.lineWidth = 26;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(midX, midY, x2, y2);
+    ctx.strokeStyle = '#334863';
+    ctx.lineWidth = 18;
+    ctx.stroke();
+
+    // Inner translucent air channel
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(midX, midY, x2, y2);
+    ctx.strokeStyle = '#18273a';
+    ctx.lineWidth = 10;
+    ctx.stroke();
+
+    // Pipe collar clamps on both ends
+    for (const [cx, cy] of [[x1 + 6, y1 - 1], [x2 - 6, y2 - 1]]) {
+      ctx.fillStyle = '#6c84a3';
+      ctx.strokeStyle = '#0c131d';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(cx - 5, cy - 13, 10, 26, 4);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Travelling air pulses along quadratic Bezier
+    for (const pulse of state.pulses) {
+      const t = pulse.from === 'left' ? pulse.progress : 1 - pulse.progress;
+      const omt = 1 - t;
+      const px = omt * omt * x1 + 2 * omt * t * midX + t * t * x2;
+      const py = omt * omt * y1 + 2 * omt * t * midY + t * t * y2;
+      const color = pulse.from === 'left' ? '#ffae6e' : '#7ef0ff';
+
+      // Pipe bulge glow
+      const glow = ctx.createRadialGradient(px, py, 2, px, py, 22);
+      glow.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+      glow.addColorStop(0.45, color);
+      glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(px, py, 22, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Core pressurized air slug
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(px, py, 13, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawChamber(ctx, chamber, state) {
+    const m = getChamberMetrics(chamber, state);
+    const isLeft = chamber.side === 'left';
+    const baseColor = isLeft ? '#ff6b4a' : '#2fd2ee';
+    const darkColor = isLeft ? '#b83d24' : '#16859b';
+    const dangerTint = isLeft ? '#ffd1c4' : '#d8fbff';
+
+    ctx.save();
+    ctx.translate(chamber.cx + m.trembleX, 0);
+
+    if (chamber.burst) {
+      // Collapsed torn rubber remnant
+      ctx.beginPath();
+      ctx.moveTo(-m.halfW, m.baseY + 8);
+      ctx.lineTo(-m.halfW * 0.55, m.baseY - 12);
+      ctx.lineTo(-18, m.baseY + 2);
+      ctx.lineTo(14, m.baseY - 16);
+      ctx.lineTo(m.halfW * 0.6, m.baseY - 6);
+      ctx.lineTo(m.halfW, m.baseY + 8);
+      ctx.closePath();
+      ctx.fillStyle = darkColor;
+      ctx.fill();
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = '#090e16';
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    // Build simple chamber outline from sampled dome curve + flat bottom hull
+    const samples = 24;
+    ctx.beginPath();
+    ctx.moveTo(-m.halfW, m.baseY + 10);
+    for (let i = 0; i <= samples; i++) {
+      const lx = -m.halfW + (2 * m.halfW * i) / samples;
+      const sy = chamberSurfaceY(chamber, lx, state);
+      ctx.lineTo(lx, sy);
+    }
+    ctx.lineTo(m.halfW, m.baseY + 10);
+    ctx.quadraticCurveTo(0, m.baseY + 22, -m.halfW, m.baseY + 10);
+    ctx.closePath();
+
+    // Chamber fill gradient
+    const fill = ctx.createLinearGradient(0, m.baseY - m.domeH, 0, m.baseY + 16);
+    fill.addColorStop(0, m.danger > 0.55 && Math.sin(state.elapsed * 26) > 0 ? dangerTint : baseColor);
+    fill.addColorStop(1, darkColor);
+    ctx.fillStyle = fill;
+    ctx.fill();
+
+    // Bold simple chamber outline
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = m.danger > 0.65 && Math.sin(state.elapsed * 24) > 0 ? '#ffffff' : '#0b1019';
+    ctx.stroke();
+
+    // Inner rubber highlight rib
+    ctx.beginPath();
+    for (let i = 3; i <= samples - 3; i++) {
+      const lx = -m.halfW + (2 * m.halfW * i) / samples;
+      const sy = chamberSurfaceY(chamber, lx, state) + 9;
+      if (i === 3) ctx.moveTo(lx, sy);
+      else ctx.lineTo(lx, sy);
+    }
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    // Strain lines appear when pressure rises high
+    if (m.danger > 0.25) {
+      ctx.strokeStyle = `rgba(255, 255, 255, ${0.25 + m.danger * 0.5})`;
+      ctx.lineWidth = 2;
+      for (const sideSign of [-1, 1]) {
+        const sx = sideSign * m.halfW * 0.62;
+        const sy = chamberSurfaceY(chamber, sx, state) + 18;
+        ctx.beginPath();
+        ctx.moveTo(sx - 8, sy);
+        ctx.lineTo(sx + 8, sy + 10);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  function drawSoftSpot(ctx, chamber, player, state) {
+    if (chamber.burst) return;
+    const m = getChamberMetrics(chamber, state);
+    const wx = chamber.cx + m.trembleX + chamber.spotX;
+    const wy = chamberSurfaceY(chamber, chamber.spotX, state);
+    const inRange = Math.abs(player.x - chamber.spotX) <= HIT_RADIUS && player.recovery <= 0;
+    const pulse = 0.5 + 0.5 * Math.sin(state.elapsed * 8);
+
+    ctx.save();
+    ctx.translate(wx, wy);
+
+    // Outer target halo when player is aligned!
+    if (inRange) {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, HIT_RADIUS + 4, 10, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255, 240, 120, 0.9)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+
+    // Visible rubber valve patch on the chamber surface
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 22, 8, 0, 0, Math.PI * 2);
+    ctx.fillStyle = inRange ? '#ffe45e' : '#fff5cf';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#121923';
+    ctx.stroke();
+
+    // Inner bullseye dot
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 9 + pulse * 2, 3.5, 0, 0, Math.PI * 2);
+    ctx.fillStyle = inRange ? '#ff4d2e' : '#e68a2e';
+    ctx.fill();
+
+    // Subtle floating down-arrow marker above the soft spot
+    const arrowY = -14 - pulse * 3;
+    ctx.beginPath();
+    ctx.moveTo(-6, arrowY - 6);
+    ctx.lineTo(6, arrowY - 6);
+    ctx.lineTo(0, arrowY);
+    ctx.closePath();
+    ctx.fillStyle = inRange ? '#ffe45e' : 'rgba(255, 245, 207, 0.85)';
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawCharacter(ctx, player, chamber, state) {
+    const isLeft = player.side === 'left';
+    const bodyColor = isLeft ? '#ff825c' : '#50e3ff';
+    const trimColor = isLeft ? '#ffd166' : '#a8ffef';
+
+    ctx.save();
+
+    if (player.launched) {
+      ctx.translate(player.launchX, player.launchY);
+      ctx.rotate(player.launchRot);
+    } else {
+      const m = getChamberMetrics(chamber, state);
+      const wx = chamber.cx + m.trembleX + player.x;
+      const hop = player.stompAnim > 0.14
+        ? -Math.sin(((player.stompAnim - 0.14) / 0.10) * Math.PI) * 18
+        : 0;
+      const wy = chamberSurfaceY(chamber, player.x, state) + hop;
+      ctx.translate(wx, wy);
+
+      if (player.recovery > 0) {
+        // Wobbly tripped pose on miss
+        ctx.rotate(Math.sin(state.elapsed * 26) * 0.24);
+        ctx.scale(1.14, 0.84);
+      } else {
+        const sy = 1 - player.squash * 0.22;
+        const sx = 1 + player.squash * 0.20;
+        ctx.scale(sx, sy);
+      }
+    }
+
+    // Heavy stomping boots
+    const stompLift = player.stompAnim > 0.14 ? -6 : 0;
+    ctx.fillStyle = '#1b2432';
+    ctx.strokeStyle = '#090d14';
+    ctx.lineWidth = 2.5;
+    for (const bx of [-10, 10]) {
+      ctx.beginPath();
+      ctx.roundRect(bx - 7, -11 + stompLift, 14, 11, 4);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Round body
+    ctx.fillStyle = bodyColor;
+    ctx.beginPath();
+    ctx.arc(0, -25, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Headband / rival stripe
+    ctx.fillStyle = trimColor;
+    ctx.beginPath();
+    ctx.roundRect(-16, -33, 32, 6, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // Eyes
+    const look = player.facing * 2.5;
+    ctx.fillStyle = '#0b1019';
+    if (player.recovery > 0) {
+      // Dizzy X eyes on miss
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = '#0b1019';
+      for (const ex of [-5 + look, 5 + look]) {
+        ctx.beginPath();
+        ctx.moveTo(ex - 2.5, -24.5);
+        ctx.lineTo(ex + 2.5, -19.5);
+        ctx.moveTo(ex + 2.5, -24.5);
+        ctx.lineTo(ex - 2.5, -19.5);
+        ctx.stroke();
+      }
+    } else {
+      ctx.beginPath();
+      ctx.arc(-5 + look, -22, 2.7, 0, Math.PI * 2);
+      ctx.arc(5 + look, -22, 2.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Player label tag above head
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = trimColor;
+    const tag = isLeft ? 'P1' : (player.isAI ? 'CPU' : 'P2');
+    ctx.fillText(tag, 0, -49);
+
+    ctx.restore();
+  }
+
+  function drawParticles(ctx, state) {
+    for (const p of state.particles) {
+      const alpha = clamp(p.life / p.maxLife, 0, 1);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    for (const f of state.floaters) {
+      const alpha = clamp(f.life / f.maxLife, 0, 1);
+      ctx.globalAlpha = alpha;
+      ctx.font = '800 16px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#090c12';
+      ctx.fillText(f.text, f.x + 1, f.y + 1);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, f.x, f.y);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawHUD(ctx, state) {
+    const p1Pct = Math.round(getChamberLoad('left', state.pressure) * 100);
+    const p2Pct = 100 - p1Pct;
+
+    // Top pressure balance bar (shows single shared air split)
+    const barX = 310;
+    const barY = 22;
+    const barW = 340;
+    const barH = 18;
+    const splitX = barX + barW * (p1Pct / 100);
+
+    ctx.fillStyle = 'rgba(10, 16, 26, 0.85)';
+    ctx.beginPath();
+    ctx.roundRect(barX - 3, barY - 3, barW + 6, barH + 6, 10);
+    ctx.fill();
+
+    // P1 share (left)
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, barW, barH, 8);
+    ctx.clip();
+    ctx.fillStyle = '#ff6b4a';
+    ctx.fillRect(barX, barY, splitX - barX, barH);
+    ctx.fillStyle = '#2fd2ee';
+    ctx.fillRect(splitX, barY, barX + barW - splitX, barH);
+    ctx.restore();
+
+    // Center 50/50 tick & current split needle
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(barX + barW / 2, barY - 4);
+    ctx.lineTo(barX + barW / 2, barY + barH + 4);
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(splitX - 2, barY - 2, 4, barH + 4);
+
+    // Timer
+    const timeStr = state.timeLeft.toFixed(1) + 's';
+    ctx.font = '800 26px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = state.timeLeft <= 5 ? '#ff7c6b' : '#f4f8ff';
+    ctx.fillText(timeStr, LOGICAL_WIDTH / 2, 72);
+
+    // Side readouts
+    ctx.textAlign = 'left';
+    ctx.font = '800 20px system-ui, sans-serif';
+    ctx.fillStyle = '#ff8c70';
+    ctx.fillText(`P1  ${p1Pct}%`, 26, 38);
+    ctx.font = '500 13px system-ui, sans-serif';
+    ctx.fillStyle = '#9bb1cc';
+    ctx.fillText('A / D move · F stomp', 26, 58);
+
+    ctx.textAlign = 'right';
+    ctx.font = '800 20px system-ui, sans-serif';
+    ctx.fillStyle = '#5ee6ff';
+    const rightLabel = state.p2.isAI ? 'CPU' : 'P2';
+    ctx.fillText(`${p2Pct}%  ${rightLabel}`, LOGICAL_WIDTH - 26, 38);
+    ctx.font = '500 13px system-ui, sans-serif';
+    ctx.fillStyle = '#9bb1cc';
+    ctx.fillText(
+      state.p2.isAI ? 'Solo Assist active · P for 2P' : '← / → move · Enter stomp',
+      LOGICAL_WIDTH - 26,
+      58
+    );
+
+    // Bottom subtle helper line
+    ctx.textAlign = 'center';
+    ctx.font = '500 13px system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(186, 208, 232, 0.72)';
+    const modeText = state.p2.isAI ? 'Mode: 1P vs CPU (P toggles 2P)' : 'Mode: 2P Local (P toggles CPU)';
+    ctx.fillText(
+      `Stomp the moving patch to pump air across the pipe · ${modeText} · R resets`,
+      LOGICAL_WIDTH / 2,
+      LOGICAL_HEIGHT - 16
+    );
+  }
+
+  function drawEndBanner(ctx, state) {
+    if (state.phase !== 'ended') return;
+
+    ctx.fillStyle = 'rgba(8, 13, 22, 0.76)';
+    ctx.beginPath();
+    ctx.roundRect(230, 108, 500, 114, 16);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    let title = 'DRAW!';
+    let titleColor = '#f4f8ff';
+    if (state.winner === 'left') {
+      title = state.winReason === 'burst' ? 'P1 WINS — RIVAL BURST!' : 'P1 WINS — LOWER PRESSURE!';
+      titleColor = '#ff8c70';
+    } else if (state.winner === 'right') {
+      const p2Name = state.p2.isAI ? 'CPU' : 'P2';
+      title = state.winReason === 'burst'
+        ? `${p2Name} WINS — RIVAL BURST!`
+        : `${p2Name} WINS — LOWER PRESSURE!`;
+      titleColor = '#5ee6ff';
+    } else {
+      title = 'TIME UP — EQUAL PRESSURE DRAW!';
+    }
+
+    ctx.textAlign = 'center';
+    ctx.font = '800 26px system-ui, sans-serif';
+    ctx.fillStyle = titleColor;
+    ctx.fillText(title, LOGICAL_WIDTH / 2, 154);
+
+    ctx.font = '600 15px system-ui, sans-serif';
+    ctx.fillStyle = '#cfe0f5';
+    ctx.fillText('Press R to reset both chambers · P toggles 2P', LOGICAL_WIDTH / 2, 192);
+  }
+
+  createGame({
+    canvas: document.querySelector('canvas'),
+    width: LOGICAL_WIDTH,
+    height: LOGICAL_HEIGHT,
+
+    start() {
+      return {
+        phase: 'play', // 'play' | 'ended'
+        elapsed: 0,
+        timeLeft: ROUND_SECONDS,
+        lastWholeSecond: ROUND_SECONDS,
+        pressure: 0, // Single shared value in [-1, 1]: <0 inflates left, >0 inflates right
+        raftTilt: 0.04,
+        raftTiltVel: -0.18,
+        creakTimer: 0.9,
+        winner: null,
+        winReason: null,
+        left: createChamber('left', 0.24, 0.3),
+        right: createChamber('right', -0.22, 2.2),
+        p1: createPlayer('left', false),
+        p2: createPlayer('right', !twoHumans),
+        pulses: [],
+        particles: [],
+        floaters: [],
+      };
+    },
+
+    update(state, dt, api) {
+      state.elapsed += dt;
+
+      if (api.pressed('KeyP')) {
+        twoHumans = !twoHumans;
+        state.p2.isAI = !twoHumans;
+        api.sound('click');
+      }
+
+      // Raft overall rocking on dark water
+      const raftWave = Math.sin(state.elapsed * 1.9) * 0.09;
+      state.raftTiltVel += (-12 * (state.raftTilt - raftWave)) * dt;
+      state.raftTiltVel *= Math.exp(-2.8 * dt);
+      state.raftTilt += state.raftTiltVel * dt;
+
+      updateChamber(state.left, state, dt);
+      updateChamber(state.right, state, dt);
+      updatePlayer(state.p1, state.left, state.right, state, dt, api);
+      updatePlayer(state.p2, state.right, state.left, state, dt, api);
+      updatePulses(state, dt, api);
+
+      // Ambient rubber creak when either chamber is under high strain
+      const maxStress = Math.max(
+        getChamberLoad('left', state.pressure),
+        getChamberLoad('right', state.pressure)
+      );
+      if (state.phase === 'play' && maxStress > 0.68) {
+        state.creakTimer -= dt;
+        if (state.creakTimer <= 0) {
+          state.creakTimer = clamp(1.25 - (maxStress - 0.68) * 3.5, 0.35, 1.1);
+          synth.creak((maxStress - 0.5) * 1.8);
+        }
+      }
+
+      // Countdown timer
+      if (state.phase === 'play') {
+        state.timeLeft = Math.max(0, state.timeLeft - dt);
+        const whole = Math.ceil(state.timeLeft);
+        if (whole < state.lastWholeSecond && whole > 0 && whole <= 5) {
+          synth.tick(whole <= 2);
+        }
+        state.lastWholeSecond = whole;
+
+        if (state.timeLeft <= 0) {
+          state.phase = 'ended';
+          state.winReason = 'time';
+          if (Math.abs(state.pressure) < 0.005) {
+            state.winner = 'draw';
+            synth.roundEnd(true);
+          } else if (state.pressure > 0) {
+            // Right has more pressure -> Left has lower pressure -> Left wins
+            state.winner = 'left';
+            synth.roundEnd(false);
+          } else {
+            state.winner = 'right';
+            synth.roundEnd(false);
+          }
+        }
+      }
+
+      // Update particles & floating labels
+      for (let i = state.particles.length - 1; i >= 0; i--) {
+        const p = state.particles[i];
+        p.life -= dt;
+        if (p.life <= 0) {
+          state.particles.splice(i, 1);
+          continue;
+        }
+        p.vy += p.gravity * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+      }
+
+      for (let i = state.floaters.length - 1; i >= 0; i--) {
+        const f = state.floaters[i];
+        f.life -= dt;
+        f.y -= 28 * dt;
+        if (f.life <= 0) state.floaters.splice(i, 1);
+      }
+    },
+
+    draw(state, ctx) {
+      drawWater(ctx, state);
+      drawPipe(ctx, state);
+      drawChamber(ctx, state.left, state);
+      drawChamber(ctx, state.right, state);
+      drawSoftSpot(ctx, state.left, state.p1, state);
+      drawSoftSpot(ctx, state.right, state.p2, state);
+      drawCharacter(ctx, state.p1, state.left, state);
+      drawCharacter(ctx, state.p2, state.right, state);
+      drawForegroundWater(ctx, state);
+      drawParticles(ctx, state);
+      drawHUD(ctx, state);
+      drawEndBanner(ctx, state);
+    },
+  });
+</script>
+</html>
