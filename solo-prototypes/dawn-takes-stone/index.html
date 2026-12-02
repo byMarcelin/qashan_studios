@@ -1,0 +1,2085 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dawn Takes Stone · Mountaintop Observatory</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d131d;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      color: #f4efe4;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+    #hud {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 16px 20px;
+    }
+    .top-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+    }
+    .panel {
+      background: rgba(12, 18, 28, 0.72);
+      border: 1px solid rgba(235, 198, 128, 0.28);
+      border-radius: 10px;
+      padding: 10px 14px;
+      backdrop-filter: blur(8px);
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+    }
+    .title {
+      font-family: Georgia, 'Times New Roman', serif;
+      font-size: 16px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #f3d293;
+      margin: 0 0 4px 0;
+    }
+    .meta {
+      font-size: 13px;
+      line-height: 1.45;
+      color: #e6dfd2;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+    .badge-dawn { background: rgba(255, 196, 102, 0.22); color: #ffd68a; border: 1px solid rgba(255, 196, 102, 0.45); }
+    .badge-east { background: rgba(132, 212, 255, 0.18); color: #9adfff; border: 1px solid rgba(132, 212, 255, 0.45); }
+    .badge-done { background: rgba(124, 232, 168, 0.2); color: #9df0be; border: 1px solid rgba(124, 232, 168, 0.45); }
+    .status-line {
+      margin-top: 5px;
+      font-size: 12px;
+      color: #c7c0b3;
+    }
+    .status-ok { color: #8de6b3; font-weight: 600; }
+    .status-warn { color: #f6b36b; font-weight: 600; }
+
+    .lock-banner {
+      align-self: center;
+      font-size: 12px;
+      letter-spacing: 0.03em;
+      color: #e8decb;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(12, 18, 28, 0.68);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      transition: opacity 0.25s ease;
+    }
+    .lock-banner.hidden { opacity: 0; }
+
+    #reticle-wrap {
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    #reticle {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(255, 245, 224, 0.85);
+      background: rgba(255, 245, 224, 0.25);
+      transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+    }
+    #reticle.active {
+      transform: scale(1.45);
+      border-color: #ffd37a;
+      background: rgba(255, 211, 122, 0.45);
+    }
+    #prompt {
+      margin-top: 14px;
+      background: rgba(12, 18, 28, 0.84);
+      border: 1px solid rgba(243, 210, 147, 0.38);
+      border-radius: 7px;
+      padding: 5px 11px;
+      font-size: 12px;
+      white-space: nowrap;
+      color: #fff6e5;
+      opacity: 0;
+      transform: translateY(3px);
+      transition: opacity 0.12s ease, transform 0.12s ease;
+    }
+    #prompt.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .bottom-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 12px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+      color: #d6cfc2;
+    }
+    .keycap {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #ffebc2;
+      font-weight: 600;
+      margin-right: 4px;
+    }
+    #toast {
+      position: fixed;
+      left: 50%;
+      bottom: 72px;
+      transform: translateX(-50%);
+      background: rgba(16, 23, 34, 0.88);
+      border: 1px solid rgba(245, 200, 118, 0.45);
+      color: #ffefd0;
+      padding: 8px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+    #toast.visible { opacity: 1; }
+
+    #win-overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(10, 15, 24, 0.46);
+      backdrop-filter: blur(4px);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.4s ease;
+    }
+    #win-overlay.visible { opacity: 1; }
+    .win-card {
+      text-align: center;
+      padding: 26px 34px;
+      border-radius: 14px;
+      background: rgba(14, 20, 31, 0.92);
+      border: 1px solid rgba(243, 210, 147, 0.55);
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+      max-width: 420px;
+    }
+    .win-card h2 {
+      margin: 0 0 8px 0;
+      font-family: Georgia, 'Times New Roman', serif;
+      color: #f6d591;
+      letter-spacing: 0.06em;
+    }
+    .win-card p {
+      margin: 6px 0;
+      font-size: 14px;
+      line-height: 1.5;
+      color: #e4ddd0;
+    }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div class="top-row">
+      <div class="panel">
+        <h1 class="title">Dawn Takes Stone</h1>
+        <div class="meta" id="phase-label">
+          <span class="badge badge-dawn">Pulse I</span> Dawn from South (shines North)
+        </div>
+        <div class="status-line" id="clue-status">Sun Clue Vault: <span class="status-warn">Buried inside ruin</span></div>
+        <div class="status-line" id="held-status">Carrying: <span>None</span></div>
+      </div>
+
+      <div class="lock-banner" id="lock-banner">Click viewport for mouse look · Drag or Arrows also turn</div>
+
+      <div class="panel" style="text-align:right; max-width:255px;">
+        <div class="meta" style="color:#f3d293; font-weight:600;" id="preview-summary">Shadow Preview Ready</div>
+        <div class="status-line" id="voxel-counts">Ruin stones: —</div>
+        <div class="status-line">Amber = vaporizes · Blue = shadowed</div>
+      </div>
+    </div>
+
+    <div class="bottom-row">
+      <div class="panel controls">
+        <span><span class="keycap">WASD</span>Move</span>
+        <span><span class="keycap">Mouse</span>Look</span>
+        <span><span class="keycap">E</span>Take / Snap Blocker</span>
+        <span><span class="keycap">F</span>Fire Solar Pulse</span>
+        <span><span class="keycap">R</span>Restore Room</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="reticle-wrap">
+    <div id="reticle"></div>
+    <div id="prompt"></div>
+  </div>
+
+  <div id="toast"></div>
+
+  <div id="win-overlay">
+    <div class="win-card">
+      <h2>Sanctum Excavated</h2>
+      <p>The narrow rib revealed the buried dawn dial, sheltered the upper crossing under the solstice beam, and brought you safely to the astrolabe.</p>
+      <p style="color:#f3d293; margin-top:12px;">Press <span class="keycap">R</span> to restore the intact ruin.</p>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+
+    // ------------------------------------------------------------
+    // Constants & World Layout
+    // ------------------------------------------------------------
+    const EYE_HEIGHT = 1.58;
+    const PLAYER_HEIGHT = 1.75;
+    const PLAYER_RADIUS = 0.28;
+    const STEP_HEIGHT = 0.60;
+    const WALK_SPEED = 4.2;
+    const GRAVITY = 26.0;
+    const REACH_RANGE = 8.5;
+
+    const PULSE_DIRS = {
+      1: new THREE.Vector3(0, 0, -1), // Pulse I: South -> North
+      2: new THREE.Vector3(-1, 0, 0), // Pulse II: East -> West
+    };
+
+    const BLOCKER_DEFS = [
+      { id: 'wide', name: 'Wide Bastion (3x1)', w: 3, h: 1, d: 1, color: 0xb68d57, trim: 0xe3b874, defaultSocket: 'p1-center' },
+      { id: 'narrow', name: 'Narrow Prism (1x1)', w: 1, h: 1, d: 1, color: 0x3b4859, trim: 0x8ad4ff, defaultSocket: 'dock-west' },
+      { id: 'sentinel', name: 'Sentinel Block (1x1)', w: 1, h: 1, d: 1, color: 0x454055, trim: 0xffc66d, defaultSocket: 'dock-east' },
+    ];
+
+    const SOCKET_DEFS = [
+      { id: 'dock-west', label: 'West Staging Pad', x: -6.2, y: 0.0, z: 6.2, axis: 'X', zone: 'dock' },
+      { id: 'dock-east', label: 'East Staging Pad', x: 6.2, y: 0.0, z: 6.2, axis: 'X', zone: 'dock' },
+      { id: 'p1-left', label: 'South-West Plinth', x: -4.0, y: 0.0, z: 5.0, axis: 'X', zone: 'p1' },
+      { id: 'p1-center', label: 'Center Dawn Plinth', x: 0.0, y: 0.0, z: 5.0, axis: 'X', zone: 'p1' },
+      { id: 'p1-right', label: 'South-East Plinth', x: 4.0, y: 0.0, z: 5.0, axis: 'X', zone: 'p1' },
+      { id: 'p2-gallery', label: 'East Gallery Socket', x: 5.2, y: 0.0, z: -2.0, axis: 'Z', zone: 'p2' },
+      { id: 'p2-bridge1', label: 'Solstice Socket A', x: 5.2, y: 0.0, z: -6.0, axis: 'Z', zone: 'p2' },
+      { id: 'p2-bridge2', label: 'Solstice Socket B', x: 5.2, y: 0.0, z: -7.0, axis: 'Z', zone: 'p2' },
+    ];
+
+    // Permanent solid architecture AABBs [minX, maxX, minY, maxY, minZ, maxZ, kind]
+    const PERM_SOLIDS = [
+      // Main South Observatory Terrace (walkable top y = 0.0)
+      { minX: -8.6, maxX: 8.6, minY: -2.5, maxY: 0.0, minZ: 3.5, maxZ: 12.2, kind: 'terrace' },
+      // Raised South Overlook Deck (y = 0.44 < 0.50 center of gy=0, gives crisp sightline over blockers onto the shadowed blocks)
+      { minX: -6.5, maxX: 6.5, minY: 0.0, maxY: 0.44, minZ: 7.8, maxZ: 11.8, kind: 'terrace' },
+      // Gentle threshold curb leading from terrace (y=0) to preserved rib (y=1) without blocking gy=0 (center y=0.5)
+      { minX: -1.5, maxX: 1.5, minY: 0.0, maxY: 0.45, minZ: 3.5, maxZ: 4.1, kind: 'curb' },
+      // Sunken Chamber Pit Floor (y = -1.5)
+      { minX: -8.2, maxX: 8.2, minY: -3.0, maxY: -1.5, minZ: -10.0, maxZ: 3.5, kind: 'pit' },
+      // Outer West return stairs from sunken pit back to South Terrace (outside [-4, +4] ruin beam)
+      { minX: -5.6, maxX: -4.6, minY: -1.5, maxY: -1.12, minZ: 1.5, maxZ: 2.0, kind: 'stair' },
+      { minX: -5.6, maxX: -4.6, minY: -1.5, maxY: -0.75, minZ: 2.0, maxZ: 2.5, kind: 'stair' },
+      { minX: -5.6, maxX: -4.6, minY: -1.5, maxY: -0.37, minZ: 2.5, maxZ: 3.0, kind: 'stair' },
+      { minX: -5.6, maxX: -4.6, minY: -1.5, maxY: 0.0, minZ: 3.0, maxZ: 3.5, kind: 'stair' },
+      // East Sun-Walk extending north along cliff (walkable top y = 0.0)
+      { minX: 4.5, maxX: 6.5, minY: -2.5, maxY: 0.0, minZ: -8.8, maxZ: 3.5, kind: 'terrace' },
+      // East Heliostat Parapet Shield (blocks Pulse II from hitting south half z in [-3.5, +3.45], leaving aperture z in [-7.5, -3.5] open!)
+      { minX: 4.6, maxX: 4.95, minY: 0.0, maxY: 0.95, minZ: -3.5, maxZ: 3.45, kind: 'parapet' },
+      // Permanent Cliff Bastion protecting North-West Sanctum bridges from Pulse I (gz = -3, gx = -5..-2, 4m tall)
+      { minX: -5.5, maxX: -1.5, minY: -1.5, maxY: 4.0, minZ: -3.5, maxZ: -2.5, kind: 'cliff' },
+      // Permanent Basalt Threshold Step connecting Center Rib (0,-3) to West Bridge (-1,-4)
+      { minX: -1.5, maxX: -0.5, minY: -1.5, maxY: 1.0, minZ: -3.5, maxZ: -2.5, kind: 'basalt' },
+      // Goal Sanctum Astrolabe Pedestal at (-2, -8) (walkable top y = 1.0)
+      { minX: -2.5, maxX: -1.5, minY: -1.5, maxY: 1.0, minZ: -8.5, maxZ: -7.5, kind: 'goal' },
+      // Sun-Clue Vault Plinth down inside sunken chamber at (gx = +1, gz = 0)
+      { minX: 0.68, maxX: 1.52, minY: -1.5, maxY: -0.68, minZ: -0.42, maxZ: 0.42, kind: 'cluePlinth' },
+      // Terrace flanking low boundary rails (keep player neatly on mountaintop plateau)
+      { minX: -8.9, maxX: -8.5, minY: -1.5, maxY: 0.7, minZ: -10.0, maxZ: 12.2, kind: 'rail' },
+      { minX: 8.5, maxX: 8.9, minY: -1.5, maxY: 0.7, minZ: -10.0, maxZ: 12.2, kind: 'rail' },
+      { minX: -8.9, maxX: 8.9, minY: -1.5, maxY: 0.7, minZ: 11.9, maxZ: 12.4, kind: 'rail' },
+    ];
+
+    function buildInitialRuinVoxels() {
+      const cells = new Map();
+      const add = (gx, gy, gz, tag = 'stone') => {
+        cells.set(`${gx},${gy},${gz}`, { gx, gy, gz, tag, alive: true });
+      };
+
+      // 1. Broad Front Facade Wall (gz = +3, gx = -4..+4, gy = 0..3 + crenellations at gy = 4)
+      for (let gx = -4; gx <= 4; gx++) {
+        for (let gy = 0; gy <= 3; gy++) {
+          add(gx, gy, 3, gx === 0 && gy === 0 ? 'rib' : 'facade');
+        }
+        if (Math.abs(gx) % 2 === 0) add(gx, 4, 3, 'facade');
+      }
+
+      // 2. Center Spine Rib (gx = 0, gz = +2..-5, gy = 0) + upper sacrificial arches (gy = 1..2)
+      for (let gz = 2; gz >= -5; gz--) {
+        add(0, 0, gz, 'rib');
+        if (gz >= -1) {
+          add(0, 1, gz, 'arch');
+          if (gz === 1 || gz === -1) add(0, 2, gz, 'arch');
+        }
+      }
+
+      // 3. Outer Ruin Vaults & Wing Buttresses (gz = +2..-1) that crumble to expose the sunken chamber
+      for (let gz = 2; gz >= -1; gz--) {
+        for (const gx of [-4, -3, -2, 2, 3, 4]) {
+          add(gx, 0, gz, 'ruin');
+          if (gz === 2 || gz === 0) add(gx, 1, gz, 'ruin');
+          if (gz === 2 && Math.abs(gx) >= 3) add(gx, 2, gz, 'ruin');
+        }
+      }
+
+      // 4. Clue Burial Cap & Inner Flanks (gx = +1 & -1 around gz = +2..-1)
+      // Wide shadow (gx = -1,0,+1) preserves these and leaves the Sun Clue at (1, 0) buried!
+      for (let gz = 2; gz >= -2; gz--) {
+        add(-1, 0, gz, 'flank');
+        add(1, 0, gz, gz >= -1 && gz <= 1 ? 'clueCap' : 'flank');
+      }
+      // Upper cover over Clue (vaporizes even under Wide 3x1, while clueCap gy=0 keeps clue buried)
+      add(1, 1, 1, 'ruin');
+      add(1, 1, 0, 'ruin');
+      add(-1, 1, 1, 'ruin');
+
+      // 5. West Sanctum Bridges & Upper Stone Seal Plug (behind Permanent Cliff, exposed on Pulse II)
+      add(-1, 0, -4, 'bridge1');
+      add(-2, 0, -4, 'bridge1');
+      add(-2, 1, -4, 'plug');
+      add(-2, 2, -4, 'plug');
+      add(-2, 0, -5, 'bridge2');
+      add(-2, 0, -6, 'bridge3');
+      add(-2, 0, -7, 'bridge3');
+
+      return cells;
+    }
+
+    // ------------------------------------------------------------
+    // Procedural Textures (Zero External Images)
+    // ------------------------------------------------------------
+    function createStoneTexture(baseHex, veinHex, borderHex, seedOffset = 0) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = baseHex;
+      ctx.fillRect(0, 0, 256, 256);
+
+      // Deterministic pseudo-random grain
+      let s = 1337 + seedOffset * 97;
+      const rand = () => {
+        s = (s * 16807) % 2147483647;
+        return (s - 1) / 2147483646;
+      };
+
+      for (let i = 0; i < 420; i++) {
+        const x = rand() * 256;
+        const y = rand() * 256;
+        const w = 6 + rand() * 34;
+        const h = 2 + rand() * 8;
+        ctx.fillStyle = veinHex;
+        ctx.globalAlpha = 0.04 + rand() * 0.12;
+        ctx.fillRect(x, y, w, h);
+      }
+
+      // Chiseled block seam around voxel edges for crisp cell readability
+      ctx.globalAlpha = 0.42;
+      ctx.strokeStyle = borderHex;
+      ctx.lineWidth = 8;
+      ctx.strokeRect(4, 4, 248, 248);
+
+      ctx.globalAlpha = 0.14;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(10, 10, 236, 236);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+
+    function createClueTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 512;
+      const ctx = c.getContext('2d');
+
+      ctx.fillStyle = '#1b2029';
+      ctx.fillRect(0, 0, 512, 512);
+
+      // Ornate double brass border
+      ctx.strokeStyle = '#e8be6b';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(16, 16, 480, 480);
+      ctx.lineWidth = 3;
+      ctx.strokeRect(30, 30, 452, 452);
+
+      // Title glyph
+      ctx.fillStyle = '#f6d68f';
+      ctx.font = 'bold 26px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('SOLSTICE II · EAST BEAM', 256, 74);
+
+      // Sun Icon on right + beam arrows pointing West (Left)
+      ctx.fillStyle = '#ffd573';
+      ctx.beginPath();
+      ctx.arc(415, 165, 28, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#ffd573';
+      ctx.lineWidth = 5;
+      for (const y of [130, 165, 200]) {
+        ctx.beginPath();
+        ctx.moveTo(372, y);
+        ctx.lineTo(295, y);
+        ctx.lineTo(312, y - 10);
+        ctx.moveTo(295, y);
+        ctx.lineTo(312, y + 10);
+        ctx.stroke();
+      }
+
+      // Diagram of Spine shielding Bridge 1/2 & East Sockets shielding Sanctum North Bridge
+      // Spine at x=245
+      ctx.fillStyle = '#89d4ff';
+      ctx.fillRect(235, 265, 22, 130);
+      ctx.font = 'bold 16px Segoe UI, sans-serif';
+      ctx.fillText('RIB', 246, 418);
+
+      // Bridge cells B1/B2 behind spine
+      ctx.fillStyle = '#5eb8e8';
+      ctx.fillRect(150, 315, 75, 22);
+      ctx.fillRect(150, 280, 22, 35);
+
+      // North Sanctum Bridge (-6,-7) shielded by East Sockets
+      ctx.fillStyle = '#ffd573';
+      ctx.fillRect(150, 210, 22, 58);
+      ctx.strokeStyle = '#ffd573';
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(395, 225);
+      ctx.lineTo(185, 225);
+      ctx.moveTo(395, 255);
+      ctx.lineTo(185, 255);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Two East Socket indicators on the right
+      ctx.fillStyle = '#ffbe55';
+      ctx.fillRect(402, 212, 22, 22);
+      ctx.fillRect(402, 244, 22, 22);
+      ctx.fillStyle = '#e9e2d2';
+      ctx.font = '15px Segoe UI, sans-serif';
+      ctx.fillText('EAST SOCKETS', 392, 290);
+
+      // Goal Star on top left
+      ctx.fillStyle = '#8ef5be';
+      ctx.beginPath();
+      ctx.arc(161, 178, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f6d68f';
+      ctx.font = 'bold 17px Segoe UI, sans-serif';
+      ctx.fillText('SANCTUM', 161, 148);
+
+      ctx.fillStyle = '#c8c0b2';
+      ctx.font = '17px Georgia, serif';
+      ctx.fillText('Keep the spine; shield the twin north span.', 256, 462);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    // ------------------------------------------------------------
+    // Procedural Web Audio Synthesizer
+    // ------------------------------------------------------------
+    class SoundEngine {
+      constructor() {
+        this.ctx = null;
+        this.noiseBuf = null;
+      }
+      unlock() {
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          this.ctx = new AC();
+          const len = this.ctx.sampleRate * 1.5;
+          this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+          const data = this.noiseBuf.getChannelData(0);
+          for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+      }
+      tone(freqStart, freqEnd, dur, type = 'sine', gain = 0.14, delay = 0) {
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime + delay;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freqStart, now);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + dur);
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(gain, now + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        osc.connect(g).connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur + 0.02);
+      }
+      noise(dur, filterFreq, q, gain = 0.12, delay = 0) {
+        if (!this.ctx || !this.noiseBuf) return;
+        const now = this.ctx.currentTime + delay;
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuf;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(filterFreq, now);
+        filter.Q.setValueAtTime(q, now);
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(gain, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        src.connect(filter).connect(g).connect(this.ctx.destination);
+        src.start(now);
+        src.stop(now + dur + 0.02);
+      }
+      playSnap(placing) {
+        this.unlock();
+        if (placing) {
+          this.tone(125, 68, 0.16, 'triangle', 0.22);
+          this.tone(520, 780, 0.12, 'sine', 0.08, 0.02);
+          this.noise(0.08, 320, 1.5, 0.1);
+        } else {
+          this.tone(240, 390, 0.11, 'sine', 0.11);
+          this.noise(0.06, 800, 2.0, 0.06);
+        }
+      }
+      playPulse(destroyedCount) {
+        this.unlock();
+        // Solar flash chord + rumble + crumbling stone grains
+        this.tone(110, 440, 0.35, 'sawtooth', 0.11);
+        this.tone(220, 660, 0.42, 'triangle', 0.12, 0.04);
+        this.tone(85, 32, 0.95, 'sine', 0.28, 0.1);
+        this.noise(0.55, 1400, 0.9, 0.18, 0.05);
+        if (destroyedCount > 0) {
+          for (let i = 0; i < 6; i++) {
+            this.noise(0.22, 260 + i * 160, 1.6, 0.11, 0.12 + i * 0.09);
+          }
+        }
+      }
+      playClueAwaken() {
+        this.unlock();
+        const notes = [587.33, 739.99, 880.0, 1174.66];
+        notes.forEach((f, idx) => this.tone(f, f * 1.005, 0.45, 'triangle', 0.09, idx * 0.085));
+      }
+      playReset() {
+        this.unlock();
+        this.tone(420, 210, 0.25, 'sine', 0.12);
+        this.tone(210, 420, 0.28, 'triangle', 0.08, 0.08);
+      }
+      playWin() {
+        this.unlock();
+        const chord = [293.66, 440.0, 554.37, 659.25, 880.0];
+        chord.forEach((f, idx) => this.tone(f, f, 1.3, 'sine', 0.11, idx * 0.09));
+      }
+      playStep() {
+        if (!this.ctx) return;
+        this.noise(0.045, 290, 1.2, 0.045);
+      }
+    }
+
+    const sound = new SoundEngine();
+
+    // ------------------------------------------------------------
+    // Three.js Scene & Mountaintop Environment Setup
+    // ------------------------------------------------------------
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    document.body.prepend(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1f2b3d);
+    scene.fog = new THREE.FogExp2(0x283446, 0.0115);
+
+    const camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.08, 220);
+    scene.add(camera);
+
+    // Lighting
+    const hemiLight = new THREE.HemisphereLight(0x9bc4f0, 0x3b2f26, 0.72);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xffe1aa, 2.25);
+    sunLight.position.set(2, 16, 28);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.shadow.camera.near = 2;
+    sunLight.shadow.camera.far = 70;
+    sunLight.shadow.camera.left = -16;
+    sunLight.shadow.camera.right = 16;
+    sunLight.shadow.camera.top = 16;
+    sunLight.shadow.camera.bottom = -16;
+    sunLight.shadow.bias = -0.0005;
+    scene.add(sunLight);
+
+    const rimLight = new THREE.DirectionalLight(0x7cb3e8, 0.65);
+    rimLight.position.set(-14, 10, -18);
+    scene.add(rimLight);
+
+    const clueSpotlight = new THREE.PointLight(0xffcf6b, 0.0, 7.5, 1.5);
+    clueSpotlight.position.set(1.0, 0.8, 0.0);
+    scene.add(clueSpotlight);
+
+    const goalPointLight = new THREE.PointLight(0x8ff5be, 0.35, 8.0, 1.5);
+    goalPointLight.position.set(-2.0, 2.4, -8.0);
+    scene.add(goalPointLight);
+
+    // Materials & Textures
+    const limestoneTex = createStoneTexture('#c9ba9e', '#9a896e', '#6f614d', 1);
+    const basaltTex = createStoneTexture('#454c57', '#2e343d', '#1c2026', 2);
+    const cliffTex = createStoneTexture('#343942', '#20242b', '#121519', 3);
+    const clueTex = createClueTexture();
+
+    const matStone = new THREE.MeshStandardMaterial({ map: limestoneTex, roughness: 0.88, metalness: 0.04 });
+    const matStoneVaporize = new THREE.MeshStandardMaterial({
+      map: limestoneTex,
+      color: 0xffe6ba,
+      emissive: 0xe68829,
+      emissiveIntensity: 0.22,
+      roughness: 0.82,
+      metalness: 0.05,
+    });
+    const matStoneShadowed = new THREE.MeshStandardMaterial({
+      map: limestoneTex,
+      color: 0x4574a1,
+      emissive: 0x1c4a78,
+      emissiveIntensity: 0.62,
+      roughness: 0.85,
+      metalness: 0.06,
+    });
+    const matTerrace = new THREE.MeshStandardMaterial({ map: basaltTex, roughness: 0.9, metalness: 0.08 });
+    const matCliff = new THREE.MeshStandardMaterial({ map: cliffTex, roughness: 0.94, metalness: 0.04 });
+    const matGold = new THREE.MeshStandardMaterial({ color: 0xe6bc6a, roughness: 0.35, metalness: 0.82 });
+
+    // Distant Mountaintop Horizon Ring
+    const envGroup = new THREE.Group();
+    scene.add(envGroup);
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      const dist = 42 + (i % 3) * 14;
+      const h = 16 + (i % 4) * 7;
+      const r = 11 + (i % 3) * 4;
+      const peak = new THREE.Mesh(
+        new THREE.ConeGeometry(r, h, 5 + (i % 3)),
+        new THREE.MeshStandardMaterial({
+          color: i % 2 === 0 ? 0x293342 : 0x222b38,
+          roughness: 0.95,
+          flatShading: true,
+        })
+      );
+      peak.position.set(Math.cos(ang) * dist, -9 + h * 0.35, Math.sin(ang) * dist);
+      peak.rotation.y = ang;
+      envGroup.add(peak);
+    }
+
+    // Cloud sea plane far below mountaintop
+    const cloudFloor = new THREE.Mesh(
+      new THREE.CircleGeometry(140, 48),
+      new THREE.MeshBasicMaterial({ color: 0x1a2433, transparent: true, opacity: 0.88 })
+    );
+    cloudFloor.rotation.x = -Math.PI / 2;
+    cloudFloor.position.y = -11;
+    envGroup.add(cloudFloor);
+
+    // Permanent Solid Meshes
+    const permGroup = new THREE.Group();
+    scene.add(permGroup);
+    for (const b of PERM_SOLIDS) {
+      const w = b.maxX - b.minX;
+      const h = b.maxY - b.minY;
+      const d = b.maxZ - b.minZ;
+      let mat = matTerrace;
+      if (b.kind === 'cliff' || b.kind === 'rail') mat = matCliff;
+      if (b.kind === 'goal') mat = new THREE.MeshStandardMaterial({ map: basaltTex, color: 0x627385, roughness: 0.72, metalness: 0.25 });
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      mesh.position.set((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      permGroup.add(mesh);
+    }
+
+    // Sun-Clue Carved Tablet inside Sunken Chamber at (1, 0)
+    const clueTablet = new THREE.Mesh(
+      new THREE.BoxGeometry(0.74, 0.12, 0.74),
+      [
+        matGold, matGold,
+        new THREE.MeshStandardMaterial({ map: clueTex, emissive: 0xffe096, emissiveIntensity: 0.10, roughness: 0.42 }),
+        matGold, matGold, matGold,
+      ]
+    );
+    clueTablet.position.set(1.14, -0.58, 0.0);
+    clueTablet.rotation.z = 0.40; // Angled toward Center Rib at gx=0 so entire diagram is unclipped from above
+    scene.add(clueTablet);
+
+    // Golden Solar Conduit Beam linking Clue Vault to Goal Astrolabe once exposed
+    const conduitGeo = new THREE.CylinderGeometry(0.035, 0.035, 1, 8);
+    const conduitMat = new THREE.MeshBasicMaterial({ color: 0xffd578, transparent: true, opacity: 0.0 });
+    const conduitMesh = new THREE.Mesh(conduitGeo, conduitMat);
+    const clueOrigin = new THREE.Vector3(1.0, -0.5, 0.0);
+    const goalTarget = new THREE.Vector3(-2.0, 2.25, -8.0);
+    const conduitMid = clueOrigin.clone().add(goalTarget).multiplyScalar(0.5);
+    conduitMesh.position.copy(conduitMid);
+    conduitMesh.scale.y = clueOrigin.distanceTo(goalTarget);
+    conduitMesh.quaternion.setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0),
+      goalTarget.clone().sub(clueOrigin).normalize()
+    );
+    scene.add(conduitMesh);
+
+    // Goal Astrolabe Sculpture on (-2, -8)
+    const astrolabeGroup = new THREE.Group();
+    astrolabeGroup.position.set(-2.0, 1.0, -8.0);
+    scene.add(astrolabeGroup);
+    const astroBase = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.55, 8), matTerrace);
+    astroBase.position.y = 0.275;
+    astrolabeGroup.add(astroBase);
+    const astroRing1 = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.04, 10, 32), matGold);
+    astroRing1.position.y = 1.18;
+    astrolabeGroup.add(astroRing1);
+    const astroRing2 = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.035, 10, 32), matGold);
+    astroRing2.position.y = 1.18;
+    astroRing2.rotation.y = Math.PI / 2;
+    astrolabeGroup.add(astroRing2);
+    const astroCoreMat = new THREE.MeshStandardMaterial({
+      color: 0x3b4754,
+      emissive: 0xffc65c,
+      emissiveIntensity: 0.05,
+      roughness: 0.25,
+      metalness: 0.6,
+    });
+    const astroCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), astroCoreMat);
+    astroCore.position.y = 1.18;
+    astrolabeGroup.add(astroCore);
+
+    // Rotating Observatory Heliostat Beacon showing Active Light Direction
+    const heliostatGroup = new THREE.Group();
+    scene.add(heliostatGroup);
+    const sunDisk = new THREE.Mesh(
+      new THREE.SphereGeometry(1.15, 20, 20),
+      new THREE.MeshBasicMaterial({ color: 0xffe49c })
+    );
+    const sunHalo = new THREE.Mesh(
+      new THREE.TorusGeometry(1.65, 0.07, 10, 40),
+      new THREE.MeshBasicMaterial({ color: 0xffc46b, transparent: true, opacity: 0.72 })
+    );
+    heliostatGroup.add(sunDisk, sunHalo);
+
+    // Ambient incoming directional ray indicators (visualizing active beam angle)
+    const rayGuidesGroup = new THREE.Group();
+    scene.add(rayGuidesGroup);
+
+    // ------------------------------------------------------------
+    // Snap Sockets, Blockers, Voxel Meshes, Preview & Particle Pools
+    // ------------------------------------------------------------
+    const socketMeshes = new Map();
+    const socketGroup = new THREE.Group();
+    scene.add(socketGroup);
+
+    for (const s of SOCKET_DEFS) {
+      const g = new THREE.Group();
+      g.position.set(s.x, s.y, s.z);
+      const padMat = new THREE.MeshStandardMaterial({
+        color: s.zone === 'dock' ? 0x2f3b4a : 0x4b4133,
+        emissive: s.zone === 'dock' ? 0x20354d : 0x735224,
+        emissiveIntensity: 0.35,
+        roughness: 0.7,
+        metalness: 0.4,
+      });
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.06, 0.92), padMat);
+      pad.position.y = 0.03;
+      pad.receiveShadow = true;
+      pad.userData = { socketId: s.id };
+
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.36, 0.44, 4),
+        new THREE.MeshBasicMaterial({
+          color: s.zone === 'dock' ? 0x67b7f5 : 0xf4c46a,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.85,
+        })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.rotation.z = Math.PI / 4;
+      ring.position.y = 0.068;
+      ring.userData = { socketId: s.id };
+
+      g.add(pad, ring);
+      socketGroup.add(g);
+      socketMeshes.set(s.id, { def: s, group: g, pad, ring });
+    }
+
+    const blockerGroup = new THREE.Group();
+    scene.add(blockerGroup);
+    const blockerVisuals = new Map();
+
+    for (const b of BLOCKER_DEFS) {
+      const grp = new THREE.Group();
+      const bodyMat = new THREE.MeshStandardMaterial({
+        map: basaltTex,
+        color: b.color,
+        roughness: 0.58,
+        metalness: 0.28,
+      });
+      const frameMat = new THREE.MeshStandardMaterial({
+        color: b.trim,
+        emissive: b.trim,
+        emissiveIntensity: 0.14,
+        roughness: 0.35,
+        metalness: 0.75,
+      });
+      const visH = b.h - 0.24; // sculptural waist-high crest so player sees clearly over it onto the shadowed wall cells
+      const body = new THREE.Mesh(new THREE.BoxGeometry(b.w - 0.06, visH, b.d - 0.06), bodyMat);
+      body.position.y = visH / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      body.userData = { blockerId: b.id };
+
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(b.w - 0.01, 0.09, b.d - 0.01), frameMat);
+      trim.position.y = visH - 0.045;
+      trim.userData = { blockerId: b.id };
+
+      const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(b.w - 0.01, 0.08, b.d - 0.01), frameMat);
+      baseTrim.position.y = 0.04;
+      baseTrim.userData = { blockerId: b.id };
+
+      grp.add(body, trim, baseTrim);
+      blockerGroup.add(grp);
+      blockerVisuals.set(b.id, { def: b, group: grp, body, frameMat });
+    }
+
+    // Ghost Blocker Mesh (shown when carrying a blocker & aiming at a valid socket)
+    const ghostMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshBasicMaterial({ color: 0x8be4ff, transparent: true, opacity: 0.42, wireframe: false })
+    );
+    const ghostEdge = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
+      new THREE.LineBasicMaterial({ color: 0xffffff })
+    );
+    ghostMesh.add(ghostEdge);
+    ghostMesh.visible = false;
+    scene.add(ghostMesh);
+
+    // Carried miniature blocker viewmodel attached to camera
+    const handGroup = new THREE.Group();
+    handGroup.position.set(0.38, -0.29, -0.58);
+    camera.add(handGroup);
+    const handMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.14, 0.16),
+      new THREE.MeshStandardMaterial({ map: basaltTex, color: 0x3b4859, roughness: 0.55, metalness: 0.35 })
+    );
+    const handTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(0.168, 0.03, 0.168),
+      new THREE.MeshStandardMaterial({ color: 0x8ad4ff, emissive: 0x8ad4ff, emissiveIntensity: 0.35, roughness: 0.3, metalness: 0.75 })
+    );
+    handTrim.position.y = 0.065;
+    handMesh.add(handTrim);
+    handGroup.add(handMesh);
+    handGroup.visible = false;
+
+    // Voxel Meshes Container
+    const voxelGroup = new THREE.Group();
+    scene.add(voxelGroup);
+    const voxelMeshes = new Map();
+    const voxelGeo = new THREE.BoxGeometry(0.992, 0.992, 0.992);
+    const survivalEdgeGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.01, 1.01, 1.01));
+    const survivalEdgeMat = new THREE.LineBasicMaterial({ color: 0x73dcff, transparent: true, opacity: 0.72 });
+    const vaporEdgeMat = new THREE.LineBasicMaterial({ color: 0xffbe59, transparent: true, opacity: 0.75 });
+
+    // Shadow Footprint Preview Volumes
+    const shadowPreviewGroup = new THREE.Group();
+    scene.add(shadowPreviewGroup);
+
+    // Solar Pulse Sweep Wave Mesh + Crumble Debris Particles
+    const pulseWaveMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(18, 10),
+      new THREE.MeshBasicMaterial({
+        color: 0xfff7dc,
+        transparent: true,
+        opacity: 0.0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    pulseWaveMesh.visible = false;
+    scene.add(pulseWaveMesh);
+
+    const debrisList = [];
+    const debrisGroup = new THREE.Group();
+    scene.add(debrisGroup);
+    const debrisGeo = new THREE.BoxGeometry(0.26, 0.26, 0.26);
+
+    // ------------------------------------------------------------
+    // Game State
+    // ------------------------------------------------------------
+    const state = {
+      phase: 1, // 1 = before Pulse I (South->North), 2 = before Pulse II (East->West), 3 = after Pulse II
+      voxels: new Map(),
+      priorPulsePreserved: [], // AABBs of voxels surviving prior pulses (become occluders on later pulses!)
+      blockers: new Map(), // id -> { id, socketId }
+      carriedId: null,
+      lastSocketId: null,
+      clueExposed: false,
+      clueAnnounced: false,
+      goalReached: false,
+      hoveredTarget: null, // { type: 'blocker'|'socket', id, dist }
+      pulseAnim: null, // { active, phaseFired, elapsed, duration, dir, toDestroy: Set<key> }
+      toastTimer: 0,
+      player: {
+        pos: new THREE.Vector3(0, 0, 11.2),
+        vel: new THREE.Vector3(),
+        yaw: 0,
+        pitch: -0.06,
+        grounded: true,
+        stepAccum: 0,
+      },
+      previewSurviving: new Set(),
+      previewVaporizing: new Set(),
+    };
+
+    // ------------------------------------------------------------
+    // Geometry & Occlusion Logic (Coarse Voxel Center-Point Checks)
+    // ------------------------------------------------------------
+    function getSocketById(id) {
+      return SOCKET_DEFS.find((s) => s.id === id);
+    }
+
+    function getBlockerAABBAt(blockerId, socketId) {
+      const def = BLOCKER_DEFS.find((b) => b.id === blockerId);
+      const sock = getSocketById(socketId);
+      if (!def || !sock) return null;
+      const wx = sock.axis === 'X' ? def.w : def.d;
+      const wz = sock.axis === 'X' ? def.d : def.w;
+      return {
+        minX: sock.x - wx / 2,
+        maxX: sock.x + wx / 2,
+        minY: sock.y,
+        maxY: sock.y + def.h,
+        minZ: sock.z - wz / 2,
+        maxZ: sock.z + wz / 2,
+        blockerId,
+        socketId,
+      };
+    }
+
+    function aabbsOverlapXZ(a, b, pad = 0.05) {
+      return (
+        a.minX + pad < b.maxX &&
+        a.maxX - pad > b.minX &&
+        a.minZ + pad < b.maxZ &&
+        a.maxZ - pad > b.minZ
+      );
+    }
+
+    function canPlaceAtSocket(blockerId, targetSocketId, ignoreBlockerId = null) {
+      const cand = getBlockerAABBAt(blockerId, targetSocketId);
+      if (!cand) return { ok: false, reason: 'Invalid socket' };
+      for (const [otherId, bState] of state.blockers.entries()) {
+        if (otherId === blockerId || otherId === ignoreBlockerId) continue;
+        if (!bState.socketId) continue;
+        if (bState.socketId === targetSocketId) continue; // handled as swap
+        const otherBox = getBlockerAABBAt(otherId, bState.socketId);
+        if (otherBox && aabbsOverlapXZ(cand, otherBox)) {
+          return { ok: false, reason: 'Overlaps adjacent blocker' };
+        }
+      }
+      return { ok: true };
+    }
+
+    // Ray-AABB slab intersection from point P along dirToLight (-pulseDir)
+    function rayHitsBox(px, py, pz, rx, ry, rz, box) {
+      const EPS = 1e-4;
+      let tmin = 0.001;
+      let tmax = Infinity;
+
+      const axes = [
+        [px, rx, box.minX - EPS, box.maxX + EPS],
+        [py, ry, box.minY - EPS, box.maxY + EPS],
+        [pz, rz, box.minZ - EPS, box.maxZ + EPS],
+      ];
+      for (const [o, d, mn, mx] of axes) {
+        if (Math.abs(d) < 1e-7) {
+          if (o < mn || o > mx) return false;
+        } else {
+          let t1 = (mn - o) / d;
+          let t2 = (mx - o) / d;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          tmin = Math.max(tmin, t1);
+          tmax = Math.min(tmax, t2);
+          if (tmin > tmax) return false;
+        }
+      }
+      return tmax > 0.001;
+    }
+
+    function buildOccluderList(ghostOverride = null, phaseForPulse = state.phase) {
+      const list = [];
+      // Permanent cliffs/parapets/basalt
+      for (const p of PERM_SOLIDS) {
+        if (p.kind === 'cliff' || p.kind === 'parapet' || p.kind === 'basalt') {
+          list.push(p);
+        }
+      }
+      // Placed movable blockers
+      for (const [id, bState] of state.blockers.entries()) {
+        if (ghostOverride && id === ghostOverride.blockerId) continue;
+        if (!bState.socketId) continue;
+        if (ghostOverride && bState.socketId === ghostOverride.socketId) continue; // swapped out
+        const aabb = getBlockerAABBAt(id, bState.socketId);
+        if (aabb) list.push(aabb);
+      }
+      if (ghostOverride) {
+        const gBox = getBlockerAABBAt(ghostOverride.blockerId, ghostOverride.socketId);
+        if (gBox) list.push(gBox);
+      }
+      // Stone voxels preserved from prior pulses act as occluders on later pulses
+      if (phaseForPulse >= 2) {
+        for (const box of state.priorPulsePreserved) {
+          list.push(box);
+        }
+      }
+      return list;
+    }
+
+    function evaluatePulseOutcome(phaseForPulse, ghostOverride = null) {
+      const surviving = new Set();
+      const vaporizing = new Set();
+      if (phaseForPulse > 2) {
+        for (const [key, cell] of state.voxels.entries()) {
+          if (cell.alive) surviving.add(key);
+        }
+        return { surviving, vaporizing };
+      }
+
+      const dir = PULSE_DIRS[phaseForPulse];
+      const rx = -dir.x;
+      const ry = -dir.y;
+      const rz = -dir.z;
+      const occluders = buildOccluderList(ghostOverride, phaseForPulse);
+
+      for (const [key, cell] of state.voxels.entries()) {
+        if (!cell.alive) continue;
+        const cx = cell.gx;
+        const cy = cell.gy + 0.5;
+        const cz = cell.gz;
+
+        let occluded = false;
+        for (const box of occluders) {
+          // Do not self-occlude with a prior-pulse record representing this exact cell
+          if (
+            box.cellKey === key ||
+            (Math.abs((box.minX + box.maxX) * 0.5 - cx) < 0.05 &&
+              Math.abs((box.minY + box.maxY) * 0.5 - cy) < 0.05 &&
+              Math.abs((box.minZ + box.maxZ) * 0.5 - cz) < 0.05)
+          ) {
+            continue;
+          }
+          if (rayHitsBox(cx, cy, cz, rx, ry, rz, box)) {
+            occluded = true;
+            break;
+          }
+        }
+        if (occluded) surviving.add(key);
+        else vaporizing.add(key);
+      }
+      return { surviving, vaporizing };
+    }
+
+    function checkClueExposed() {
+      // Exposed if no alive voxel covers the Clue Vault column at (gx=1, gz=0, gy>=0)
+      for (const cell of state.voxels.values()) {
+        if (cell.alive && cell.gx === 1 && cell.gz === 0 && cell.gy >= 0) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    // ------------------------------------------------------------
+    // Visual Sync & Shadow Footprint Projection
+    // ------------------------------------------------------------
+    function rebuildVoxelMeshes() {
+      for (const obj of voxelMeshes.values()) {
+        voxelGroup.remove(obj.mesh);
+      }
+      voxelMeshes.clear();
+
+      for (const [key, cell] of state.voxels.entries()) {
+        if (!cell.alive) continue;
+        const mesh = new THREE.Mesh(voxelGeo, matStone);
+        mesh.position.set(cell.gx, cell.gy + 0.5, cell.gz);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+
+        const edge = new THREE.LineSegments(survivalEdgeGeo, survivalEdgeMat);
+        edge.visible = false;
+        mesh.add(edge);
+
+        voxelGroup.add(mesh);
+        voxelMeshes.set(key, { mesh, edge, cell });
+      }
+    }
+
+    function syncBlockersAndSockets() {
+      for (const [id, bState] of state.blockers.entries()) {
+        const vis = blockerVisuals.get(id);
+        if (!vis) continue;
+        if (bState.socketId) {
+          const sock = getSocketById(bState.socketId);
+          vis.group.visible = true;
+          vis.group.position.set(sock.x, sock.y, sock.z);
+          vis.group.rotation.y = sock.axis === 'Z' ? Math.PI / 2 : 0;
+        } else {
+          vis.group.visible = false;
+        }
+      }
+
+      for (const [sid, sVis] of socketMeshes.entries()) {
+        const occupied = [...state.blockers.values()].some((b) => b.socketId === sid);
+        const hovered = state.hoveredTarget && state.hoveredTarget.type === 'socket' && state.hoveredTarget.id === sid;
+        sVis.ring.material.opacity = hovered ? 1.0 : state.carriedId && !occupied ? 0.92 : 0.45;
+        sVis.ring.scale.setScalar(hovered ? 1.18 : 1.0);
+      }
+
+      if (state.carriedId) {
+        const def = BLOCKER_DEFS.find((b) => b.id === state.carriedId);
+        handGroup.visible = true;
+        handMesh.scale.set(def.w === 3 ? 1.65 : 1.0, def.h, def.d);
+        handMesh.material.color.setHex(def.color);
+        handTrim.material.color.setHex(def.trim);
+        handTrim.material.emissive.setHex(def.trim);
+      } else {
+        handGroup.visible = false;
+      }
+    }
+
+    function updateShadowPreview() {
+      // Clear previous shadow footprint volumes
+      while (shadowPreviewGroup.children.length > 0) {
+        const ch = shadowPreviewGroup.children.pop();
+        ch.geometry?.dispose();
+        ch.material?.dispose();
+      }
+
+      let ghostOverride = null;
+      if (state.carriedId && state.hoveredTarget && state.hoveredTarget.type === 'socket') {
+        const check = canPlaceAtSocket(state.carriedId, state.hoveredTarget.id);
+        if (check.ok) {
+          ghostOverride = { blockerId: state.carriedId, socketId: state.hoveredTarget.id };
+          const def = BLOCKER_DEFS.find((b) => b.id === state.carriedId);
+          const sock = getSocketById(state.hoveredTarget.id);
+          ghostMesh.visible = true;
+          ghostMesh.position.set(sock.x, sock.y + def.h / 2, sock.z);
+          ghostMesh.scale.set(def.w, def.h, def.d);
+          ghostMesh.rotation.y = sock.axis === 'Z' ? Math.PI / 2 : 0;
+        } else {
+          ghostMesh.visible = false;
+        }
+      } else {
+        ghostMesh.visible = false;
+      }
+
+      const { surviving, vaporizing } = evaluatePulseOutcome(state.phase, ghostOverride);
+      state.previewSurviving = surviving;
+      state.previewVaporizing = vaporizing;
+
+      // Apply live material/outline preview onto every alive voxel
+      for (const [key, obj] of voxelMeshes.entries()) {
+        if (!obj.cell.alive) continue;
+        if (state.phase > 2 || state.pulseAnim?.active) {
+          obj.mesh.material = matStone;
+          obj.edge.visible = false;
+        } else if (vaporizing.has(key)) {
+          obj.mesh.material = matStoneVaporize;
+          obj.edge.material = vaporEdgeMat;
+          obj.edge.visible = true;
+        } else {
+          obj.mesh.material = matStoneShadowed;
+          obj.edge.material = survivalEdgeMat;
+          obj.edge.visible = true;
+        }
+      }
+
+      // Draw translucent 3D shadow corridors + crisp floor shadow carpet behind active blockers
+      if (state.phase <= 2 && !state.pulseAnim?.active) {
+        const shadowMat = new THREE.MeshBasicMaterial({
+          color: 0x19588c,
+          transparent: true,
+          opacity: 0.24,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const floorShadowMat = new THREE.MeshBasicMaterial({
+          color: 0x0c243d,
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+        });
+
+        const drawShadowBox = (box) => {
+          if (state.phase === 1) {
+            if (box.maxX < -4.6 || box.minX > 4.6) return;
+            const len = Math.max(0.5, box.minZ - (-8.5));
+            const geo = new THREE.BoxGeometry(box.maxX - box.minX - 0.04, box.maxY - box.minY - 0.04, len);
+            const m = new THREE.Mesh(geo, shadowMat);
+            m.position.set((box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2, box.minZ - len / 2);
+            shadowPreviewGroup.add(m);
+
+            // Ground shadow carpet from blocker right up to ruin face (z = 3.5 .. box.minZ)
+            const floorLen = Math.max(0.2, box.minZ - 3.5);
+            const fg = new THREE.PlaneGeometry(box.maxX - box.minX, floorLen);
+            const fm = new THREE.Mesh(fg, floorShadowMat);
+            fm.rotation.x = -Math.PI / 2;
+            fm.position.set((box.minX + box.maxX) / 2, 0.018, 3.5 + floorLen / 2);
+            shadowPreviewGroup.add(fm);
+          } else if (state.phase === 2) {
+            if (box.maxZ < -7.6 || box.minZ > -3.4) return;
+            const len = Math.max(0.5, box.minX - (-3.5));
+            const geo = new THREE.BoxGeometry(len, box.maxY - box.minY - 0.04, box.maxZ - box.minZ - 0.04);
+            const m = new THREE.Mesh(geo, shadowMat);
+            m.position.set(box.minX - len / 2, (box.minY + box.maxY) / 2, (box.minZ + box.maxZ) / 2);
+            shadowPreviewGroup.add(m);
+          }
+        };
+
+        for (const [id, bState] of state.blockers.entries()) {
+          if (ghostOverride && id === ghostOverride.blockerId) continue;
+          if (!bState.socketId) continue;
+          if (ghostOverride && bState.socketId === ghostOverride.socketId) continue;
+          const aabb = getBlockerAABBAt(id, bState.socketId);
+          if (aabb) drawShadowBox(aabb);
+        }
+        if (ghostOverride) {
+          const gBox = getBlockerAABBAt(ghostOverride.blockerId, ghostOverride.socketId);
+          if (gBox) drawShadowBox(gBox);
+        }
+        if (state.phase === 2) {
+          // Visualize shadow cast by the preserved Center Rib voxels at gx=0, gz=-4,-5!
+          for (const gz of [-4, -5]) {
+            const cell = state.voxels.get(`0,0,${gz}`);
+            if (cell && cell.alive) {
+              drawShadowBox({ minX: -0.5, maxX: 0.5, minY: 0, maxY: 1, minZ: gz - 0.5, maxZ: gz + 0.5 });
+            }
+          }
+        }
+      }
+
+      updateHUD();
+    }
+
+    function updateEnvironmentForPhase() {
+      while (rayGuidesGroup.children.length > 0) {
+        const ch = rayGuidesGroup.children.pop();
+        ch.geometry?.dispose();
+        ch.material?.dispose();
+      }
+
+      const rayMat = new THREE.MeshBasicMaterial({
+        color: state.phase === 1 ? 0xffe4a0 : 0xaee6ff,
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false,
+      });
+
+      if (state.phase === 1) {
+        heliostatGroup.position.set(0, 6.2, 22.0);
+        sunLight.position.set(1.5, 13.0, 26.0);
+        sunLight.color.setHex(0xffe1aa);
+        for (let gx = -4; gx <= 4; gx += 2) {
+          const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 18, 6), rayMat);
+          shaft.rotation.x = Math.PI / 2;
+          shaft.position.set(gx, 2.2, 11.5);
+          rayGuidesGroup.add(shaft);
+        }
+      } else if (state.phase === 2) {
+        heliostatGroup.position.set(22.0, 5.6, -5.5);
+        sunLight.position.set(26.0, 12.0, -5.0);
+        sunLight.color.setHex(0xd6f0ff);
+        for (const gz of [-4, -5.5, -7]) {
+          const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 16, 6), rayMat);
+          shaft.rotation.z = Math.PI / 2;
+          shaft.position.set(11.0, 1.4, gz);
+          rayGuidesGroup.add(shaft);
+        }
+      } else {
+        heliostatGroup.position.set(-2.0, 11.5, -8.0);
+        sunLight.position.set(-8.0, 18.0, -4.0);
+        sunLight.color.setHex(0xfff0c2);
+      }
+    }
+
+    // ------------------------------------------------------------
+    // Pulse Execution & Debris Particle Effect
+    // ------------------------------------------------------------
+    function spawnDebrisForCell(cell) {
+      for (let i = 0; i < 6; i++) {
+        const mat = new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xffefd0 : 0xffaa4d, transparent: true, opacity: 1.0 });
+        const m = new THREE.Mesh(debrisGeo, mat);
+        m.position.set(
+          cell.gx + (Math.random() - 0.5) * 0.7,
+          cell.gy + 0.5 + (Math.random() - 0.5) * 0.7,
+          cell.gz + (Math.random() - 0.5) * 0.7
+        );
+        const dir = PULSE_DIRS[state.phase] || new THREE.Vector3(0, 1, 0);
+        const vel = new THREE.Vector3(
+          dir.x * (2.5 + Math.random() * 3.5) + (Math.random() - 0.5) * 3.2,
+          1.4 + Math.random() * 3.4,
+          dir.z * (2.5 + Math.random() * 3.5) + (Math.random() - 0.5) * 3.2
+        );
+        debrisGroup.add(m);
+        debrisList.push({ mesh: m, vel, life: 0.7 + Math.random() * 0.7, maxLife: 1.4 });
+      }
+    }
+
+    function fireSolarPulse() {
+      if (state.phase > 2 || state.pulseAnim?.active) return;
+      if (state.carriedId) {
+        showToast('Place or drop your carried blocker before firing the pulse.');
+        return;
+      }
+
+      const { surviving, vaporizing } = evaluatePulseOutcome(state.phase, null);
+      sound.playPulse(vaporizing.size);
+
+      // Vaporize all unshadowed stone voxels immediately in simulation & collision
+      // while spawning visual crumble debris + sweeping luminous wavefront!
+      for (const key of vaporizing) {
+        const cell = state.voxels.get(key);
+        if (!cell) continue;
+        cell.alive = false;
+        spawnDebrisForCell(cell);
+        const obj = voxelMeshes.get(key);
+        if (obj) {
+          voxelGroup.remove(obj.mesh);
+          voxelMeshes.delete(key);
+        }
+      }
+
+      // Record surviving voxels after this pulse so they serve as occluders for the next pulse!
+      state.priorPulsePreserved = [];
+      for (const key of surviving) {
+        const cell = state.voxels.get(key);
+        if (!cell || !cell.alive) continue;
+        state.priorPulsePreserved.push({
+          cellKey: key,
+          minX: cell.gx - 0.5,
+          maxX: cell.gx + 0.5,
+          minY: cell.gy,
+          maxY: cell.gy + 1.0,
+          minZ: cell.gz - 0.5,
+          maxZ: cell.gz + 0.5,
+        });
+      }
+
+      // Sweep visual solar flash plane across the ruin
+      const dir = PULSE_DIRS[state.phase];
+      pulseWaveMesh.visible = true;
+      pulseWaveMesh.material.opacity = 0.88;
+      if (state.phase === 1) {
+        pulseWaveMesh.rotation.set(0, 0, 0);
+        pulseWaveMesh.position.set(0, 2.2, 6.0);
+      } else {
+        pulseWaveMesh.rotation.set(0, Math.PI / 2, 0);
+        pulseWaveMesh.position.set(6.0, 2.2, -5.5);
+      }
+
+      state.pulseAnim = {
+        active: true,
+        elapsed: 0,
+        duration: 0.65,
+        dir: dir.clone(),
+        startPos: pulseWaveMesh.position.clone(),
+      };
+
+      const oldPhase = state.phase;
+      state.phase += 1;
+      state.clueExposed = checkClueExposed();
+      if (state.clueExposed && !state.clueAnnounced) {
+        state.clueAnnounced = true;
+        sound.playClueAwaken();
+        showToast('Sun Clue exposed! Walk the rib and look down into the chamber.');
+      } else if (oldPhase === 1 && !state.clueExposed) {
+        showToast('Wide stone ledge preserved — Sun Clue remains buried underneath. [R] to reset.');
+      } else if (oldPhase === 2) {
+        showToast('Solstice Pulse struck. Cross the preserved spans to the Sanctum.');
+      }
+
+      updateEnvironmentForPhase();
+      updateShadowPreview();
+    }
+
+    // ------------------------------------------------------------
+    // Full Room Reset (R)
+    // ------------------------------------------------------------
+    function resetRoom(playSound = true) {
+      if (playSound) sound.playReset();
+      state.phase = 1;
+      state.voxels = buildInitialRuinVoxels();
+      state.priorPulsePreserved = [];
+      state.carriedId = null;
+      state.lastSocketId = null;
+      state.clueExposed = false;
+      state.clueAnnounced = false;
+      state.goalReached = false;
+      state.pulseAnim = null;
+      pulseWaveMesh.visible = false;
+
+      state.blockers.clear();
+      for (const def of BLOCKER_DEFS) {
+        state.blockers.set(def.id, { id: def.id, socketId: def.defaultSocket });
+      }
+
+      // Clear active debris
+      while (debrisList.length > 0) {
+        const d = debrisList.pop();
+        debrisGroup.remove(d.mesh);
+        d.mesh.material.dispose();
+      }
+
+      // Reset player on South Overlook Deck directly facing the broad ruin wall
+      state.player.pos.set(0, 0.44, 11.0);
+      state.player.vel.set(0, 0, 0);
+      state.player.yaw = 0;
+      state.player.pitch = -0.12;
+      state.player.grounded = true;
+
+      document.getElementById('win-overlay').classList.remove('visible');
+
+      rebuildVoxelMeshes();
+      syncBlockersAndSockets();
+      updateEnvironmentForPhase();
+      updateShadowPreview();
+      if (playSound) showToast('Observatory restored to intact dawn state.');
+    }
+
+    // ------------------------------------------------------------
+    // Collision Detection & Grounded First-Person Physics
+    // ------------------------------------------------------------
+    function getAllSolidBoxes() {
+      const boxes = [...PERM_SOLIDS];
+      for (const cell of state.voxels.values()) {
+        if (!cell.alive) continue;
+        boxes.push({
+          minX: cell.gx - 0.5,
+          maxX: cell.gx + 0.5,
+          minY: cell.gy,
+          maxY: cell.gy + 1.0,
+          minZ: cell.gz - 0.5,
+          maxZ: cell.gz + 0.5,
+        });
+      }
+      for (const [id, bState] of state.blockers.entries()) {
+        if (!bState.socketId) continue;
+        const aabb = getBlockerAABBAt(id, bState.socketId);
+        if (aabb) boxes.push(aabb);
+      }
+      return boxes;
+    }
+
+    function overlapsPlayer(x, y, z, box) {
+      return (
+        x + PLAYER_RADIUS > box.minX &&
+        x - PLAYER_RADIUS < box.maxX &&
+        z + PLAYER_RADIUS > box.minZ &&
+        z - PLAYER_RADIUS < box.maxZ &&
+        y + PLAYER_HEIGHT > box.minY + 0.001 &&
+        y < box.maxY - 0.001
+      );
+    }
+
+    function movePlayer(dt, forwardInput, rightInput) {
+      const p = state.player;
+      const forward = new THREE.Vector3(-Math.sin(p.yaw), 0, -Math.cos(p.yaw));
+      const right = new THREE.Vector3(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
+
+      const wish = new THREE.Vector3()
+        .addScaledVector(forward, forwardInput)
+        .addScaledVector(right, rightInput);
+      if (wish.lengthSq() > 1e-4) wish.normalize();
+
+      const boxes = getAllSolidBoxes();
+      const moveX = wish.x * WALK_SPEED * dt;
+      const moveZ = wish.z * WALK_SPEED * dt;
+
+      // Attempt horizontal movement with smooth grounded step-up (no air jumping across chasms)
+      const tryAxis = (dx, dz) => {
+        const nx = p.pos.x + dx;
+        const nz = p.pos.z + dz;
+        let blocked = false;
+        let neededTop = p.pos.y;
+
+        for (const box of boxes) {
+          if (overlapsPlayer(nx, p.pos.y, nz, box)) {
+            if (p.grounded && box.maxY - p.pos.y <= STEP_HEIGHT) {
+              neededTop = Math.max(neededTop, box.maxY);
+            } else {
+              blocked = true;
+              break;
+            }
+          }
+        }
+        if (blocked) return false;
+
+        if (neededTop > p.pos.y) {
+          // Verify headroom at stepped-up height
+          for (const box of boxes) {
+            if (overlapsPlayer(nx, neededTop, nz, box)) return false;
+          }
+          p.pos.y = neededTop;
+        }
+        p.pos.x = nx;
+        p.pos.z = nz;
+        return true;
+      };
+
+      if (Math.abs(moveX) > 1e-6) tryAxis(moveX, 0);
+      if (Math.abs(moveZ) > 1e-6) tryAxis(0, moveZ);
+
+      // Vertical gravity & ground snap
+      p.vel.y -= GRAVITY * dt;
+      let nextY = p.pos.y + p.vel.y * dt;
+      let groundY = -999;
+
+      for (const box of boxes) {
+        if (
+          p.pos.x + PLAYER_RADIUS > box.minX &&
+          p.pos.x - PLAYER_RADIUS < box.maxX &&
+          p.pos.z + PLAYER_RADIUS > box.minZ &&
+          p.pos.z - PLAYER_RADIUS < box.maxZ
+        ) {
+          if (box.maxY <= p.pos.y + 0.08 && box.maxY > groundY) {
+            groundY = box.maxY;
+          }
+        }
+      }
+
+      if (nextY <= groundY) {
+        p.pos.y = groundY;
+        p.vel.y = 0;
+        p.grounded = true;
+      } else {
+        p.pos.y = nextY;
+        p.grounded = false;
+      }
+
+      // Safety fallback if falling outside plateau
+      if (p.pos.y < -6.0) {
+        p.pos.set(0, 0.44, 11.0);
+        p.vel.set(0, 0, 0);
+        p.grounded = true;
+        showToast('Returned to Observatory Terrace.');
+      }
+
+      // Footsteps audio
+      if (p.grounded && wish.lengthSq() > 0.1) {
+        p.stepAccum += WALK_SPEED * dt;
+        if (p.stepAccum >= 1.55) {
+          p.stepAccum = 0;
+          sound.playStep();
+        }
+      }
+
+      // Check Goal Sanctum Victory on (-2, -8) top surface
+      if (
+        !state.goalReached &&
+        p.grounded &&
+        p.pos.x >= -2.5 && p.pos.x <= -1.5 &&
+        p.pos.z >= -8.5 && p.pos.z <= -7.5 &&
+        p.pos.y >= 0.85
+      ) {
+        if (state.clueExposed) {
+          state.goalReached = true;
+          sound.playWin();
+          document.getElementById('win-overlay').classList.add('visible');
+        } else {
+          showToast('Astrolabe dormant — the Sun Clue remains buried under the wide ledge! [R] to reset.');
+        }
+      }
+
+      camera.position.set(p.pos.x, p.pos.y + EYE_HEIGHT, p.pos.z);
+      camera.rotation.order = 'YXZ';
+      camera.rotation.y = p.yaw;
+      camera.rotation.x = p.pitch;
+    }
+
+    // ------------------------------------------------------------
+    // Targeting & E Relocation Interaction
+    // ------------------------------------------------------------
+    const raycaster = new THREE.Raycaster();
+
+    function updateTargeting() {
+      const prev = state.hoveredTarget;
+      raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+      raycaster.far = REACH_RANGE;
+
+      let nextTarget = null;
+
+      if (!state.carriedId) {
+        // Prioritize looking directly at a placed blocker
+        const blockerRoots = [...blockerVisuals.values()].filter((v) => v.group.visible).map((v) => v.group);
+        const hits = raycaster.intersectObjects(blockerRoots, true);
+        if (hits.length > 0 && hits[0].object.userData.blockerId) {
+          nextTarget = { type: 'blocker', id: hits[0].object.userData.blockerId, dist: hits[0].distance };
+        }
+      } else {
+        // Looking at a socket (or placed blocker on a socket to swap!)
+        const targets = [];
+        for (const sVis of socketMeshes.values()) targets.push(sVis.pad, sVis.ring);
+        for (const v of blockerVisuals.values()) {
+          if (v.group.visible) targets.push(v.group);
+        }
+        const hits = raycaster.intersectObjects(targets, true);
+        if (hits.length > 0) {
+          const ud = hits[0].object.userData;
+          if (ud.socketId) {
+            nextTarget = { type: 'socket', id: ud.socketId, dist: hits[0].distance };
+          } else if (ud.blockerId) {
+            const bState = state.blockers.get(ud.blockerId);
+            if (bState?.socketId) {
+              nextTarget = { type: 'socket', id: bState.socketId, dist: hits[0].distance };
+            }
+          }
+        }
+      }
+
+      // Soft proximity cone fallback if player is standing right beside a blocker or socket
+      if (!nextTarget) {
+        const camDir = new THREE.Vector3();
+        camera.getWorldDirection(camDir);
+        let bestScore = -1;
+        if (!state.carriedId) {
+          for (const [id, bState] of state.blockers.entries()) {
+            if (!bState.socketId) continue;
+            const sock = getSocketById(bState.socketId);
+            const toObj = new THREE.Vector3(sock.x - camera.position.x, sock.y + 0.5 - camera.position.y, sock.z - camera.position.z);
+            const d = toObj.length();
+            if (d > REACH_RANGE) continue;
+            const dot = toObj.normalize().dot(camDir);
+            if (dot > 0.96 && dot > bestScore) {
+              bestScore = dot;
+              nextTarget = { type: 'blocker', id, dist: d };
+            }
+          }
+        } else {
+          for (const s of SOCKET_DEFS) {
+            const toObj = new THREE.Vector3(s.x - camera.position.x, s.y + 0.25 - camera.position.y, s.z - camera.position.z);
+            const d = toObj.length();
+            if (d > REACH_RANGE) continue;
+            const dot = toObj.normalize().dot(camDir);
+            if (dot > 0.965 && dot > bestScore) {
+              bestScore = dot;
+              nextTarget = { type: 'socket', id: s.id, dist: d };
+            }
+          }
+        }
+      }
+
+      const changed =
+        (prev === null && nextTarget !== null) ||
+        (prev !== null && nextTarget === null) ||
+        (prev && nextTarget && (prev.type !== nextTarget.type || prev.id !== nextTarget.id));
+
+      state.hoveredTarget = nextTarget;
+      if (changed) {
+        syncBlockersAndSockets();
+        updateShadowPreview();
+      }
+      updatePromptUI();
+    }
+
+    function interactE() {
+      if (state.pulseAnim?.active) return;
+      sound.unlock();
+
+      if (!state.carriedId) {
+        if (state.hoveredTarget && state.hoveredTarget.type === 'blocker') {
+          const bid = state.hoveredTarget.id;
+          const bState = state.blockers.get(bid);
+          state.lastSocketId = bState.socketId;
+          bState.socketId = null;
+          state.carriedId = bid;
+          sound.playSnap(false);
+          syncBlockersAndSockets();
+          updateShadowPreview();
+          updateTargeting();
+        } else {
+          showToast('Aim at a movable blocker to pick it up with [E].');
+        }
+        return;
+      }
+
+      // Carrying a blocker
+      if (state.hoveredTarget && state.hoveredTarget.type === 'socket') {
+        const sid = state.hoveredTarget.id;
+        const carried = state.carriedId;
+        const occupant = [...state.blockers.values()].find((b) => b.socketId === sid);
+
+        if (occupant) {
+          // Swap carried blocker with socket occupant if overlap checks pass
+          const checkCarried = canPlaceAtSocket(carried, sid, occupant.id);
+          if (!checkCarried.ok) {
+            showToast(checkCarried.reason);
+            return;
+          }
+          occupant.socketId = null;
+          state.blockers.get(carried).socketId = sid;
+          state.carriedId = occupant.id;
+          state.lastSocketId = sid;
+          sound.playSnap(true);
+        } else {
+          const check = canPlaceAtSocket(carried, sid);
+          if (!check.ok) {
+            showToast(check.reason);
+            return;
+          }
+          // Avoid trapping the player inside the newly placed blocker
+          const candBox = getBlockerAABBAt(carried, sid);
+          if (candBox && overlapsPlayer(state.player.pos.x, state.player.pos.y, state.player.pos.z, candBox)) {
+            showToast('Step back slightly before placing blocker here.');
+            return;
+          }
+          state.blockers.get(carried).socketId = sid;
+          state.carriedId = null;
+          state.lastSocketId = null;
+          sound.playSnap(true);
+        }
+        syncBlockersAndSockets();
+        updateShadowPreview();
+        updateTargeting();
+      } else if (state.lastSocketId) {
+        // Safely return carried blocker to previous socket if player taps E away from sockets
+        const check = canPlaceAtSocket(state.carriedId, state.lastSocketId);
+        if (check.ok) {
+          state.blockers.get(state.carriedId).socketId = state.lastSocketId;
+          state.carriedId = null;
+          state.lastSocketId = null;
+          sound.playSnap(true);
+          syncBlockersAndSockets();
+          updateShadowPreview();
+          updateTargeting();
+        } else {
+          showToast('Aim at a glowing snap socket to place the blocker.');
+        }
+      }
+    }
+
+    // ------------------------------------------------------------
+    // HUD Updates
+    // ------------------------------------------------------------
+    const elPhaseLabel = document.getElementById('phase-label');
+    const elClueStatus = document.getElementById('clue-status');
+    const elHeldStatus = document.getElementById('held-status');
+    const elPreviewSummary = document.getElementById('preview-summary');
+    const elVoxelCounts = document.getElementById('voxel-counts');
+    const elReticle = document.getElementById('reticle');
+    const elPrompt = document.getElementById('prompt');
+    const elToast = document.getElementById('toast');
+    const elLockBanner = document.getElementById('lock-banner');
+
+    function showToast(msg) {
+      elToast.textContent = msg;
+      elToast.classList.add('visible');
+      state.toastTimer = 3.2;
+    }
+
+    function updateHUD() {
+      if (state.phase === 1) {
+        elPhaseLabel.innerHTML = '<span class="badge badge-dawn">Pulse I</span> Dawn from South (shines North)';
+      } else if (state.phase === 2) {
+        elPhaseLabel.innerHTML = '<span class="badge badge-east">Pulse II</span> Solstice from East (shines West)';
+      } else {
+        elPhaseLabel.innerHTML = '<span class="badge badge-done">Pulses Spent</span> Reach West Sanctum Astrolabe';
+      }
+
+      if (state.clueExposed) {
+        elClueStatus.innerHTML = 'Sun Clue Vault: <span class="status-ok">Exposed &amp; Lit</span>';
+      } else if (state.phase > 1) {
+        elClueStatus.innerHTML = 'Sun Clue Vault: <span class="status-warn">Buried under stone — Press R</span>';
+      } else {
+        elClueStatus.innerHTML = 'Sun Clue Vault: <span>Buried inside ruin</span>';
+      }
+
+      if (state.carriedId) {
+        const def = BLOCKER_DEFS.find((b) => b.id === state.carriedId);
+        elHeldStatus.innerHTML = `Carrying: <span class="status-ok">${def.name}</span>`;
+      } else {
+        elHeldStatus.innerHTML = 'Carrying: <span>None</span>';
+      }
+
+      if (state.phase <= 2) {
+        elPreviewSummary.textContent = state.phase === 1 ? 'Pulse I Shadow Footprint' : 'Pulse II Shadow Footprint';
+        elVoxelCounts.textContent = `${state.previewSurviving.size} spared · ${state.previewVaporizing.size} vaporize`;
+      } else {
+        const alive = [...state.voxels.values()].filter((v) => v.alive).length;
+        elPreviewSummary.textContent = 'Excavation State';
+        elVoxelCounts.textContent = `${alive} stone cells intact`;
+      }
+    }
+
+    function updatePromptUI() {
+      let msg = '';
+      let active = false;
+      if (!state.carriedId && state.hoveredTarget?.type === 'blocker') {
+        const def = BLOCKER_DEFS.find((b) => b.id === state.hoveredTarget.id);
+        msg = `[E] Take ${def.name}`;
+        active = true;
+      } else if (state.carriedId && state.hoveredTarget?.type === 'socket') {
+        const sock = getSocketById(state.hoveredTarget.id);
+        const occ = [...state.blockers.values()].find((b) => b.socketId === sock.id);
+        if (occ) {
+          const occDef = BLOCKER_DEFS.find((b) => b.id === occ.id);
+          msg = `[E] Swap with ${occDef.name} (${sock.label})`;
+        } else {
+          msg = `[E] Snap into ${sock.label}`;
+        }
+        active = true;
+      } else if (state.carriedId) {
+        msg = '[E] Return blocker to previous pad';
+      } else if (state.phase <= 2 && state.player.pitch > -0.55) {
+        msg = state.phase === 1 ? '[F] Fire Pulse I (Dawn)' : '[F] Fire Pulse II (Solstice)';
+      }
+
+      elReticle.classList.toggle('active', active);
+      if (msg) {
+        elPrompt.textContent = msg;
+        elPrompt.classList.add('visible');
+      } else {
+        elPrompt.classList.remove('visible');
+      }
+    }
+
+    // ------------------------------------------------------------
+    // Input Handling (WASD + Mouse Look + Drag/Arrow Fallback + E/F/R)
+    // ------------------------------------------------------------
+    const keysDown = new Set();
+    let dragging = false;
+    let dragDist = 0;
+    let lastMouseX = 0;
+    let lastMouseY = 0;
+
+    function applyLookDelta(dx, dy) {
+      const sens = 0.0023;
+      state.player.yaw -= dx * sens;
+      state.player.pitch = Math.max(-1.42, Math.min(1.38, state.player.pitch - dy * sens));
+    }
+
+    renderer.domElement.addEventListener('click', () => {
+      sound.unlock();
+      if (dragDist > 5) return;
+      if (document.pointerLockElement !== renderer.domElement && renderer.domElement.requestPointerLock) {
+        try {
+          Promise.resolve(renderer.domElement.requestPointerLock()).catch(() => {});
+        } catch {}
+      }
+    });
+
+    document.addEventListener('pointerlockchange', () => {
+      const locked = document.pointerLockElement === renderer.domElement;
+      elLockBanner.classList.toggle('hidden', locked);
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (document.pointerLockElement === renderer.domElement) {
+        applyLookDelta(e.movementX, e.movementY);
+      } else if (dragging) {
+        const dx = e.clientX - lastMouseX;
+        const dy = e.clientY - lastMouseY;
+        dragDist += Math.hypot(dx, dy);
+        applyLookDelta(dx, dy);
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+      }
+    });
+
+    renderer.domElement.addEventListener('mousedown', (e) => {
+      if (e.button === 0 && document.pointerLockElement !== renderer.domElement) {
+        dragging = true;
+        dragDist = 0;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+      }
+    });
+
+    window.addEventListener('mouseup', () => {
+      dragging = false;
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        keysDown.add(e.code);
+      }
+      if (e.repeat) return;
+
+      if (e.code === 'KeyE') {
+        interactE();
+      } else if (e.code === 'KeyF') {
+        sound.unlock();
+        fireSolarPulse();
+      } else if (e.code === 'KeyR') {
+        resetRoom(true);
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      keysDown.delete(e.code);
+    });
+
+    window.addEventListener('blur', () => {
+      keysDown.clear();
+      dragging = false;
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // ------------------------------------------------------------
+    // Main Simulation Loop
+    // ------------------------------------------------------------
+    resetRoom(false);
+
+    // Expose read-only diagnostic state for deterministic verification
+    window.__dawnState = () => {
+      const aliveCells = [];
+      for (const cell of state.voxels.values()) {
+        if (cell.alive) aliveCells.push([cell.gx, cell.gy, cell.gz]);
+      }
+      const blockers = {};
+      for (const [id, b] of state.blockers.entries()) blockers[id] = b.socketId;
+      return {
+        phase: state.phase,
+        clueExposed: state.clueExposed,
+        goalReached: state.goalReached,
+        carriedId: state.carriedId,
+        aliveCount: aliveCells.length,
+        aliveCells,
+        previewSurvivingCount: state.previewSurviving.size,
+        previewVaporizingCount: state.previewVaporizing.size,
+        blockers,
+        playerPos: { x: state.player.pos.x, y: state.player.pos.y, z: state.player.pos.z },
+        yaw: state.player.yaw,
+        pitch: state.player.pitch,
+        grounded: state.player.grounded,
+      };
+    };
+
+    let lastTime = performance.now();
+    function tick(now) {
+      requestAnimationFrame(tick);
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      // Arrow keys provide smooth optional look rotation for trackpad/keyboard accessibility
+      const arrowYaw = (keysDown.has('ArrowLeft') ? 1 : 0) - (keysDown.has('ArrowRight') ? 1 : 0);
+      const arrowPitch = (keysDown.has('ArrowUp') ? 1 : 0) - (keysDown.has('ArrowDown') ? 1 : 0);
+      if (arrowYaw !== 0) state.player.yaw += arrowYaw * 1.9 * dt;
+      if (arrowPitch !== 0) state.player.pitch = Math.max(-1.42, Math.min(1.38, state.player.pitch + arrowPitch * 1.5 * dt));
+
+      const fwd = (keysDown.has('KeyW') ? 1 : 0) - (keysDown.has('KeyS') ? 1 : 0);
+      const strafe = (keysDown.has('KeyD') ? 1 : 0) - (keysDown.has('KeyA') ? 1 : 0);
+      movePlayer(dt, fwd, strafe);
+      updateTargeting();
+
+      // Update sweeping pulse wavefront animation
+      if (state.pulseAnim?.active) {
+        const pa = state.pulseAnim;
+        pa.elapsed += dt;
+        const u = Math.min(1, pa.elapsed / pa.duration);
+        pulseWaveMesh.position.copy(pa.startPos).addScaledVector(pa.dir, u * 16.0);
+        pulseWaveMesh.material.opacity = (1 - u) * 0.85;
+        if (u >= 1) {
+          pa.active = false;
+          pulseWaveMesh.visible = false;
+          updateShadowPreview();
+        }
+      }
+
+      // Update tumbling stone-ash particles
+      for (let i = debrisList.length - 1; i >= 0; i--) {
+        const d = debrisList[i];
+        d.life -= dt;
+        if (d.life <= 0) {
+          debrisGroup.remove(d.mesh);
+          d.mesh.material.dispose();
+          debrisList.splice(i, 1);
+          continue;
+        }
+        d.vel.y -= 11.0 * dt;
+        d.mesh.position.addScaledVector(d.vel, dt);
+        d.mesh.rotation.x += 4.2 * dt;
+        d.mesh.rotation.y += 3.1 * dt;
+        d.mesh.material.opacity = Math.min(1, d.life / 0.5);
+        d.mesh.scale.setScalar(0.35 + 0.65 * (d.life / d.maxLife));
+      }
+
+      // Animate Clue Spotlight, Conduit Beam, Astrolabe, and Heliostat
+      const t = now * 0.001;
+      sunHalo.rotation.z = t * 0.35;
+      sunHalo.rotation.x = Math.sin(t * 0.6) * 0.15;
+
+      const clueTargetIntensity = state.clueExposed ? 2.6 + Math.sin(t * 3.0) * 0.35 : 0.0;
+      clueSpotlight.intensity += (clueTargetIntensity - clueSpotlight.intensity) * Math.min(1, dt * 8);
+      conduitMat.opacity += ((state.clueExposed ? 0.55 : 0.0) - conduitMat.opacity) * Math.min(1, dt * 6);
+
+      const spin = state.clueExposed ? 1.5 : 0.2;
+      astroRing1.rotation.y += spin * dt;
+      astroRing2.rotation.x += spin * 0.8 * dt;
+      astroCore.rotation.y -= spin * 1.4 * dt;
+      astroCoreMat.emissiveIntensity = state.clueExposed ? 0.85 + Math.sin(t * 3.5) * 0.2 : 0.05;
+      goalPointLight.intensity = state.clueExposed ? 1.85 : 0.25;
+
+      if (state.toastTimer > 0) {
+        state.toastTimer -= dt;
+        if (state.toastTimer <= 0) elToast.classList.remove('visible');
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

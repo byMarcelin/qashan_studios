@@ -1,0 +1,1739 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The White Channel</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #06090e;
+      color: #dce9f5;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      user-select: none;
+    }
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      display: block;
+      max-width: 100%;
+      max-height: 100%;
+      aspect-ratio: 16 / 9;
+      background: #080d14;
+      box-shadow: 0 0 60px rgba(0, 0, 0, 0.85), 0 0 1px rgba(155, 210, 255, 0.25);
+      outline: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="game" tabindex="0" aria-label="The White Channel — Polar Radio Survival Horror"></canvas>
+  </div>
+  <script>
+    (() => {
+      'use strict';
+
+      const LOGICAL_W = 960;
+      const LOGICAL_H = 540;
+      const TARGET_FRAGMENTS = 5;
+      const LISTEN_DURATION = 1.15;
+      const PLAYER_SPEED = 185;
+      const PLAYER_RADIUS = 11;
+      const INTERACT_RADIUS = 64;
+
+      const canvas = document.getElementById('game');
+      const ctx = canvas.getContext('2d');
+
+      // Walkable bunker layout: West Pod + Exposed Glass Hall + East Pod
+      // Hall box overlaps each pod by >2*PLAYER_RADIUS so shrunk regions stay continuous.
+      const WALK_BOXES = [
+        { x: 248, y: 172, w: 158, h: 232 }, // West radio bunker
+        { x: 380, y: 244, w: 200, h: 88 },  // Short exposed glass hall
+        { x: 554, y: 172, w: 158, h: 232 }, // East radio bunker
+      ];
+
+      // Solid furniture inside the bunkers
+      const OBSTACLES = [
+        { x: 254, y: 252, w: 42, h: 72, kind: 'console', feed: 'fast' },
+        { x: 664, y: 252, w: 42, h: 72, kind: 'console', feed: 'slow' },
+        { x: 256, y: 374, w: 44, h: 22, kind: 'crate' },
+        { x: 660, y: 374, w: 44, h: 22, kind: 'crate' },
+      ];
+
+      const FEED_CONFIG = {
+        fast: {
+          id: 'fast',
+          name: 'WEST FAST WIRE',
+          shortName: 'FAST WIRE',
+          yield: 2,
+          breachAt: 3,
+          consolePos: { x: 275, y: 288 },
+          wallX: 248,
+          cableY: 288,
+          // Nodes from outer dish (index 0) inward to wall breach (index 3)
+          nodes: [
+            { x: 44, y: 288, label: 'R3' },
+            { x: 124, y: 288, label: 'R2' },
+            { x: 204, y: 288, label: 'R1' },
+            { x: 254, y: 288, label: 'BREACH' },
+          ],
+          accent: '#6ff7ff',
+          side: -1,
+        },
+        slow: {
+          id: 'slow',
+          name: 'EAST SLOW WIRE',
+          shortName: 'SLOW WIRE',
+          yield: 1,
+          breachAt: 5,
+          consolePos: { x: 685, y: 288 },
+          wallX: 712,
+          cableY: 288,
+          // Nodes from outer dish (index 0) inward to wall breach (index 5)
+          nodes: [
+            { x: 920, y: 288, label: 'R5' },
+            { x: 876, y: 288, label: 'R4' },
+            { x: 832, y: 288, label: 'R3' },
+            { x: 788, y: 288, label: 'R2' },
+            { x: 744, y: 288, label: 'R1' },
+            { x: 706, y: 288, label: 'BREACH' },
+          ],
+          accent: '#ffd27a',
+          side: 1,
+        },
+      };
+
+      const FRAGMENT_LOGS = [
+        'FRG 1: "...POLARIS-9 CARRIER DETECTED — BEARING 042..."',
+        'FRG 2: "...RESCUE CHOPPER HOLDING AT COASTAL SHELF..."',
+        'FRG 3: "...THERMAL SIGNATURE CONFIRMED — KEEP TRANSMITTING..."',
+        'FRG 4: "...ONE MORE PACKET TO LOCK EXTRACTION VECTOR..."',
+        'FRG 5: "...BEACON LOCKED! ICEBREAKER INBOUND — STAY INSIDE..."',
+      ];
+
+      // --- Web Audio Synthesizer (pure procedural radio & horror audio) ---
+      class RadioAudio {
+        constructor() {
+          this.ctx = null;
+          this.muted = false;
+          this.windGain = null;
+          this.windFilter = null;
+          this.humGain = null;
+          this.noiseBuffer = null;
+          this.started = false;
+        }
+
+        ensure() {
+          if (this.muted) return;
+          if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            this.ctx = new AudioCtx();
+          }
+          if (this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => {});
+          }
+          if (!this.started) {
+            this.setupAmbient();
+            this.started = true;
+          }
+        }
+
+        createNoiseBuffer(seconds = 2) {
+          const sampleRate = this.ctx.sampleRate;
+          const length = Math.floor(sampleRate * seconds);
+          const buffer = this.ctx.createBuffer(1, length, sampleRate);
+          const data = buffer.getChannelData(0);
+          let last = 0;
+          for (let i = 0; i < length; i++) {
+            const white = Math.random() * 2 - 1;
+            last = (last + 0.06 * white) / 1.06;
+            data[i] = white * 0.45 + last * 1.4;
+          }
+          return buffer;
+        }
+
+        setupAmbient() {
+          if (!this.ctx) return;
+          this.noiseBuffer = this.createNoiseBuffer(2.5);
+
+          // Whiteout wind & static hiss
+          const src = this.ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+          src.loop = true;
+
+          this.windFilter = this.ctx.createBiquadFilter();
+          this.windFilter.type = 'bandpass';
+          this.windFilter.frequency.value = 520;
+          this.windFilter.Q.value = 1.4;
+
+          this.windGain = this.ctx.createGain();
+          this.windGain.gain.value = 0.045;
+
+          src.connect(this.windFilter);
+          this.windFilter.connect(this.windGain);
+          this.windGain.connect(this.ctx.destination);
+          src.start();
+
+          // Deep polar generator drone
+          const osc = this.ctx.createOscillator();
+          osc.type = 'triangle';
+          osc.frequency.value = 54;
+          this.humGain = this.ctx.createGain();
+          this.humGain.gain.value = 0.018;
+          osc.connect(this.humGain);
+          this.humGain.connect(this.ctx.destination);
+          osc.start();
+        }
+
+        updateAmbient(inHall, dangerLevel, outcome) {
+          if (!this.ctx || !this.windGain || !this.windFilter) return;
+          const now = this.ctx.currentTime;
+          if (this.muted) {
+            this.windGain.gain.setTargetAtTime(0, now, 0.06);
+            this.humGain.gain.setTargetAtTime(0, now, 0.06);
+            return;
+          }
+          let targetWind = inHall ? 0.095 : 0.04;
+          let targetFreq = inHall ? 880 : 480;
+          if (outcome === 'won') {
+            targetWind = 0.018;
+            targetFreq = 320;
+          } else if (outcome === 'breached') {
+            targetWind = 0.065;
+            targetFreq = 340;
+          } else {
+            targetFreq += dangerLevel * 220;
+          }
+          this.windGain.gain.setTargetAtTime(targetWind, now, 0.12);
+          this.windFilter.frequency.setTargetAtTime(targetFreq, now, 0.12);
+          this.humGain.gain.setTargetAtTime(outcome === 'playing' ? 0.018 + dangerLevel * 0.022 : 0.008, now, 0.15);
+        }
+
+        toggleMute() {
+          this.muted = !this.muted;
+          if (!this.muted) this.ensure();
+        }
+
+        playStep(inHall) {
+          if (this.muted || !this.ctx || !this.noiseBuffer) return;
+          const now = this.ctx.currentTime;
+          const src = this.ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'bandpass';
+          filter.frequency.value = inHall ? 1450 : 620;
+          filter.Q.value = inHall ? 2.5 : 1.5;
+
+          const gain = this.ctx.createGain();
+          gain.gain.setValueAtTime(inHall ? 0.045 : 0.032, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+
+          src.connect(filter);
+          filter.connect(gain);
+          gain.connect(this.ctx.destination);
+          src.start(now, Math.random() * 1.5, 0.06);
+        }
+
+        playListenStart(feedId) {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+
+          // Mechanical receiver toggle click
+          const clickOsc = this.ctx.createOscillator();
+          const clickGain = this.ctx.createGain();
+          clickOsc.type = 'square';
+          clickOsc.frequency.setValueAtTime(1100, now);
+          clickOsc.frequency.exponentialRampToValueAtTime(190, now + 0.045);
+          clickGain.gain.setValueAtTime(0.08, now);
+          clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+          clickOsc.connect(clickGain);
+          clickGain.connect(this.ctx.destination);
+          clickOsc.start(now);
+          clickOsc.stop(now + 0.055);
+
+          // Morse / carrier telemetry pips while signal travels inward
+          const baseFreq = feedId === 'fast' ? 880 : 620;
+          const pattern = feedId === 'fast' ? [0.08, 0.18, 0.30, 0.44, 0.56] : [0.10, 0.25, 0.42, 0.58];
+          pattern.forEach((offset, idx) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(baseFreq + idx * 55, now + offset);
+            gain.gain.setValueAtTime(0.0001, now + offset);
+            gain.gain.linearRampToValueAtTime(0.048, now + offset + 0.012);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.075);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now + offset);
+            osc.stop(now + offset + 0.08);
+          });
+
+          // Distant cable groaning thump as the shape moves one relay closer
+          const thud = this.ctx.createOscillator();
+          const thudGain = this.ctx.createGain();
+          thud.type = 'sawtooth';
+          thud.frequency.setValueAtTime(92, now + 0.35);
+          thud.frequency.exponentialRampToValueAtTime(34, now + 0.85);
+          const lp = this.ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 210;
+          thudGain.gain.setValueAtTime(0.001, now + 0.35);
+          thudGain.gain.linearRampToValueAtTime(0.11, now + 0.42);
+          thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.92);
+          thud.connect(lp);
+          lp.connect(thudGain);
+          thudGain.connect(this.ctx.destination);
+          thud.start(now + 0.35);
+          thud.stop(now + 0.94);
+        }
+
+        playDecode(feedId, dangerNext) {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const notes = feedId === 'fast' ? [784, 1046.5] : [659.25];
+          notes.forEach((freq, i) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(freq, now + i * 0.09);
+            gain.gain.setValueAtTime(0.065, now + i * 0.09);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.09 + 0.22);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now + i * 0.09);
+            osc.stop(now + i * 0.09 + 0.24);
+          });
+
+          // Heavy relay latch / warning buzz if threat is now at wall (breach next)
+          if (dangerNext) {
+            const warn = this.ctx.createOscillator();
+            const wGain = this.ctx.createGain();
+            warn.type = 'sawtooth';
+            warn.frequency.setValueAtTime(140, now + 0.16);
+            warn.frequency.setValueAtTime(112, now + 0.30);
+            wGain.gain.setValueAtTime(0.06, now + 0.16);
+            wGain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+            warn.connect(wGain);
+            wGain.connect(this.ctx.destination);
+            warn.start(now + 0.16);
+            warn.stop(now + 0.54);
+          }
+        }
+
+        playHeartbeat() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          [0, 0.17].forEach((offset, idx) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(idx === 0 ? 58 : 48, now + offset);
+            osc.frequency.exponentialRampToValueAtTime(28, now + offset + 0.12);
+            gain.gain.setValueAtTime(idx === 0 ? 0.09 : 0.06, now + offset);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.14);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now + offset);
+            osc.stop(now + offset + 0.15);
+          });
+        }
+
+        playBreach() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          // Static scream + glass shatter noise
+          if (this.noiseBuffer) {
+            const src = this.ctx.createBufferSource();
+            src.buffer = this.noiseBuffer;
+            const bp = this.ctx.createBiquadFilter();
+            bp.type = 'highpass';
+            bp.frequency.setValueAtTime(1200, now);
+            bp.frequency.exponentialRampToValueAtTime(280, now + 0.75);
+            const g = this.ctx.createGain();
+            g.gain.setValueAtTime(0.24, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.85);
+            src.connect(bp);
+            bp.connect(g);
+            g.connect(this.ctx.destination);
+            src.start(now, 0, 0.88);
+          }
+          // Dissonant horror chord
+          [110, 116.5, 220, 466].forEach((freq) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(freq, now);
+            osc.frequency.exponentialRampToValueAtTime(freq * 0.45, now + 0.85);
+            gain.gain.setValueAtTime(0.06, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.92);
+          });
+        }
+
+        playVictory() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const chord = [523.25, 659.25, 783.99, 1046.5];
+          chord.forEach((freq, i) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now + i * 0.08);
+            gain.gain.setValueAtTime(0.0001, now + i * 0.08);
+            gain.gain.linearRampToValueAtTime(0.06, now + i * 0.08 + 0.04);
+            gain.gain.exponentialRampToValueAtTime(0.0005, now + 1.4);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now + i * 0.08);
+            osc.stop(now + 1.45);
+          });
+        }
+
+        playDeny() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(170, now);
+          gain.gain.setValueAtTime(0.04, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.09);
+        }
+      }
+
+      const audio = new RadioAudio();
+
+      // --- Snow & Weather Particle Pool ---
+      function makeSnowflakes(count) {
+        const flakes = [];
+        for (let i = 0; i < count; i++) {
+          flakes.push({
+            x: Math.random() * LOGICAL_W,
+            y: Math.random() * LOGICAL_H,
+            len: 10 + Math.random() * 26,
+            vx: -190 - Math.random() * 190,
+            vy: 35 + Math.random() * 65,
+            alpha: 0.14 + Math.random() * 0.34,
+            width: 0.8 + Math.random() * 1.4,
+          });
+        }
+        return flakes;
+      }
+
+      // --- Game State ---
+      let state = null;
+      const keysDown = new Set();
+
+      function createFreshState() {
+        return {
+          time: 0,
+          outcome: 'playing', // 'playing' | 'won' | 'breached'
+          breachedBy: null,
+          fragments: 0,
+          routeHistory: [],
+          crossedHallAfterFirst: false,
+          hallCrossings: [], // records fast/slow uses at each hall entry
+          lastZone: 'west',
+          logText: 'WEST FAST WIRE ACTIVE — PRESS [E] TO RECEIVE RESCUE FRAGMENT',
+          logTimer: 0,
+          shakeTime: 0,
+          shakeMag: 0,
+          heartbeatTimer: 0,
+          stepTimer: 0,
+          flashAlpha: 0,
+          flashColor: '#ffffff',
+          player: {
+            x: 320,
+            y: 288,
+            facing: Math.PI, // facing left toward Fast Console
+            moving: false,
+            walkPhase: 0,
+          },
+          feeds: {
+            fast: {
+              uses: 0,
+              signalPulse: 0, // visual decay after completion
+              lastDisturbed: -10,
+            },
+            slow: {
+              uses: 0,
+              signalPulse: 0,
+              lastDisturbed: -10,
+            },
+          },
+          listening: null, // { feedId, elapsed, duration, fromIdx, toIdx, willBreach }
+          shards: [], // broken glass shards on breach
+          snow: makeSnowflakes(135),
+        };
+      }
+
+      function resetGame() {
+        state = createFreshState();
+      }
+
+      // Expose read-only test snapshot for verification without altering gameplay
+      window.__WHITE_CHANNEL__ = {
+        getState() {
+          if (!state) return null;
+          return {
+            outcome: state.outcome,
+            breachedBy: state.breachedBy,
+            fragments: state.fragments,
+            targetFragments: TARGET_FRAGMENTS,
+            player: { x: Math.round(state.player.x), y: Math.round(state.player.y) },
+            zone: getPlayerZone(state.player.x),
+            listening: state.listening ? { ...state.listening } : null,
+            fast: { uses: state.feeds.fast.uses, breachAt: FEED_CONFIG.fast.breachAt },
+            slow: { uses: state.feeds.slow.uses, breachAt: FEED_CONFIG.slow.breachAt },
+            routeHistory: [...state.routeHistory],
+            hallCrossings: state.hallCrossings.map((c) => ({ ...c })),
+            nearestFeed: getNearestFeedId(),
+          };
+        },
+      };
+
+      function getPlayerZone(px) {
+        if (px < 406) return 'west';
+        if (px <= 554) return 'hall';
+        return 'east';
+      }
+
+      function dist(ax, ay, bx, by) {
+        return Math.hypot(ax - bx, ay - by);
+      }
+
+      function getNearestFeedId() {
+        const px = state.player.x;
+        const py = state.player.y;
+        const dFast = dist(px, py, FEED_CONFIG.fast.consolePos.x, FEED_CONFIG.fast.consolePos.y);
+        const dSlow = dist(px, py, FEED_CONFIG.slow.consolePos.x, FEED_CONFIG.slow.consolePos.y);
+        if (dFast <= INTERACT_RADIUS && dFast <= dSlow) return 'fast';
+        if (dSlow <= INTERACT_RADIUS) return 'slow';
+        return null;
+      }
+
+      function clampToWalkable(px, py, r) {
+        let bestX = px;
+        let bestY = py;
+        let bestD2 = Infinity;
+        for (const box of WALK_BOXES) {
+          const cx = Math.max(box.x + r, Math.min(box.x + box.w - r, px));
+          const cy = Math.max(box.y + r, Math.min(box.y + box.h - r, py));
+          const dx = px - cx;
+          const dy = py - cy;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestX = cx;
+            bestY = cy;
+          }
+        }
+        return { x: bestX, y: bestY };
+      }
+
+      function pushOutOfObstacles(px, py, r) {
+        let x = px;
+        let y = py;
+        for (const ob of OBSTACLES) {
+          const minX = ob.x - r;
+          const maxX = ob.x + ob.w + r;
+          const minY = ob.y - r;
+          const maxY = ob.y + ob.h + r;
+          if (x > minX && x < maxX && y > minY && y < maxY) {
+            const leftPen = x - minX;
+            const rightPen = maxX - x;
+            const topPen = y - minY;
+            const botPen = maxY - y;
+            const minPen = Math.min(leftPen, rightPen, topPen, botPen);
+            if (minPen === leftPen) x = minX;
+            else if (minPen === rightPen) x = maxX;
+            else if (minPen === topPen) y = minY;
+            else y = maxY;
+          }
+        }
+        return { x, y };
+      }
+
+      function movePlayer(dx, dy, dt) {
+        const p = state.player;
+        const len = Math.hypot(dx, dy);
+        if (len === 0) {
+          p.moving = false;
+          return;
+        }
+        const nx = dx / len;
+        const ny = dy / len;
+        const stepX = nx * PLAYER_SPEED * dt;
+        const stepY = ny * PLAYER_SPEED * dt;
+
+        // Axis-separated clamping prevents doorway corner snags
+        let pos = clampToWalkable(p.x + stepX, p.y, PLAYER_RADIUS);
+        pos = pushOutOfObstacles(pos.x, pos.y, PLAYER_RADIUS);
+        pos = clampToWalkable(pos.x, pos.y + stepY, PLAYER_RADIUS);
+        pos = pushOutOfObstacles(pos.x, pos.y, PLAYER_RADIUS);
+
+        p.x = pos.x;
+        p.y = pos.y;
+        p.facing = Math.atan2(ny, nx);
+        p.moving = true;
+        p.walkPhase += dt * 11;
+      }
+
+      function triggerListen() {
+        if (state.outcome !== 'playing' || state.listening) return;
+        const feedId = getNearestFeedId();
+        if (!feedId) {
+          audio.playDeny();
+          state.logText = 'NO RECEIVER IN RANGE — STEP UP TO A RADIO CONSOLE';
+          state.logTimer = 2.0;
+          return;
+        }
+
+        const cfg = FEED_CONFIG[feedId];
+        const feedState = state.feeds[feedId];
+        const willBreach = feedState.uses + 1 >= cfg.breachAt;
+
+        state.player.facing = feedId === 'fast' ? Math.PI : 0;
+        state.player.moving = false;
+
+        state.listening = {
+          feedId,
+          elapsed: 0,
+          duration: LISTEN_DURATION,
+          fromIdx: feedState.uses,
+          toIdx: feedState.uses + 1,
+          willBreach,
+        };
+
+        audio.playListenStart(feedId);
+        state.logText = willBreach
+          ? `TUNING ${cfg.shortName}... WARNING: SIGNAL AT FINAL RELAY!`
+          : `RECEIVING ON ${cfg.shortName} (+${cfg.yield} FRAG)...`;
+      }
+
+      function spawnGlassShards(wallX, side) {
+        state.shards = [];
+        for (let i = 0; i < 28; i++) {
+          const ang = (side < 0 ? 0 : Math.PI) + (Math.random() - 0.5) * 1.4;
+          const spd = 70 + Math.random() * 240;
+          state.shards.push({
+            x: wallX,
+            y: 245 + Math.random() * 86,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            rot: Math.random() * Math.PI * 2,
+            vr: (Math.random() - 0.5) * 12,
+            size: 3 + Math.random() * 6,
+            alpha: 0.95,
+          });
+        }
+      }
+
+      function finishListeningBeat() {
+        const beat = state.listening;
+        const cfg = FEED_CONFIG[beat.feedId];
+        const feedState = state.feeds[beat.feedId];
+        state.listening = null;
+
+        feedState.uses = beat.toIdx;
+        feedState.signalPulse = 1.0;
+        feedState.lastDisturbed = state.time;
+        state.routeHistory.push(beat.feedId);
+
+        if (beat.willBreach) {
+          state.outcome = 'breached';
+          state.breachedBy = beat.feedId;
+          state.shakeTime = 0.7;
+          state.shakeMag = 11;
+          state.flashAlpha = 0.72;
+          state.flashColor = '#ff3648';
+          spawnGlassShards(cfg.wallX, cfg.side);
+          audio.playBreach();
+          state.logText = `BREACH! ${cfg.shortName} RELAY OVERRUN — PRESS [R] TO RESET`;
+          return;
+        }
+
+        state.fragments = Math.min(TARGET_FRAGMENTS, state.fragments + cfg.yield);
+        const dangerNext = feedState.uses === cfg.breachAt - 1;
+
+        if (state.fragments >= TARGET_FRAGMENTS) {
+          state.outcome = 'won';
+          state.flashAlpha = 0.55;
+          state.flashColor = '#9ffcff';
+          audio.playVictory();
+          state.logText = '5 / 5 FRAGMENTS RECEIVED — RESCUE BEACON LOCKED!';
+          return;
+        }
+
+        audio.playDecode(beat.feedId, dangerNext);
+
+        if (dangerNext) {
+          state.shakeTime = 0.25;
+          state.shakeMag = 4;
+          state.logText = `${cfg.shortName} AT WALL (${feedState.uses}/${cfg.breachAt})! NEXT LISTEN BREACHES — CROSS HALL!`;
+        } else {
+          const logIdx = Math.min(FRAGMENT_LOGS.length - 1, Math.max(0, state.fragments - 1));
+          state.logText = FRAGMENT_LOGS[logIdx];
+        }
+      }
+
+      // --- Input Handling ---
+      window.addEventListener('keydown', (e) => {
+        audio.ensure();
+        const code = e.code;
+
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) {
+          e.preventDefault();
+        }
+
+        if (code === 'KeyR' && !e.repeat) {
+          resetGame();
+          return;
+        }
+        if (code === 'KeyM' && !e.repeat) {
+          audio.toggleMute();
+          return;
+        }
+        if (code === 'KeyE' && !e.repeat) {
+          triggerListen();
+        }
+
+        keysDown.add(code);
+      });
+
+      window.addEventListener('keyup', (e) => {
+        keysDown.delete(e.code);
+      });
+
+      window.addEventListener('blur', () => {
+        keysDown.clear();
+      });
+
+      canvas.addEventListener('pointerdown', (e) => {
+        audio.ensure();
+        canvas.focus();
+        if (state && state.outcome !== 'playing') {
+          const rect = canvas.getBoundingClientRect();
+          const lx = ((e.clientX - rect.left) / rect.width) * LOGICAL_W;
+          const ly = ((e.clientY - rect.top) / rect.height) * LOGICAL_H;
+          if (lx >= 380 && lx <= 580 && ly >= 164 && ly <= 204) {
+            resetGame();
+          }
+        }
+      });
+
+      // --- Update Loop ---
+      function update(dt) {
+        state.time += dt;
+
+        // Snow always blows across the whiteout
+        for (const f of state.snow) {
+          f.x += f.vx * dt;
+          f.y += f.vy * dt;
+          if (f.x < -30) {
+            f.x = LOGICAL_W + 25;
+            f.y = Math.random() * LOGICAL_H;
+          }
+          if (f.y > LOGICAL_H + 10) {
+            f.y = -10;
+            f.x = Math.random() * LOGICAL_W;
+          }
+        }
+
+        // Decay screen effects & glass shards
+        if (state.shakeTime > 0) state.shakeTime = Math.max(0, state.shakeTime - dt);
+        if (state.flashAlpha > 0) state.flashAlpha = Math.max(0, state.flashAlpha - dt * 1.4);
+        for (const fId of ['fast', 'slow']) {
+          if (state.feeds[fId].signalPulse > 0) {
+            state.feeds[fId].signalPulse = Math.max(0, state.feeds[fId].signalPulse - dt * 1.2);
+          }
+        }
+        for (const s of state.shards) {
+          s.x += s.vx * dt;
+          s.y += s.vy * dt;
+          s.vx *= 0.93;
+          s.vy *= 0.93;
+          s.rot += s.vr * dt;
+          s.alpha = Math.max(0.25, s.alpha - dt * 0.4);
+        }
+
+        const zone = getPlayerZone(state.player.x);
+        const fastRatio = state.feeds.fast.uses / FEED_CONFIG.fast.breachAt;
+        const slowRatio = state.feeds.slow.uses / FEED_CONFIG.slow.breachAt;
+        const maxDanger = Math.max(fastRatio, slowRatio);
+        audio.updateAmbient(zone === 'hall', maxDanger, state.outcome);
+
+        if (state.outcome !== 'playing') {
+          state.player.moving = false;
+          return;
+        }
+
+        // Listening beat progression
+        if (state.listening) {
+          state.listening.elapsed += dt;
+          if (state.listening.elapsed >= state.listening.duration) {
+            finishListeningBeat();
+          }
+          return;
+        }
+
+        // Movement input (WASD + Arrow keys)
+        let dx = 0;
+        let dy = 0;
+        if (keysDown.has('KeyA') || keysDown.has('ArrowLeft')) dx -= 1;
+        if (keysDown.has('KeyD') || keysDown.has('ArrowRight')) dx += 1;
+        if (keysDown.has('KeyW') || keysDown.has('ArrowUp')) dy -= 1;
+        if (keysDown.has('KeyS') || keysDown.has('ArrowDown')) dy += 1;
+
+        movePlayer(dx, dy, dt);
+
+        if (state.player.moving) {
+          state.stepTimer -= dt;
+          if (state.stepTimer <= 0) {
+            audio.playStep(zone === 'hall');
+            state.stepTimer = 0.27;
+          }
+        } else {
+          state.stepTimer = 0.05;
+        }
+
+        // Track zone transitions (records threat positions whenever crossing the exposed hall)
+        const newZone = getPlayerZone(state.player.x);
+        if (newZone !== state.lastZone) {
+          if (newZone === 'hall') {
+            state.hallCrossings.push({
+              from: state.lastZone,
+              fastUses: state.feeds.fast.uses,
+              slowUses: state.feeds.slow.uses,
+              fragments: state.fragments,
+              time: Number(state.time.toFixed(2)),
+            });
+            if (state.feeds.fast.uses >= 2) {
+              state.logText = 'EXPOSED HALL — WEST THREAT AT WALL (2/3) BEHIND YOU!';
+            } else if (state.feeds.fast.uses === 1 && state.feeds.slow.uses === 0) {
+              state.logText = 'EXPOSED HALL — WEST THREAT DISTANT (1/3) ON OUTER WIRE';
+            }
+          }
+          state.lastZone = newZone;
+        }
+
+        // Heartbeat tension when threat is 1 relay from breach or crossing with close threat
+        const nearCritical =
+          (zone === 'west' && state.feeds.fast.uses === 2) ||
+          (zone === 'east' && state.feeds.slow.uses === 4) ||
+          (zone === 'hall' && (state.feeds.fast.uses === 2 || state.feeds.slow.uses === 4));
+
+        if (nearCritical) {
+          state.heartbeatTimer -= dt;
+          if (state.heartbeatTimer <= 0) {
+            audio.playHeartbeat();
+            state.heartbeatTimer = zone === 'hall' ? 0.95 : 1.15;
+          }
+        } else {
+          state.heartbeatTimer = 0.15;
+        }
+      }
+
+      // --- Rendering Helpers ---
+      function getThreatPos(feedId) {
+        const cfg = FEED_CONFIG[feedId];
+        const feedState = state.feeds[feedId];
+        const nodes = cfg.nodes;
+        const listening = state.listening;
+
+        if (listening && listening.feedId === feedId) {
+          const p = listening.elapsed / listening.duration;
+          // Threat advances behind the bright signal (starts at p = 0.16, completes at p = 0.94)
+          const t = Math.max(0, Math.min(1, (p - 0.16) / 0.78));
+          // Slight lurchy easing for creepy jointed gait
+          const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+          const a = nodes[Math.min(nodes.length - 1, listening.fromIdx)];
+          const b = nodes[Math.min(nodes.length - 1, listening.toIdx)];
+          return {
+            x: a.x + (b.x - a.x) * eased,
+            y: a.y + (b.y - a.y) * eased,
+            moving: t > 0 && t < 1,
+            stridePhase: t * Math.PI * 4,
+            idx: listening.fromIdx + eased,
+          };
+        }
+
+        const idx = Math.min(nodes.length - 1, feedState.uses);
+        return {
+          x: nodes[idx].x,
+          y: nodes[idx].y,
+          moving: false,
+          stridePhase: 0,
+          idx,
+        };
+      }
+
+      function getSignalPos(feedId) {
+        const listening = state.listening;
+        if (!listening || listening.feedId !== feedId) return null;
+        const cfg = FEED_CONFIG[feedId];
+        const p = listening.elapsed / listening.duration;
+        // Bright signal travels from outer antenna node[0] straight to station console (0.0 -> 0.72)
+        if (p > 0.76) return null;
+        const t = Math.min(1, p / 0.72);
+        const startX = cfg.nodes[0].x;
+        const endX = cfg.consolePos.x;
+        return {
+          x: startX + (endX - startX) * t,
+          y: cfg.cableY,
+          progress: t,
+        };
+      }
+
+      function drawSnowfieldBackdrop() {
+        // Pale polar whiteout snow outside the station so black silhouettes cut sharply
+        const grad = ctx.createLinearGradient(0, 56, 0, LOGICAL_H - 28);
+        grad.addColorStop(0, '#44586c');
+        grad.addColorStop(0.5, '#647c94');
+        grad.addColorStop(1, '#3f5266');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 56, LOGICAL_W, LOGICAL_H - 84);
+
+        // Wind-carved snowdrifts (subtle layered arcs)
+        ctx.fillStyle = 'rgba(205, 226, 244, 0.16)';
+        const drifts = [
+          [40, 120, 210, 44], [730, 110, 200, 40],
+          [20, 420, 220, 48], [720, 425, 215, 45],
+          [380, 150, 200, 32], [390, 405, 190, 34],
+        ];
+        for (const [dx, dy, rw, rh] of drifts) {
+          ctx.beginPath();
+          ctx.ellipse(dx + rw * 0.5, dy, rw * 0.5, rh * 0.5, -0.08, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Exterior floodlight wash near the bunker windows
+        drawWindowLightWash(248, 288, -1, state.feeds.fast.uses >= 2 ? '#ff4a59' : '#d5ecff');
+        drawWindowLightWash(712, 288, 1, state.feeds.slow.uses >= 4 ? '#ff4a59' : '#ffe4b5');
+
+        // Exposed hall exterior snow gusts rushing across the glass skybridge
+        drawHallExteriorDraft();
+      }
+
+      function drawWindowLightWash(wallX, cy, dir, color) {
+        const g = ctx.createRadialGradient(wallX, cy, 8, wallX + dir * 95, cy, 130);
+        g.addColorStop(0, color + '44');
+        g.addColorStop(1, color + '00');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(wallX, cy - 52);
+        ctx.lineTo(wallX + dir * 185, cy - 115);
+        ctx.lineTo(wallX + dir * 185, cy + 115);
+        ctx.lineTo(wallX, cy + 52);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      function drawHallExteriorDraft() {
+        // Subtle wind shadow & frost streaks around the exposed hall (x: 400..560)
+        const fastCritical = state.feeds.fast.uses >= 2;
+        const slowCritical = state.feeds.slow.uses >= 4;
+
+        // If fast threat is at wall (2/3), an eerie dark shadow stretches along exterior snow toward the hall
+        if (state.feeds.fast.uses >= 1) {
+          const reach = state.feeds.fast.uses >= 2 ? 0.34 : 0.14;
+          const g = ctx.createLinearGradient(248, 220, 480, 220);
+          g.addColorStop(0, `rgba(6, 9, 14, ${reach})`);
+          g.addColorStop(1, 'rgba(6, 9, 14, 0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(248, 150, 240, 276);
+        }
+
+        if (fastCritical || slowCritical) {
+          const pulse = 0.12 + 0.1 * Math.sin(state.time * 7);
+          ctx.fillStyle = `rgba(255, 50, 68, ${pulse})`;
+          if (fastCritical) ctx.fillRect(248, 172, 165, 232);
+          if (slowCritical) ctx.fillRect(547, 172, 165, 232);
+        }
+      }
+
+      function drawBuriedCable(feedId) {
+        const cfg = FEED_CONFIG[feedId];
+        const feedState = state.feeds[feedId];
+        const nodes = cfg.nodes;
+        const isListening = state.listening && state.listening.feedId === feedId;
+        const sig = getSignalPos(feedId);
+
+        const startX = nodes[0].x;
+        const endX = cfg.consolePos.x;
+        const y = cfg.cableY;
+
+        // Recessed snow trench under buried wire
+        ctx.fillStyle = '#18222e';
+        const minX = Math.min(startX, cfg.wallX);
+        const maxX = Math.max(startX, cfg.wallX);
+        ctx.fillRect(minX - 8, y - 9, maxX - minX + 16, 18);
+
+        // Buried cable base line
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = feedId === 'fast' ? '#25394d' : '#353129';
+        ctx.lineWidth = feedId === 'fast' ? 6 : 4;
+        ctx.beginPath();
+        ctx.moveTo(startX, y);
+        ctx.lineTo(endX, y);
+        ctx.stroke();
+
+        // Active glowing wire core (illuminates strongly when signal passes)
+        const glowAmt = isListening ? 0.95 : 0.25 + feedState.signalPulse * 0.65;
+        ctx.strokeStyle = feedId === 'fast'
+          ? `rgba(111, 247, 255, ${glowAmt})`
+          : `rgba(255, 210, 122, ${glowAmt * 0.9})`;
+        ctx.lineWidth = feedId === 'fast' ? 2.5 : 1.8;
+        ctx.beginPath();
+        ctx.moveTo(startX, y);
+        ctx.lineTo(endX, y);
+        ctx.stroke();
+
+        // Outer antenna dish silhouette
+        const dishX = nodes[0].x;
+        ctx.fillStyle = '#131b24';
+        ctx.strokeStyle = cfg.accent;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(dishX, y, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Dish cross-struts
+        ctx.beginPath();
+        ctx.moveTo(dishX - 10, y - 10);
+        ctx.lineTo(dishX + 10, y + 10);
+        ctx.moveTo(dishX - 10, y + 10);
+        ctx.lineTo(dishX + 10, y - 10);
+        ctx.stroke();
+
+        // Draw relay pylons along the cable
+        for (let i = 0; i < nodes.length - 1; i++) {
+          const n = nodes[i];
+          const passedByThreat = i <= feedState.uses;
+          const isThreatTarget = i === feedState.uses;
+          const signalLit = sig && (cfg.side < 0 ? sig.x >= n.x : sig.x <= n.x);
+
+          // Pylon square base
+          ctx.fillStyle = '#16202b';
+          ctx.fillRect(n.x - 8, n.y - 14, 16, 28);
+
+          // Relay status beacon LED
+          let ledColor = '#40566b';
+          if (signalLit) ledColor = '#d4ffff';
+          else if (isThreatTarget && feedState.uses >= cfg.breachAt - 1) {
+            ledColor = Math.sin(state.time * 10) > 0 ? '#ff3b4e' : '#7a121d';
+          } else if (passedByThreat) {
+            ledColor = '#ff7b47';
+          } else {
+            ledColor = cfg.accent;
+          }
+
+          ctx.fillStyle = ledColor;
+          ctx.beginPath();
+          ctx.arc(n.x, n.y - 8, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Relay label below trench (clear of creature silhouette legs)
+          ctx.fillStyle = isThreatTarget ? '#ffc2c8' : '#e0eefc';
+          ctx.font = 'bold 10px ui-monospace, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(n.label, n.x, n.y + 33);
+        }
+
+        // Bright signal packet traveling toward the station!
+        if (sig) {
+          const trailDir = cfg.side < 0 ? -1 : 1; // trails behind inward direction
+          const grad = ctx.createLinearGradient(sig.x, y, sig.x + trailDir * 64, y);
+          grad.addColorStop(0, 'rgba(235, 255, 255, 0.98)');
+          grad.addColorStop(0.35, 'rgba(110, 247, 255, 0.78)');
+          grad.addColorStop(1, 'rgba(110, 247, 255, 0)');
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = 7;
+          ctx.beginPath();
+          ctx.moveTo(sig.x, y);
+          ctx.lineTo(sig.x + trailDir * 64, y);
+          ctx.stroke();
+
+          // Bright signal core & halo
+          const halo = ctx.createRadialGradient(sig.x, y, 2, sig.x, y, 26);
+          halo.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+          halo.addColorStop(0.35, 'rgba(120, 249, 255, 0.75)');
+          halo.addColorStop(1, 'rgba(120, 249, 255, 0)');
+          ctx.fillStyle = halo;
+          ctx.beginPath();
+          ctx.arc(sig.x, y, 26, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      function drawPresenceSilhouette(feedId) {
+        const cfg = FEED_CONFIG[feedId];
+        const feedState = state.feeds[feedId];
+        const pos = getThreatPos(feedId);
+        const proximity = feedState.uses / cfg.breachAt; // 0 .. 1
+        const dirToStation = cfg.side < 0 ? 1 : -1;
+        const critical = feedState.uses >= cfg.breachAt - 1;
+
+        const scale = 0.82 + proximity * 0.42;
+        const breath = Math.sin(state.time * (critical ? 7.5 : 2.6) + (feedId === 'fast' ? 0 : 2)) * (critical ? 2.6 : 1.3);
+        const x = pos.x;
+        const y = pos.y + (pos.moving ? Math.sin(pos.stridePhase * 2) * 3 : 0);
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(dirToStation * scale, scale);
+
+        // Cold static aura around the presence
+        const aura = ctx.createRadialGradient(0, 0, 4, 0, 0, 32);
+        aura.addColorStop(0, critical ? 'rgba(255, 45, 65, 0.34)' : 'rgba(10, 15, 22, 0.42)');
+        aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(0, 0, 32, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Spindly jointed limbs reaching along the wire
+        ctx.strokeStyle = '#06080c';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        const limbAngles = [-2.2, -1.35, 1.35, 2.2];
+        limbAngles.forEach((baseAng, idx) => {
+          const swing = pos.moving
+            ? Math.sin(pos.stridePhase + idx * 1.6) * 0.45
+            : Math.sin(state.time * 3 + idx * 1.9) * (critical ? 0.16 : 0.06);
+          const a1 = baseAng + swing;
+          const jx = Math.cos(a1) * 16;
+          const jy = Math.sin(a1) * 16;
+          const a2 = a1 + (idx % 2 === 0 ? 0.75 : -0.75) + (critical ? 0.25 : 0);
+          const tx = jx + Math.cos(a2) * 14;
+          const ty = jy + Math.sin(a2) * 14;
+
+          ctx.lineWidth = 3.2;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(jx, jy);
+          ctx.lineTo(tx, ty);
+          ctx.stroke();
+        });
+
+        // Hunched torso & elongated head silhouette
+        ctx.fillStyle = '#05070a';
+        ctx.beginPath();
+        ctx.ellipse(-3, 0, 11, 8.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.ellipse(8 + breath * 0.4, 0, 7.5, 5.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Thin frost rim highlight so black body pops cleanly against dark trench too
+        ctx.strokeStyle = critical ? 'rgba(255, 120, 130, 0.55)' : 'rgba(195, 228, 255, 0.35)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.ellipse(-3, 0, 11, 8.5, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Pinprick pale/crimson eyes staring inward toward the station
+        const eyeColor = critical ? '#ff4254' : '#dff7ff';
+        ctx.fillStyle = eyeColor;
+        ctx.beginPath();
+        ctx.arc(11 + breath * 0.4, -2.3, critical ? 1.8 : 1.4, 0, Math.PI * 2);
+        ctx.arc(11 + breath * 0.4, 2.3, critical ? 1.8 : 1.4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+
+        // Proximity tag floating cleanly above the shape
+        const tag = state.outcome === 'breached' && state.breachedBy === feedId
+          ? 'BREACHED'
+          : `${feedState.uses}/${cfg.breachAt}`;
+        ctx.font = 'bold 10px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(8, 13, 20, 0.72)';
+        const tagW = tag.length * 6.5 + 8;
+        ctx.fillRect(x - tagW * 0.5, y - 44, tagW, 14);
+        ctx.fillStyle = critical ? '#ff8994' : '#dcebf7';
+        ctx.fillText(tag, x, y - 34);
+      }
+
+      function drawStationStructure() {
+        // Bunker base shadows
+        ctx.fillStyle = 'rgba(4, 7, 12, 0.45)';
+        ctx.fillRect(244, 174, 166, 240);
+        ctx.fillRect(550, 174, 166, 240);
+        ctx.fillRect(404, 244, 152, 96);
+
+        // West & East Bunker Floors (dark insulated station rooms)
+        ctx.fillStyle = '#101720';
+        ctx.fillRect(248, 172, 158, 232);
+        ctx.fillRect(554, 172, 158, 232);
+
+        // Exposed Glass Hall Floor (colder steel grate exposed to storm)
+        ctx.fillStyle = '#182433';
+        ctx.fillRect(406, 244, 148, 88);
+
+        // Grating texture across the exposed hall
+        ctx.strokeStyle = 'rgba(130, 175, 215, 0.14)';
+        ctx.lineWidth = 1;
+        for (let gx = 414; gx < 554; gx += 12) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 246);
+          ctx.lineTo(gx, 330);
+          ctx.stroke();
+        }
+        // Exposed hall horizontal wind-frost streaks
+        const zone = getPlayerZone(state.player.x);
+        ctx.fillStyle = zone === 'hall' ? 'rgba(205, 232, 255, 0.16)' : 'rgba(205, 232, 255, 0.08)';
+        ctx.fillRect(408, 246, 144, 12);
+        ctx.fillRect(408, 318, 144, 12);
+
+        // Room floor tile lines
+        ctx.strokeStyle = 'rgba(130, 165, 200, 0.08)';
+        ctx.lineWidth = 1;
+        for (let rx = 248; rx <= 406; rx += 26) {
+          ctx.beginPath();
+          ctx.moveTo(rx, 172);
+          ctx.lineTo(rx, 404);
+          ctx.stroke();
+        }
+        for (let rx = 554; rx <= 712; rx += 26) {
+          ctx.beginPath();
+          ctx.moveTo(rx, 172);
+          ctx.lineTo(rx, 404);
+          ctx.stroke();
+        }
+        for (let ry = 172; ry <= 404; ry += 29) {
+          ctx.beginPath();
+          ctx.moveTo(248, ry);
+          ctx.lineTo(406, ry);
+          ctx.moveTo(554, ry);
+          ctx.lineTo(712, ry);
+          ctx.stroke();
+        }
+
+        // Warm bunker overhead light pools (turn red if feed is critical!)
+        const westCrit = state.feeds.fast.uses >= 2;
+        const eastCrit = state.feeds.slow.uses >= 4;
+
+        drawRoomLamp(326, 288, westCrit ? 'rgba(255, 62, 78, 0.18)' : 'rgba(130, 225, 255, 0.10)', 95);
+        drawRoomLamp(634, 288, eastCrit ? 'rgba(255, 62, 78, 0.18)' : 'rgba(255, 215, 130, 0.10)', 95);
+
+        // Flickering exposed hall storm light
+        const hallFlicker = 0.07 + 0.04 * Math.sin(state.time * 13) * Math.sin(state.time * 3.7);
+        drawRoomLamp(480, 288, `rgba(185, 225, 255, ${hallFlicker})`, 76);
+
+        // Bunker Outer Walls (thick insulated steel)
+        ctx.strokeStyle = '#263445';
+        ctx.lineWidth = 6;
+
+        // West pod outer border (leaving doorway opening at x=406, y=244..332)
+        ctx.beginPath();
+        ctx.moveTo(406, 244);
+        ctx.lineTo(406, 172);
+        ctx.lineTo(248, 172);
+        ctx.lineTo(248, 404);
+        ctx.lineTo(406, 404);
+        ctx.lineTo(406, 332);
+        ctx.stroke();
+
+        // East pod outer border (leaving doorway opening at x=554, y=244..332)
+        ctx.beginPath();
+        ctx.moveTo(554, 244);
+        ctx.lineTo(554, 172);
+        ctx.lineTo(712, 172);
+        ctx.lineTo(712, 404);
+        ctx.lineTo(554, 404);
+        ctx.lineTo(554, 332);
+        ctx.stroke();
+
+        // Reinforced observation glass windows overlooking each wire
+        drawObservationWindow(248, 244, 88, westCrit, state.outcome === 'breached' && state.breachedBy === 'fast');
+        drawObservationWindow(712, 244, 88, eastCrit, state.outcome === 'breached' && state.breachedBy === 'slow');
+
+        // Exposed Hall top & bottom storm-glass walls!
+        ctx.strokeStyle = '#79b8e6';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(406, 244);
+        ctx.lineTo(554, 244);
+        ctx.moveTo(406, 332);
+        ctx.lineTo(554, 332);
+        ctx.stroke();
+
+        // Glass mullion ticks along the exposed hall
+        ctx.strokeStyle = '#2a3d52';
+        ctx.lineWidth = 3;
+        for (const mx of [442, 480, 518]) {
+          ctx.beginPath();
+          ctx.moveTo(mx, 240);
+          ctx.lineTo(mx, 248);
+          ctx.moveTo(mx, 328);
+          ctx.lineTo(mx, 336);
+          ctx.stroke();
+        }
+
+        // Exposed hall label & directional guidance when Fast receiver is at critical limit
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 10px ui-monospace, monospace';
+        ctx.fillStyle = westCrit ? '#ff9ea7' : '#8fb7d9';
+        ctx.fillText('EXPOSED GLASS HALL', 480, 232);
+
+        if (westCrit && state.feeds.slow.uses < 4 && state.outcome === 'playing') {
+          const pulse = 0.5 + 0.5 * Math.sin(state.time * 6.5);
+          // Subtle floor chevrons that never clash with the player sprite
+          ctx.fillStyle = `rgba(255, 212, 122, ${0.14 + pulse * 0.16})`;
+          ctx.font = 'bold 14px ui-monospace, monospace';
+          ctx.fillText('>>>   >>>', 480, 293);
+
+          // Crisp callout below the glass hall wall
+          ctx.fillStyle = `rgba(255, 212, 122, ${0.65 + pulse * 0.35})`;
+          ctx.font = 'bold 11px ui-monospace, monospace';
+          ctx.fillText('CROSS TO SAFE FEED  >>>', 480, 354);
+        }
+
+        // Corner crates / props
+        for (const ob of OBSTACLES) {
+          if (ob.kind === 'crate') {
+            ctx.fillStyle = '#1b2634';
+            ctx.strokeStyle = '#324459';
+            ctx.lineWidth = 1.5;
+            ctx.fillRect(ob.x, ob.y, ob.w, ob.h);
+            ctx.strokeRect(ob.x, ob.y, ob.w, ob.h);
+          }
+        }
+
+        // Room labels
+        ctx.font = 'bold 11px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = westCrit ? '#ff8b96' : '#8beeff';
+        ctx.fillText('FAST RECEIVER (+2 FRAG)', 327, 192);
+        ctx.fillStyle = eastCrit ? '#ff8b96' : '#ffd27a';
+        ctx.fillText('SLOW RECEIVER (+1 FRAG)', 633, 192);
+      }
+
+      function drawRoomLamp(x, y, color, radius) {
+        const g = ctx.createRadialGradient(x, y, 4, x, y, radius);
+        g.addColorStop(0, color);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      function drawObservationWindow(x, y, h, critical, shattered) {
+        if (shattered) {
+          ctx.strokeStyle = '#ff4a59';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + 7, y + h * 0.35);
+          ctx.moveTo(x, y + h);
+          ctx.lineTo(x - 6, y + h * 0.65);
+          ctx.stroke();
+          return;
+        }
+        ctx.strokeStyle = critical ? '#ff6472' : '#7ac9f5';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y + h);
+        ctx.stroke();
+      }
+
+      function drawReceiverConsole(feedId) {
+        const cfg = FEED_CONFIG[feedId];
+        const feedState = state.feeds[feedId];
+        const ob = OBSTACLES.find((o) => o.feed === feedId);
+        const near = getNearestFeedId() === feedId;
+        const listeningHere = state.listening && state.listening.feedId === feedId;
+        const critical = feedState.uses >= cfg.breachAt - 1;
+
+        // Desk housing
+        ctx.fillStyle = '#182330';
+        ctx.strokeStyle = near ? cfg.accent : '#394c62';
+        ctx.lineWidth = near ? 2 : 1.5;
+        ctx.fillRect(ob.x, ob.y, ob.w, ob.h);
+        ctx.strokeRect(ob.x, ob.y, ob.w, ob.h);
+
+        // Oscilloscope waveform screen
+        const sx = ob.x + 8;
+        const sy = ob.y + 12;
+        const sw = 26;
+        const sh = 30;
+        ctx.fillStyle = '#071119';
+        ctx.fillRect(sx, sy, sw, sh);
+        ctx.strokeStyle = critical ? '#ff4a59' : cfg.accent;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        for (let px = 0; px <= sw; px += 2) {
+          const amp = listeningHere ? 10 : critical ? 6 : 3.5;
+          const freq = listeningHere ? 0.55 : 0.32;
+          const wy = sy + sh * 0.5 + Math.sin(px * freq + state.time * (listeningHere ? 18 : 6)) * amp;
+          if (px === 0) ctx.moveTo(sx + px, wy);
+          else ctx.lineTo(sx + px, wy);
+        }
+        ctx.stroke();
+
+        // Threat relay pip strip right on the console
+        const pipStartY = ob.y + 49;
+        const pipGap = 7;
+        for (let i = 0; i < cfg.breachAt; i++) {
+          const filled = i < feedState.uses;
+          ctx.fillStyle = filled
+            ? (critical ? '#ff3c4e' : '#ff8c42')
+            : '#223142';
+          ctx.fillRect(ob.x + 6 + i * pipGap, pipStartY, 5, 10);
+        }
+
+        // Interaction prompt / ring
+        if (state.outcome === 'playing') {
+          if (listeningHere) {
+            const p = state.listening.elapsed / state.listening.duration;
+            ctx.strokeStyle = '#b4ffff';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(cfg.consolePos.x, cfg.consolePos.y, 34, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p);
+            ctx.stroke();
+          } else if (near) {
+            ctx.strokeStyle = critical ? '#ff5565' : cfg.accent;
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.arc(cfg.consolePos.x, cfg.consolePos.y, 34, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+
+          // Clear concise action tag right beside each receiver
+          const labelX = feedId === 'fast' ? 327 : 633;
+          ctx.textAlign = 'center';
+          ctx.font = 'bold 11px ui-monospace, monospace';
+          if (listeningHere) {
+            ctx.fillStyle = '#c8ffff';
+            ctx.fillText('LISTENING...', labelX, 355);
+          } else if (critical) {
+            ctx.fillStyle = '#ff6372';
+            ctx.fillText(near ? '[E] DANGER: BREACH!' : 'NEXT BREACHES!', labelX, 355);
+          } else if (near) {
+            ctx.fillStyle = cfg.accent;
+            ctx.fillText(`[E] LISTEN (+${cfg.yield})`, labelX, 355);
+          } else {
+            ctx.fillStyle = '#8aa3bc';
+            ctx.fillText(`${feedState.uses}/${cfg.breachAt} RELAYS`, labelX, 355);
+          }
+        }
+      }
+
+      function drawPlayer() {
+        const p = state.player;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.facing);
+
+        // Subtle headlamp beam cone
+        const beam = ctx.createRadialGradient(6, 0, 2, 42, 0, 75);
+        beam.addColorStop(0, 'rgba(220, 244, 255, 0.22)');
+        beam.addColorStop(1, 'rgba(220, 244, 255, 0)');
+        ctx.fillStyle = beam;
+        ctx.beginPath();
+        ctx.moveTo(4, -4);
+        ctx.lineTo(82, -32);
+        ctx.lineTo(82, 32);
+        ctx.lineTo(4, 4);
+        ctx.closePath();
+        ctx.fill();
+
+        const bob = p.moving ? Math.sin(p.walkPhase) * 2.5 : 0;
+
+        // Parka shoulders & arms silhouette
+        ctx.fillStyle = '#d5e6f7';
+        ctx.beginPath();
+        ctx.ellipse(0, bob * 0.2, 8.5, 11.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Radio backpack / antenna stub
+        ctx.fillStyle = '#405872';
+        ctx.fillRect(-11, -5, 5, 10);
+
+        // Hooded head
+        ctx.fillStyle = '#182433';
+        ctx.beginPath();
+        ctx.arc(2, 0, 6.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Headlamp visor dot
+        ctx.fillStyle = '#8ef8ff';
+        ctx.beginPath();
+        ctx.arc(7.2, 0, 2.1, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      function drawVictoryBeams() {
+        if (state.outcome !== 'won') return;
+        const pulse = 0.65 + 0.35 * Math.sin(state.time * 5);
+        for (const cfg of [FEED_CONFIG.fast, FEED_CONFIG.slow]) {
+          const dish = cfg.nodes[0];
+          const g = ctx.createRadialGradient(dish.x, dish.y, 4, dish.x, dish.y, 85);
+          g.addColorStop(0, `rgba(175, 255, 255, ${0.75 * pulse})`);
+          g.addColorStop(1, 'rgba(110, 247, 255, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(dish.x, dish.y, 85, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      function drawSnowOverlay() {
+        ctx.lineCap = 'round';
+        for (const f of state.snow) {
+          ctx.strokeStyle = `rgba(225, 242, 255, ${f.alpha})`;
+          ctx.lineWidth = f.width;
+          ctx.beginPath();
+          ctx.moveTo(f.x, f.y);
+          ctx.lineTo(f.x + f.len, f.y - f.len * 0.26);
+          ctx.stroke();
+        }
+
+        // Glass shards on breach
+        for (const s of state.shards) {
+          ctx.save();
+          ctx.translate(s.x, s.y);
+          ctx.rotate(s.rot);
+          ctx.fillStyle = `rgba(195, 238, 255, ${s.alpha})`;
+          ctx.beginPath();
+          ctx.moveTo(-s.size, -s.size * 0.5);
+          ctx.lineTo(s.size, 0);
+          ctx.lineTo(-s.size * 0.3, s.size);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function drawHUD() {
+        // Top Telemetry Bar
+        ctx.fillStyle = '#090e15';
+        ctx.fillRect(0, 0, LOGICAL_W, 56);
+        ctx.strokeStyle = '#1f2e40';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(0, 56);
+        ctx.lineTo(LOGICAL_W, 56);
+        ctx.stroke();
+
+        // Fragment pips (Left)
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#dcebf7';
+        ctx.font = 'bold 12px ui-monospace, monospace';
+        ctx.fillText(`RESCUE FRAGMENTS  ${state.fragments}/${TARGET_FRAGMENTS}`, 18, 22);
+
+        for (let i = 0; i < TARGET_FRAGMENTS; i++) {
+          const filled = i < state.fragments;
+          const x = 18 + i * 32;
+          const y = 30;
+          ctx.fillStyle = filled ? '#7ef9ff' : '#16212e';
+          ctx.strokeStyle = filled ? '#d8ffff' : '#32475e';
+          ctx.lineWidth = 1.4;
+          ctx.fillRect(x, y, 26, 14);
+          ctx.strokeRect(x, y, 26, 14);
+        }
+
+        // Controls (Center)
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#97b2cb';
+        ctx.font = 'bold 11px ui-monospace, monospace';
+        ctx.fillText('THE WHITE CHANNEL', LOGICAL_W * 0.5, 20);
+        ctx.fillStyle = '#738da6';
+        ctx.font = '11px ui-monospace, monospace';
+        ctx.fillText(
+          `[WASD / ARROWS] MOVE   [E] LISTEN   [R] RESET   [M] ${audio.muted ? 'UNMUTE' : 'MUTE'}`,
+          LOGICAL_W * 0.5,
+          41
+        );
+
+        // Threat wire meters (Right)
+        drawTopWireMeter('FAST +2', state.feeds.fast.uses, FEED_CONFIG.fast.breachAt, 730, '#7ef9ff');
+        drawTopWireMeter('SLOW +1', state.feeds.slow.uses, FEED_CONFIG.slow.breachAt, 848, '#ffd27a');
+
+        // Bottom Radio Log Ticker
+        ctx.fillStyle = '#090e15';
+        ctx.fillRect(0, LOGICAL_H - 28, LOGICAL_W, 28);
+        ctx.strokeStyle = '#1f2e40';
+        ctx.beginPath();
+        ctx.moveTo(0, LOGICAL_H - 28);
+        ctx.lineTo(LOGICAL_W, LOGICAL_H - 28);
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.font = '12px ui-monospace, monospace';
+        ctx.fillStyle = state.outcome === 'breached'
+          ? '#ff7a86'
+          : state.outcome === 'won'
+            ? '#9ffcff'
+            : '#cfe3f5';
+        ctx.fillText(state.logText, LOGICAL_W * 0.5, LOGICAL_H - 10);
+      }
+
+      function drawTopWireMeter(label, uses, breachAt, x, accent) {
+        const crit = uses >= breachAt - 1;
+        ctx.textAlign = 'left';
+        ctx.font = 'bold 11px ui-monospace, monospace';
+        ctx.fillStyle = crit ? '#ff6f7d' : '#c7d8e8';
+        ctx.fillText(`${label}  ${uses}/${breachAt}`, x, 22);
+
+        for (let i = 0; i < breachAt; i++) {
+          const px = x + i * 16;
+          ctx.fillStyle = i < uses ? (crit ? '#ff3c4e' : '#ff944d') : '#16212e';
+          ctx.strokeStyle = i < uses ? '#ffb5bc' : accent;
+          ctx.lineWidth = 1;
+          ctx.fillRect(px, 31, 12, 12);
+          ctx.strokeRect(px, 31, 12, 12);
+        }
+      }
+
+      function drawOutcomeOverlay() {
+        if (state.outcome === 'playing') return;
+
+        ctx.fillStyle = state.outcome === 'breached'
+          ? 'rgba(14, 4, 8, 0.45)'
+          : 'rgba(6, 15, 22, 0.38)';
+        ctx.fillRect(0, 56, LOGICAL_W, LOGICAL_H - 84);
+
+        const cardW = 460;
+        const cardH = 148;
+        const cx = (LOGICAL_W - cardW) * 0.5;
+        const cy = 66;
+
+        ctx.fillStyle = 'rgba(9, 15, 23, 0.94)';
+        ctx.strokeStyle = state.outcome === 'breached' ? '#ff4a59' : '#7ef9ff';
+        ctx.lineWidth = 2;
+        ctx.fillRect(cx, cy, cardW, cardH);
+        ctx.strokeRect(cx, cy, cardW, cardH);
+
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 22px ui-monospace, monospace';
+        ctx.fillStyle = state.outcome === 'breached' ? '#ff6674' : '#9ffcff';
+        ctx.fillText(
+          state.outcome === 'breached' ? 'STATION BREACHED' : 'RESCUE SIGNAL LOCKED',
+          LOGICAL_W * 0.5,
+          cy + 34
+        );
+
+        ctx.font = '12px ui-monospace, monospace';
+        ctx.fillStyle = '#dcebf7';
+        if (state.outcome === 'breached') {
+          const wireName = state.breachedBy === 'fast' ? 'FAST WIRE (3rd USE)' : 'SLOW WIRE (5th USE)';
+          ctx.fillText(`OVERRUN ON ${wireName} · FRAGMENTS: ${state.fragments}/5`, LOGICAL_W * 0.5, cy + 60);
+          ctx.fillStyle = '#a3bacf';
+          ctx.fillText('NEITHER WIRE ALONE CAN REACH 5 — SWITCH BEFORE BREACH.', LOGICAL_W * 0.5, cy + 82);
+        } else {
+          const routeLabel = state.feeds.fast.uses >= 2
+            ? 'FAST-HEAVY ROUTE'
+            : 'SAFER BALANCED ROUTE';
+          ctx.fillText(`${routeLabel} · 5/5 FRAGMENTS TRANSMITTED`, LOGICAL_W * 0.5, cy + 60);
+          ctx.fillStyle = '#a3bacf';
+          ctx.fillText(
+            `FINAL THREATS — FAST: ${state.feeds.fast.uses}/3   |   SLOW: ${state.feeds.slow.uses}/5`,
+            LOGICAL_W * 0.5,
+            cy + 82
+          );
+        }
+
+        // Restart button
+        ctx.fillStyle = '#152434';
+        ctx.strokeStyle = state.outcome === 'breached' ? '#ff6674' : '#7ef9ff';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(380, 164, 200, 36);
+        ctx.strokeRect(380, 164, 200, 36);
+
+        ctx.font = 'bold 13px ui-monospace, monospace';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('[R] RESTART SHIFT', LOGICAL_W * 0.5, 187);
+      }
+
+      function render() {
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const targetW = Math.round(LOGICAL_W * dpr);
+        const targetH = Math.round(LOGICAL_H * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        ctx.save();
+        if (state.shakeTime > 0) {
+          const sx = (Math.random() - 0.5) * 2 * state.shakeMag;
+          const sy = (Math.random() - 0.5) * 2 * state.shakeMag;
+          ctx.translate(sx, sy);
+        }
+
+        drawSnowfieldBackdrop();
+        drawBuriedCable('fast');
+        drawBuriedCable('slow');
+        drawStationStructure();
+        drawReceiverConsole('fast');
+        drawReceiverConsole('slow');
+        drawPlayer();
+        drawPresenceSilhouette('fast');
+        drawPresenceSilhouette('slow');
+        drawVictoryBeams();
+        drawSnowOverlay();
+
+        if (state.flashAlpha > 0) {
+          ctx.fillStyle = state.flashColor;
+          ctx.globalAlpha = state.flashAlpha;
+          ctx.fillRect(0, 56, LOGICAL_W, LOGICAL_H - 84);
+          ctx.globalAlpha = 1;
+        }
+
+        ctx.restore();
+
+        drawHUD();
+        drawOutcomeOverlay();
+      }
+
+      // --- Main Loop ---
+      resetGame();
+      canvas.focus();
+      let lastTs = performance.now();
+
+      function frame(ts) {
+        const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
+        lastTs = ts;
+        update(dt);
+        render();
+        requestAnimationFrame(frame);
+      }
+
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>

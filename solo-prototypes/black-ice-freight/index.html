@@ -1,0 +1,2836 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Black Ice Freight — Frozen Salvage Harbor</title>
+<style>
+  :root {
+    --bg: #050d16;
+    --panel: rgba(9, 20, 32, 0.94);
+    --panel-border: #1b364d;
+    --text: #dceaf5;
+    --muted: #7c9bb3;
+    --ice: #38bdf8;
+    --ice-bright: #a5f3fc;
+    --med: #ef4444;
+    --parts: #f59e0b;
+    --serum: #22d3ee;
+    --ok: #22c55e;
+    --warn: #fb923c;
+  }
+
+  * {
+    box-sizing: border-box;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  }
+
+  .shell {
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    width: 100vw;
+    height: 100vh;
+    background: radial-gradient(circle at 50% 42%, #0a1b2b 0%, #050d16 78%);
+  }
+
+  /* Top Header & Timeline */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 8px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--panel-border);
+    z-index: 10;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .brand-title {
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #e6f4ff;
+    white-space: nowrap;
+  }
+
+  .brand-sub {
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+
+  .turn-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: #0d2236;
+    border: 1px solid #285173;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--ice-bright);
+    white-space: nowrap;
+  }
+
+  /* Timeline Rail */
+  .timeline {
+    flex: 1;
+    max-width: 680px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 2px 6px;
+  }
+
+  .timeline-ticks {
+    display: grid;
+    grid-template-columns: repeat(13, 1fr);
+    gap: 3px;
+    align-items: center;
+  }
+
+  .t-node {
+    position: relative;
+    height: 22px;
+    border-radius: 4px;
+    background: #0b1928;
+    border: 1px solid #193148;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 10px;
+    font-weight: 700;
+    color: #5e7e97;
+    transition: all 0.2s ease;
+  }
+
+  .t-node.past {
+    background: #10273c;
+    border-color: #214566;
+    color: #7ca3c0;
+  }
+
+  .t-node.now {
+    background: #0f3a57;
+    border-color: var(--ice);
+    color: #ffffff;
+    box-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
+  }
+
+  .t-node.projected {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: #38bdf8;
+    border-style: dashed;
+    color: #bae6fd;
+  }
+
+  .t-node.projected-late {
+    background: rgba(239, 68, 68, 0.18);
+    border-color: #ef4444;
+    border-style: dashed;
+    color: #fecaca;
+  }
+
+  .t-node .t-tag {
+    position: absolute;
+    bottom: -14px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 8px;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+    font-weight: 800;
+    pointer-events: none;
+  }
+
+  .timeline-legend {
+    height: 14px;
+  }
+
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .icon-btn {
+    background: #0e2133;
+    border: 1px solid #264866;
+    color: var(--text);
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 0.15s, border-color 0.15s, transform 0.1s;
+    white-space: nowrap;
+  }
+
+  .icon-btn:hover {
+    background: #15314b;
+    border-color: #3c6d96;
+  }
+
+  .icon-btn:active {
+    transform: translateY(1px);
+  }
+
+  .kbd {
+    display: inline-block;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: #15314b;
+    border: 1px solid #2f5b82;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 10px;
+    color: var(--ice-bright);
+  }
+
+  /* Main Canvas Area */
+  .stage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  canvas#harbor {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: crosshair;
+  }
+
+  /* Compact On-Canvas Status / Rule Strip */
+  .rule-banner {
+    position: absolute;
+    top: 10px;
+    left: 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    background: rgba(6, 15, 25, 0.84);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    backdrop-filter: blur(4px);
+    font-size: 12px;
+    color: #cfe4f5;
+    pointer-events: none;
+    max-width: min(560px, calc(100vw - 28px));
+  }
+
+  .rule-banner strong {
+    color: var(--ice-bright);
+  }
+
+  .route-hud {
+    position: absolute;
+    bottom: 12px;
+    right: 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: rgba(6, 15, 25, 0.92);
+    border: 1px solid #264866;
+    font-size: 12px;
+    pointer-events: none;
+    min-width: 245px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  }
+
+  .route-hud.empty {
+    opacity: 0.85;
+  }
+
+  .route-hud-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    gap: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  .badge-fast { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.4); }
+  .badge-long { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
+  .badge-ok { background: rgba(34, 197, 94, 0.2); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.45); }
+  .badge-break { background: rgba(239, 68, 68, 0.22); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.5); }
+  .badge-warn { background: rgba(245, 158, 11, 0.2); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.45); }
+
+  /* Bottom Cargo & Dispatch Console */
+  .console {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 12px;
+    padding: 10px 16px 12px;
+    background: var(--panel);
+    border-top: 1px solid var(--panel-border);
+    z-index: 10;
+    align-items: stretch;
+  }
+
+  .orders-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(175px, 1fr));
+    gap: 10px;
+  }
+
+  .order-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 9px 12px;
+    border-radius: 9px;
+    background: #0c1d2e;
+    border: 2px solid #1e3b56;
+    cursor: pointer;
+    text-align: left;
+    color: var(--text);
+    transition: transform 0.12s, border-color 0.15s, background 0.15s, box-shadow 0.15s;
+  }
+
+  .order-card:hover:not(.locked):not(.done) {
+    border-color: #3d6d96;
+    background: #10263b;
+  }
+
+  .order-card.selected {
+    border-color: var(--ice);
+    background: #102d47;
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.45), 0 6px 18px rgba(14, 165, 233, 0.2);
+  }
+
+  .order-card.locked {
+    cursor: default;
+    border-style: dashed;
+    border-color: #244763;
+    background: rgba(11, 25, 40, 0.72);
+  }
+
+  .order-card.done {
+    cursor: default;
+    border-color: #1f4d3a;
+    background: rgba(12, 34, 28, 0.65);
+  }
+
+  .order-card.done.late {
+    border-color: #5c272c;
+    background: rgba(40, 15, 20, 0.65);
+  }
+
+  .order-card.pulse-nudge {
+    animation: nudgePulse 0.55s ease 2;
+  }
+
+  @keyframes nudgePulse {
+    0%, 100% { transform: scale(1); border-color: #1e3b56; }
+    50% { transform: scale(1.02); border-color: #fbbf24; box-shadow: 0 0 18px rgba(251, 191, 36, 0.4); }
+  }
+
+  .order-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .order-name-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .cargo-swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    flex-shrink: 0;
+  }
+
+  .order-name {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+  }
+
+  .order-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .order-meta strong {
+    color: #e2effa;
+  }
+
+  .order-status {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+  }
+
+  .dispatch-box {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 240px;
+    padding: 8px 12px;
+    border-radius: 9px;
+    background: #0a1826;
+    border: 1px solid #1e3b56;
+  }
+
+  .sled-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dispatch-btns {
+    display: flex;
+    gap: 8px;
+  }
+
+  .btn-primary {
+    flex: 1;
+    padding: 9px 14px;
+    border: none;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #0ea5e9, #0284c7);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(14, 165, 233, 0.35);
+    transition: transform 0.1s, filter 0.15s, opacity 0.15s;
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    filter: brightness(1.12);
+  }
+
+  .btn-primary:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+
+  .btn-primary:disabled {
+    background: #172b3e;
+    color: #5b7891;
+    box-shadow: none;
+    cursor: not-allowed;
+  }
+
+  .btn-primary.warn-break {
+    background: linear-gradient(135deg, #f59e0b, #dc2626);
+    box-shadow: 0 4px 14px rgba(239, 68, 68, 0.35);
+  }
+
+  .btn-secondary {
+    padding: 9px 11px;
+    border-radius: 7px;
+    border: 1px solid #284b6b;
+    background: #0f2234;
+    color: #b7d0e5;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .btn-secondary:hover:not(:disabled) {
+    background: #163149;
+  }
+
+  .btn-secondary:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* End-of-Shift Overlay */
+  .summary-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(4, 10, 17, 0.62);
+    backdrop-filter: blur(3px);
+    z-index: 20;
+    padding: 16px;
+  }
+
+  .summary-overlay.hidden {
+    display: none;
+  }
+
+  .summary-card {
+    width: min(470px, 100%);
+    background: #0a1826;
+    border: 1px solid #2b5478;
+    border-radius: 12px;
+    padding: 18px 20px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .summary-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .summary-title {
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+  }
+
+  .summary-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .summary-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 10px;
+    border-radius: 6px;
+    background: #0e2133;
+    border: 1px solid #1e3b55;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .summary-note {
+    font-size: 12px;
+    line-height: 1.45;
+    color: #b7d0e5;
+    background: rgba(15, 36, 56, 0.7);
+    border-left: 3px solid var(--ice);
+    padding: 8px 10px;
+    border-radius: 4px;
+  }
+
+  @media (max-width: 960px) {
+    .brand-sub { display: none; }
+    .console { grid-template-columns: 1fr; }
+    .orders-row { grid-template-columns: repeat(3, 1fr); }
+    .dispatch-box { min-width: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <div>
+        <div class="brand-title">Black Ice Freight</div>
+        <div class="brand-sub">Frozen Salvage Harbor</div>
+      </div>
+      <div class="turn-pill" id="turnPill">TURN 0</div>
+    </div>
+
+    <div class="timeline" aria-label="Harbor Turn Timeline">
+      <div class="timeline-ticks" id="timelineTicks"></div>
+      <div class="timeline-legend"></div>
+    </div>
+
+    <div class="top-actions">
+      <button class="icon-btn" id="btnAudio" type="button" title="Toggle Sound (M)">
+        <span id="audioIcon">SFX ON</span> <span class="kbd">M</span>
+      </button>
+      <button class="icon-btn" id="btnReset" type="button" title="Reset Harbor (R)">
+        Reset <span class="kbd">R</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <canvas id="harbor"></canvas>
+
+    <div class="rule-banner" id="ruleBanner">
+      <span><strong>1.</strong> Select cargo below · <strong>2.</strong> Trace route across ice · Crossing permanently subtracts sled weight.</span>
+    </div>
+
+    <div class="route-hud empty" id="routeHud">
+      <div class="route-hud-row">
+        <span style="color:var(--muted);font-weight:700;">ROUTE PREVIEW</span>
+        <span id="hudRouteBadge" class="badge badge-long">NO ROUTE</span>
+      </div>
+      <div class="route-hud-row" id="hudLine1">Select cargo &amp; trace Depot → Outpost</div>
+      <div class="route-hud-row" id="hudLine2" style="color:var(--muted);font-size:11px;">Fast: 2 turns · 3 cap &nbsp;|&nbsp; Long: 5 turns · 6 cap</div>
+    </div>
+
+    <div class="summary-overlay hidden" id="summaryOverlay">
+      <div class="summary-card">
+        <div class="summary-head">
+          <div class="summary-title" id="summaryTitle">Harbor Shift Complete</div>
+          <span class="badge" id="summaryBadge">3 / 3</span>
+        </div>
+        <div class="summary-list" id="summaryList"></div>
+        <div class="summary-note" id="summaryNote"></div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button class="btn-secondary" id="btnInspectMap" type="button">Inspect Harbor</button>
+          <button class="btn-primary" id="btnPlayAgain" type="button" style="flex:0 0 auto;padding:9px 18px;">Play Again [R]</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="console">
+    <div class="orders-row" id="ordersRow"></div>
+
+    <div class="dispatch-box">
+      <div class="sled-summary">
+        <span>SLED LOAD: <strong id="sledWeightLabel" style="color:var(--ice-bright);">0 WT</strong></span>
+        <span id="shortcutStatusLabel" style="font-size:11px;color:#7dd3fc;">FAST CAP: 3/3</span>
+      </div>
+      <div class="dispatch-btns">
+        <button class="btn-secondary" id="btnClearRoute" type="button" disabled>Clear</button>
+        <button class="btn-primary" id="btnDispatch" type="button" disabled>Dispatch Sled</button>
+      </div>
+    </div>
+  </footer>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* =========================================================================
+     PROCEDURAL WEB AUDIO ENGINE
+     ========================================================================= */
+  class AudioEngine {
+    constructor() {
+      this.ctx = null;
+      this.muted = false;
+      this.noiseBuffer = null;
+    }
+
+    ensure() {
+      if (this.muted) return null;
+      if (!this.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        this.ctx = new AC();
+        this.noiseBuffer = this.createNoiseBuffer(this.ctx);
+      }
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    }
+
+    createNoiseBuffer(ctx) {
+      const len = ctx.sampleRate * 1.5;
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      return buf;
+    }
+
+    playLatch(weight, selected) {
+      const ctx = this.ensure();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const base = selected ? (weight >= 2 ? 210 : 320) : 180;
+      osc.frequency.setValueAtTime(base, now);
+      osc.frequency.exponentialRampToValueAtTime(selected ? base * 1.35 : 110, now + 0.08);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.1);
+    }
+
+    playTraceStep(stepIndex) {
+      const ctx = this.ensure();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const freq = 420 + Math.min(stepIndex, 6) * 55;
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.12, now + 0.05);
+      gain.gain.setValueAtTime(0.09, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.065);
+    }
+
+    playBlocked() {
+      const ctx = this.ensure();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(130, now);
+      osc.frequency.exponentialRampToValueAtTime(75, now + 0.14);
+      gain.gain.setValueAtTime(0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.16);
+    }
+
+    playDispatch() {
+      const ctx = this.ensure();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(95, now);
+      osc.frequency.exponentialRampToValueAtTime(165, now + 0.22);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(420, now);
+      gain.gain.setValueAtTime(0.11, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      osc.connect(filter).connect(gain).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.27);
+    }
+
+    playRunnerScrape(duration = 0.25) {
+      const ctx = this.ensure();
+      if (!ctx || !this.noiseBuffer) return;
+      const now = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1900, now);
+      filter.Q.value = 3.2;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.055, now + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+      src.connect(filter).connect(gain).connect(ctx.destination);
+      src.start(now);
+      src.stop(now + duration + 0.02);
+    }
+
+    playCrack(isFatalBreak) {
+      const ctx = this.ensure();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+
+      // Sharp crystalline fracture snap
+      if (this.noiseBuffer) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'bandpass';
+        hp.frequency.setValueAtTime(isFatalBreak ? 1600 : 2800, now);
+        hp.Q.value = 1.6;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(isFatalBreak ? 0.34 : 0.18, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + (isFatalBreak ? 0.42 : 0.18));
+        src.connect(hp).connect(g).connect(ctx.destination);
+        src.start(now);
+        src.stop(now + 0.45);
+      }
+
+      // Low structural shear boom + splash on fatal break
+      const osc = ctx.createOscillator();
+      const og = ctx.createGain();
+      osc.type = isFatalBreak ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(isFatalBreak ? 155 : 540, now);
+      osc.frequency.exponentialRampToValueAtTime(isFatalBreak ? 36 : 210, now + (isFatalBreak ? 0.45 : 0.14));
+      og.gain.setValueAtTime(isFatalBreak ? 0.28 : 0.12, now);
+      og.gain.exponentialRampToValueAtTime(0.001, now + (isFatalBreak ? 0.48 : 0.16));
+      osc.connect(og).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.5);
+
+      if (isFatalBreak && this.noiseBuffer) {
+        // Cold arctic splash tail
+        const spl = ctx.createBufferSource();
+        spl.buffer = this.noiseBuffer;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(850, now + 0.08);
+        lp.frequency.exponentialRampToValueAtTime(220, now + 0.65);
+        const sg = ctx.createGain();
+        sg.gain.setValueAtTime(0.001, now);
+        sg.gain.linearRampToValueAtTime(0.22, now + 0.1);
+        sg.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+        spl.connect(lp).connect(sg).connect(ctx.destination);
+        spl.start(now + 0.05);
+        spl.stop(now + 0.75);
+      }
+    }
+
+    playHorn(onTime) {
+      const ctx = this.ensure();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const notes = onTime ? [523.25, 659.25] : [311.13, 246.94];
+      notes.forEach((freq, i) => {
+        const t = now + i * 0.12;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, t);
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(0.13, t + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.3);
+      });
+    }
+
+    playBargeArrival() {
+      const ctx = this.ensure();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(116.54, now);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 340;
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.11, now + 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+      osc.connect(lp).connect(gain).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.5);
+    }
+
+    playReset() {
+      const ctx = this.ensure();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(480, now);
+      osc.frequency.exponentialRampToValueAtTime(720, now + 0.09);
+      gain.gain.setValueAtTime(0.09, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    }
+  }
+
+  const audio = new AudioEngine();
+
+  /* =========================================================================
+     HARBOR DATA MODEL & CONSTANTS
+     ========================================================================= */
+  const ORDER_DEFS = [
+    {
+      id: 'med',
+      name: 'Medicine',
+      short: 'MED',
+      weight: 1,
+      readyTurn: 0,
+      dueTurn: 3,
+      color: '#ef4444',
+      desc: 'Clinic emergency stock'
+    },
+    {
+      id: 'parts',
+      name: 'Parts',
+      short: 'PARTS',
+      weight: 2,
+      readyTurn: 0,
+      dueTurn: 8,
+      color: '#f59e0b',
+      desc: 'Drydock icebreaker gear'
+    },
+    {
+      id: 'serum',
+      name: 'Cryo-Serum',
+      short: 'SERUM',
+      weight: 2,
+      readyTurn: 7,
+      dueTurn: 10,
+      color: '#22d3ee',
+      desc: 'Docks T7 — needs fast lane'
+    }
+  ];
+
+  // Axial pointy-top coordinates:
+  // Fast route: DEPOT (0,0) -> F1 (1,-1) -> F2 (2,-1) -> OUTPOST (3,-1) [2 ice tiles = 2 turns, cap 3]
+  // Long route: DEPOT (0,0) -> L1 (0,1) -> L2 (0,2) -> L3 (1,2) -> L4 (2,1) -> L5 (3,0) -> OUTPOST (3,-1) [5 ice tiles = 5 turns, cap 6]
+  // Wreck / Sea Stack Reef barrier: W1 (1,0), W2 (2,0), W3 (1,1)
+  const TILE_DEFS = [
+    { id: 'DEPOT',   q: 0, r:  0, kind: 'pier',    label: 'DEPOT',   maxCap: Infinity },
+    { id: 'F1',      q: 1, r: -1, kind: 'ice',     variant: 'fast',   label: 'F1', maxCap: 3 },
+    { id: 'F2',      q: 2, r: -1, kind: 'ice',     variant: 'fast',   label: 'F2', maxCap: 3 },
+    { id: 'OUTPOST', q: 3, r: -1, kind: 'outpost', label: 'OUTPOST', maxCap: Infinity },
+
+    { id: 'L1',      q: 0, r:  1, kind: 'ice',     variant: 'long',   label: 'L1', maxCap: 6 },
+    { id: 'L2',      q: 0, r:  2, kind: 'ice',     variant: 'long',   label: 'L2', maxCap: 6 },
+    { id: 'L3',      q: 1, r:  2, kind: 'ice',     variant: 'long',   label: 'L3', maxCap: 6 },
+    { id: 'L4',      q: 2, r:  1, kind: 'ice',     variant: 'long',   label: 'L4', maxCap: 6 },
+    { id: 'L5',      q: 3, r:  0, kind: 'ice',     variant: 'long',   label: 'L5', maxCap: 6 },
+
+    { id: 'W1',      q: 1, r:  0, kind: 'wreck',   label: 'REEF' },
+    { id: 'W2',      q: 2, r:  0, kind: 'wreck',   label: 'WRECK' },
+    { id: 'W3',      q: 1, r:  1, kind: 'wreck',   label: 'STACK' }
+  ];
+
+  const HEX_DIRS = [
+    [1, 0], [1, -1], [0, -1],
+    [-1, 0], [-1, 1], [0, 1]
+  ];
+
+  // Deterministic PRNG for crack patterns & texture grain
+  function mulberry32(seed) {
+    return function () {
+      let t = (seed += 0x6d2b79f5);
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function generateTileCracks(seed) {
+    const rng = mulberry32(seed);
+    const lines = [];
+    // Primary fracture diagonal + branches (revealed on first wear!)
+    const startAngle = rng() * Math.PI * 2;
+    const pts = [];
+    const steps = 6;
+    for (let i = 0; i <= steps; i++) {
+      const t = (i / steps) * 2 - 1;
+      const jitter = i === 0 || i === steps ? 0 : (rng() - 0.5) * 0.24;
+      const px = Math.cos(startAngle) * t * 0.86 - Math.sin(startAngle) * jitter;
+      const py = Math.sin(startAngle) * t * 0.86 + Math.cos(startAngle) * jitter;
+      pts.push({ x: px, y: py });
+    }
+    lines.push({ tier: 1, pts });
+
+    // Branch fractures off primary crack
+    for (let b = 0; b < 3; b++) {
+      const root = pts[1 + Math.floor(rng() * (pts.length - 2))];
+      const ang = startAngle + (b % 2 === 0 ? 1 : -1) * (0.65 + rng() * 0.7);
+      const len = 0.28 + rng() * 0.34;
+      const mid = {
+        x: root.x + Math.cos(ang + (rng() - 0.5) * 0.3) * len * 0.52,
+        y: root.y + Math.sin(ang + (rng() - 0.5) * 0.3) * len * 0.52
+      };
+      const end = {
+        x: root.x + Math.cos(ang) * len,
+        y: root.y + Math.sin(ang) * len
+      };
+      lines.push({ tier: b === 0 ? 1 : 2, pts: [root, mid, end] });
+    }
+
+    // Spiderweb tertiary cracks for severe stress
+    for (let s = 0; s < 5; s++) {
+      const a = rng() * Math.PI * 2;
+      const r0 = 0.12 + rng() * 0.2;
+      const r1 = r0 + 0.35 + rng() * 0.35;
+      lines.push({
+        tier: 3,
+        pts: [
+          { x: Math.cos(a) * r0, y: Math.sin(a) * r0 },
+          { x: Math.cos(a + 0.18) * ((r0 + r1) * 0.5), y: Math.sin(a + 0.18) * ((r0 + r1) * 0.5) },
+          { x: Math.cos(a - 0.08) * r1, y: Math.sin(a - 0.08) * r1 }
+        ]
+      });
+    }
+    return lines;
+  }
+
+  /* =========================================================================
+     GAME STATE
+     ========================================================================= */
+  const canvas = document.getElementById('harbor');
+  const ctx = canvas.getContext('2d');
+  if (ctx && typeof ctx.roundRect !== 'function') {
+    ctx.roundRect = function (x, y, w, h, r) {
+      const rr = Math.min(r || 0, Math.abs(w) * 0.5, Math.abs(h) * 0.5);
+      this.moveTo(x + rr, y);
+      this.lineTo(x + w - rr, y);
+      this.quadraticCurveTo(x + w, y, x + w, y + rr);
+      this.lineTo(x + w, y + h - rr);
+      this.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+      this.lineTo(x + rr, y + h);
+      this.quadraticCurveTo(x, y + h, x, y + h - rr);
+      this.lineTo(x, y + rr);
+      this.quadraticCurveTo(x, y, x + rr, y);
+      this.closePath();
+    };
+  }
+
+  const ui = {
+    turnPill: document.getElementById('turnPill'),
+    timelineTicks: document.getElementById('timelineTicks'),
+    ordersRow: document.getElementById('ordersRow'),
+    sledWeightLabel: document.getElementById('sledWeightLabel'),
+    shortcutStatusLabel: document.getElementById('shortcutStatusLabel'),
+    btnClearRoute: document.getElementById('btnClearRoute'),
+    btnDispatch: document.getElementById('btnDispatch'),
+    btnReset: document.getElementById('btnReset'),
+    btnAudio: document.getElementById('btnAudio'),
+    audioIcon: document.getElementById('audioIcon'),
+    ruleBanner: document.getElementById('ruleBanner'),
+    routeHud: document.getElementById('routeHud'),
+    hudRouteBadge: document.getElementById('hudRouteBadge'),
+    hudLine1: document.getElementById('hudLine1'),
+    hudLine2: document.getElementById('hudLine2'),
+    summaryOverlay: document.getElementById('summaryOverlay'),
+    summaryTitle: document.getElementById('summaryTitle'),
+    summaryBadge: document.getElementById('summaryBadge'),
+    summaryList: document.getElementById('summaryList'),
+    summaryNote: document.getElementById('summaryNote'),
+    btnInspectMap: document.getElementById('btnInspectMap'),
+    btnPlayAgain: document.getElementById('btnPlayAgain')
+  };
+
+  let state = null;
+  let layout = { width: 800, height: 500, dpr: 1, hexSize: 64, originX: 200, originY: 200 };
+  let particles = [];
+  let snow = [];
+  let floatingPopups = [];
+  let waterRipples = [];
+  let blockedCooldown = 0;
+
+  function createInitialState() {
+    const tiles = new Map();
+    const coordMap = new Map();
+    TILE_DEFS.forEach((def, idx) => {
+      const tile = {
+        ...def,
+        cap: def.kind === 'ice' ? def.maxCap : Infinity,
+        broken: false,
+        breakAnim: 0,       // 0..1 collapse animation
+        fractureFlash: 0,   // 0..1 highlight glow when newly fractured
+        runnerScars: 0,
+        cracks: generateTileCracks(101 + idx * 79)
+      };
+      tiles.set(def.id, tile);
+      coordMap.set(`${def.q},${def.r}`, tile);
+    });
+
+    const orders = {};
+    ORDER_DEFS.forEach((o) => {
+      orders[o.id] = {
+        ...o,
+        status: o.readyTurn === 0 ? 'ready' : 'upcoming',
+        deliveredTurn: null,
+        onTime: null
+      };
+    });
+
+    return {
+      turn: 0,
+      tiles,
+      coordMap,
+      orders,
+      selectedIds: new Set(),
+      route: [],
+      hoveredTileId: null,
+      isDragging: false,
+      phase: 'idle', // 'idle' | 'crossing' | 'returning' | 'advancing' | 'complete'
+      summaryDismissed: false,
+      shakeTime: 0,
+      shakeAmp: 0,
+      closeZoomBoost: 0,
+      closeFocusTileId: null,
+      toastText: '',
+      toastTimer: 0,
+      sled: {
+        x: 0,
+        y: 0,
+        angle: 0,
+        path: [],
+        segIdx: 0,
+        segT: 0,
+        carryIds: [],
+        carryWeight: 0,
+        clearedPrevIdx: 0,
+        segDuration: 0.42
+      },
+      advanceTimer: 0,
+      advanceTargetTurn: 7
+    };
+  }
+
+  function resetGame(playSound = true) {
+    state = createInitialState();
+    particles = [];
+    floatingPopups = [];
+    waterRipples = [];
+    syncLayout();
+    const depotPos = hexToPixel(0, 0);
+    state.sled.x = depotPos.x;
+    state.sled.y = depotPos.y;
+    state.sled.angle = -0.5;
+    if (playSound) audio.playReset();
+    renderUI();
+  }
+
+  /* =========================================================================
+     HEX GEOMETRY & LAYOUT
+     ========================================================================= */
+  function hexToPixel(q, r) {
+    const s = layout.hexSize;
+    const x = layout.originX + s * (Math.sqrt(3) * q + (Math.sqrt(3) / 2) * r);
+    const y = layout.originY + s * (1.5 * r);
+    return { x, y };
+  }
+
+  function syncLayout() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(320, Math.floor(rect.width));
+    const h = Math.max(240, Math.floor(rect.height));
+
+    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+    }
+
+    // Map bounds in hex-size units (pointy-top):
+    // q,r centers span x: [0 .. 5.196s], y: [-1.5s .. +3.0s]
+    const maxSByW = (w - 80) / 7.25;
+    const maxSByH = (h - 114) / 7.1;
+    const s = Math.max(34, Math.min(90, Math.min(maxSByW, maxSByH)));
+
+    const centerXUnits = 2.598;
+    const centerYUnits = 0.74;
+    layout = {
+      width: w,
+      height: h,
+      dpr,
+      hexSize: s,
+      originX: w * 0.5 - centerXUnits * s,
+      originY: h * 0.53 - centerYUnits * s
+    };
+
+    if (state && state.phase === 'idle') {
+      const dp = hexToPixel(0, 0);
+      state.sled.x = dp.x;
+      state.sled.y = dp.y;
+    }
+
+    if (snow.length === 0) {
+      for (let i = 0; i < 70; i++) {
+        snow.push({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          vx: 14 + Math.random() * 22,
+          vy: 18 + Math.random() * 24,
+          r: 1 + Math.random() * 1.8,
+          a: 0.15 + Math.random() * 0.38
+        });
+      }
+    }
+  }
+
+  function pointInHex(px, py, cx, cy, r) {
+    const dx = Math.abs(px - cx);
+    const dy = Math.abs(py - cy);
+    const sqrt3 = Math.sqrt(3);
+    if (dx > (sqrt3 * 0.5) * r || dy > r) return false;
+    return r - dy >= dx / sqrt3;
+  }
+
+  function findTileAt(px, py) {
+    let best = null;
+    for (const tile of state.tiles.values()) {
+      const p = hexToPixel(tile.q, tile.r);
+      if (pointInHex(px, py, p.x, p.y, layout.hexSize * 0.96)) {
+        best = tile;
+        break;
+      }
+    }
+    return best;
+  }
+
+  function areNeighbors(a, b) {
+    const dq = b.q - a.q;
+    const dr = b.r - a.r;
+    return HEX_DIRS.some(([nq, nr]) => nq === dq && nr === dr);
+  }
+
+  /* =========================================================================
+     GAME LOGIC HELPERS
+     ========================================================================= */
+  function getSledWeight() {
+    let w = 0;
+    for (const id of state.selectedIds) {
+      const o = state.orders[id];
+      if (o && o.status === 'ready') w += o.weight;
+    }
+    return w;
+  }
+
+  function isTileTraversable(tile, weight) {
+    if (!tile) return { ok: false, reason: 'No tile' };
+    if (tile.kind === 'wreck') return { ok: false, reason: 'Reef / Wreck' };
+    if (tile.kind === 'pier' || tile.kind === 'outpost') return { ok: true };
+    if (tile.broken || tile.cap <= 0) return { ok: false, reason: 'BROKEN ICE' };
+    if (tile.cap < weight) return { ok: false, reason: `OVERLOAD (${weight} WT > ${tile.cap} CAP)` };
+    return { ok: true };
+  }
+
+  function isRouteComplete() {
+    return state.route.length >= 2 && state.route[state.route.length - 1] === 'OUTPOST';
+  }
+
+  function getRouteMetrics(routeIds = state.route, weight = getSledWeight()) {
+    const iceTiles = routeIds
+      .map((id) => state.tiles.get(id))
+      .filter((t) => t && t.kind === 'ice');
+    const turns = iceTiles.length;
+    const eta = state.turn + turns;
+    const breaksAny = iceTiles.some((t) => t.cap - weight === 0);
+    const minRemaining = iceTiles.length
+      ? Math.min(...iceTiles.map((t) => t.cap - weight))
+      : null;
+    const usesFast = iceTiles.some((t) => t.variant === 'fast');
+    const complete = routeIds.length >= 2 && routeIds[routeIds.length - 1] === 'OUTPOST';
+    return { iceTiles, turns, eta, breaksAny, minRemaining, usesFast, complete };
+  }
+
+  function getFastCapStatus() {
+    const f1 = state.tiles.get('F1');
+    const f2 = state.tiles.get('F2');
+    const minCap = Math.min(f1.cap, f2.cap);
+    return {
+      cap: Math.max(0, minCap),
+      broken: f1.broken || f2.broken || minCap <= 0
+    };
+  }
+
+  function showToast(text, duration = 1.6) {
+    state.toastText = text;
+    state.toastTimer = duration;
+  }
+
+  function toggleOrder(orderId) {
+    if (state.phase !== 'idle') return;
+    const order = state.orders[orderId];
+    if (!order || order.status !== 'ready') {
+      audio.playBlocked();
+      return;
+    }
+
+    if (state.selectedIds.has(orderId)) {
+      state.selectedIds.delete(orderId);
+      audio.playLatch(order.weight, false);
+    } else {
+      state.selectedIds.add(orderId);
+      audio.playLatch(order.weight, true);
+    }
+
+    // Re-validate current route under new weight
+    const newWeight = getSledWeight();
+    if (newWeight === 0) {
+      state.route = [];
+    } else if (state.route.length > 0) {
+      const valid = state.route.every((id) => isTileTraversable(state.tiles.get(id), newWeight).ok);
+      if (!valid) {
+        state.route = [];
+        showToast(`Route cleared: ice too weak for ${newWeight} WT`);
+        audio.playBlocked();
+      }
+    }
+    renderUI();
+  }
+
+  function clearRoute() {
+    if (state.phase !== 'idle') return;
+    state.route = [];
+    renderUI();
+  }
+
+  function triggerOrderNudge() {
+    document.querySelectorAll('.order-card').forEach((el) => {
+      if (!el.classList.contains('locked') && !el.classList.contains('done')) {
+        el.classList.remove('pulse-nudge');
+        void el.offsetWidth;
+        el.classList.add('pulse-nudge');
+      }
+    });
+    showToast('Select cargo below before tracing route');
+    audio.playBlocked();
+  }
+
+  /* =========================================================================
+     DISPATCH & CROSSING SIMULATION
+     ========================================================================= */
+  function dispatchSled() {
+    if (state.phase !== 'idle') return;
+    const weight = getSledWeight();
+    if (weight <= 0 || !isRouteComplete()) return;
+
+    const path = [...state.route];
+    const carryIds = [...state.selectedIds];
+    const fastSegment = path.length <= 4; // Depot + 2 ice + Outpost = 4 nodes
+
+    state.phase = 'crossing';
+    state.route = [];
+    state.selectedIds.clear();
+
+    const startP = hexToPixel(0, 0);
+    state.sled = {
+      x: startP.x,
+      y: startP.y,
+      angle: 0,
+      path,
+      segIdx: 0,
+      segT: 0,
+      carryIds,
+      carryWeight: weight,
+      clearedPrevIdx: 0,
+      segDuration: fastSegment ? 0.42 : 0.28
+    };
+
+    audio.playDispatch();
+    audio.playRunnerScrape(fastSegment ? 0.35 : 0.25);
+    renderUI();
+  }
+
+  function applyIceWear(tile, weight) {
+    if (!tile || tile.kind !== 'ice') return;
+    const prevCap = tile.cap;
+    tile.cap = Math.max(0, tile.cap - weight);
+    tile.runnerScars += 1;
+
+    const p = hexToPixel(tile.q, tile.r);
+
+    if (tile.cap === 0) {
+      tile.broken = true;
+      tile.breakAnim = 0.01;
+      tile.fractureFlash = 1.0;
+      state.shakeTime = 0.42;
+      state.shakeAmp = 7.5;
+      state.closeZoomBoost = 1.0;
+      state.closeFocusTileId = tile.id;
+      audio.playCrack(true);
+
+      // Burst of sheared ice slabs & cold spray
+      for (let i = 0; i < 22; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 45 + Math.random() * 140;
+        particles.push({
+          x: p.x + (Math.random() - 0.5) * 26,
+          y: p.y + (Math.random() - 0.5) * 26,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 30,
+          size: 4 + Math.random() * 8,
+          rot: Math.random() * Math.PI,
+          vrot: (Math.random() - 0.5) * 6,
+          life: 0.75 + Math.random() * 0.45,
+          maxLife: 1.2,
+          color: i % 3 === 0 ? '#e0f7ff' : (i % 3 === 1 ? '#7dd3fc' : '#1e3a5f')
+        });
+      }
+      waterRipples.push({ x: p.x, y: p.y, r: 10, maxR: layout.hexSize * 1.15, alpha: 0.85 });
+      floatingPopups.push({
+        x: p.x,
+        y: p.y - 18,
+        text: 'SHEARED OPEN!',
+        color: '#fca5a5',
+        life: 1.5,
+        maxLife: 1.5
+      });
+    } else if (prevCap === tile.maxCap) {
+      // FIRST FRACTURE — visible in close view!
+      tile.fractureFlash = 1.0;
+      state.shakeTime = 0.22;
+      state.shakeAmp = 3.5;
+      state.closeZoomBoost = 0.75;
+      state.closeFocusTileId = tile.id;
+      audio.playCrack(false);
+
+      for (let i = 0; i < 10; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 25 + Math.random() * 75;
+        particles.push({
+          x: p.x + (Math.random() - 0.5) * 18,
+          y: p.y + (Math.random() - 0.5) * 18,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 15,
+          size: 2.5 + Math.random() * 4,
+          rot: Math.random() * Math.PI,
+          vrot: (Math.random() - 0.5) * 4,
+          life: 0.55 + Math.random() * 0.3,
+          maxLife: 0.85,
+          color: '#e0f2fe'
+        });
+      }
+      floatingPopups.push({
+        x: p.x,
+        y: p.y - 16,
+        text: `FRACTURE! ${tile.cap} LEFT`,
+        color: tile.variant === 'fast' ? '#fde047' : '#bae6fd',
+        life: 1.35,
+        maxLife: 1.35
+      });
+    } else {
+      tile.fractureFlash = 0.65;
+      audio.playCrack(false);
+      floatingPopups.push({
+        x: p.x,
+        y: p.y - 14,
+        text: `${tile.cap} LEFT`,
+        color: '#bae6fd',
+        life: 1.1,
+        maxLife: 1.1
+      });
+    }
+  }
+
+  function finishCrossing() {
+    const s = state.sled;
+    const iceCrossed = s.path.filter((id) => state.tiles.get(id)?.kind === 'ice').length;
+    state.turn += iceCrossed;
+
+    let anyOnTime = true;
+    s.carryIds.forEach((id) => {
+      const ord = state.orders[id];
+      ord.status = 'delivered';
+      ord.deliveredTurn = state.turn;
+      ord.onTime = state.turn <= ord.dueTurn;
+      if (!ord.onTime) anyOnTime = false;
+    });
+
+    const outP = hexToPixel(3, -1);
+    const names = s.carryIds.map((id) => state.orders[id].short).join(' + ');
+    floatingPopups.push({
+      x: outP.x,
+      y: outP.y - 26,
+      text: anyOnTime ? `${names} DELIVERED (T${state.turn})` : `${names} LATE (T${state.turn})`,
+      color: anyOnTime ? '#86efac' : '#fca5a5',
+      life: 1.8,
+      maxLife: 1.8
+    });
+
+    audio.playHorn(anyOnTime);
+
+    // Check if Order 3 should unlock now or wait for Turn 7
+    const wave1Done =
+      state.orders.med.status === 'delivered' && state.orders.parts.status === 'delivered';
+    if (wave1Done && state.orders.serum.status === 'upcoming' && state.turn >= 7) {
+      state.orders.serum.status = 'ready';
+      showToast('T7: Cryo-Serum docked! Fast lane ready if intact.', 2.6);
+    }
+
+    // Build empty sled return path (prefer intact fast route, else long route)
+    const fastOk = !getFastCapStatus().broken;
+    const returnPath = fastOk
+      ? ['OUTPOST', 'F2', 'F1', 'DEPOT']
+      : ['OUTPOST', 'L5', 'L4', 'L3', 'L2', 'L1', 'DEPOT'];
+
+    state.phase = 'returning';
+    state.sled = {
+      ...s,
+      path: returnPath,
+      segIdx: 0,
+      segT: 0,
+      carryIds: [],
+      carryWeight: 0,
+      segDuration: fastOk ? 0.14 : 0.08
+    };
+    renderUI();
+  }
+
+  function finishReturn() {
+    const dp = hexToPixel(0, 0);
+    state.sled.x = dp.x;
+    state.sled.y = dp.y;
+    state.sled.angle = -0.5;
+
+    const allDelivered = Object.values(state.orders).every((o) => o.status === 'delivered');
+    if (allDelivered) {
+      state.phase = 'complete';
+      showSummary();
+      renderUI();
+      return;
+    }
+
+    const wave1Done =
+      state.orders.med.status === 'delivered' && state.orders.parts.status === 'delivered';
+
+    if (wave1Done && state.orders.serum.status === 'upcoming' && state.turn < 7) {
+      state.phase = 'advancing';
+      state.advanceTimer = 0.85;
+      state.advanceTargetTurn = 7;
+      showToast('Wave 1 cleared — advancing to Turn 7 Supply Barge...', 2.2);
+      renderUI();
+      return;
+    }
+
+    state.phase = 'idle';
+    renderUI();
+  }
+
+  function showSummary() {
+    const list = Object.values(state.orders);
+    const onTimeCount = list.filter((o) => o.onTime).length;
+    const fastInfo = getFastCapStatus();
+
+    ui.summaryBadge.textContent = `${onTimeCount} / 3 ON TIME`;
+    ui.summaryBadge.className = `badge ${onTimeCount === 3 ? 'badge-ok' : 'badge-warn'}`;
+    ui.summaryTitle.textContent =
+      onTimeCount === 3 ? 'Full Harbor Clearance' : 'Shift Complete — Shortcut Lost';
+
+    ui.summaryList.innerHTML = list
+      .map((o) => {
+        const tag = o.onTime
+          ? `<span class="badge badge-ok">T${o.deliveredTurn} / DUE T${o.dueTurn} ✓</span>`
+          : `<span class="badge badge-break">T${o.deliveredTurn} / DUE T${o.dueTurn} (+${o.deliveredTurn - o.dueTurn}T)</span>`;
+        return `<div class="summary-row">
+          <div><strong>${o.name}</strong> <span style="color:var(--muted);">(${o.weight} WT)</span></div>
+          ${tag}
+        </div>`;
+      })
+      .join('');
+
+    if (onTimeCount === 3) {
+      ui.summaryNote.textContent =
+        'Sending Medicine fast (1 WT) and Parts long (2 WT) preserved 2 units of fast-crossing capacity for Turn 7, letting Cryo-Serum cross in 2 turns before the ice finally sheared behind the sled at Turn 9.';
+    } else if (fastInfo.broken && !state.orders.serum.onTime) {
+      ui.summaryNote.textContent =
+        'Both Wave 1 orders cleared early, but exhausting all 3 units of fast-route capacity destroyed the shortcut. Cryo-Serum inherited the broken strait at Turn 7 and had to detour around the 5-turn outer shelf.';
+    } else {
+      ui.summaryNote.textContent =
+        'Press R to reset the harbor and test sending Medicine fast (preserving 2 fast capacity) and Parts long so Cryo-Serum can use the fast crossing at Turn 7.';
+    }
+
+    if (!state.summaryDismissed) {
+      ui.summaryOverlay.classList.remove('hidden');
+    }
+  }
+
+  /* =========================================================================
+     UI RENDERING (TIMELINE, ORDERS, HUD)
+     ========================================================================= */
+  function renderUI() {
+    const turn = state.turn;
+    const weight = getSledWeight();
+    const metrics = getRouteMetrics();
+    const fastInfo = getFastCapStatus();
+
+    ui.turnPill.textContent = `TURN ${turn}`;
+
+    // Timeline T0..T12
+    const milestoneTags = {
+      3: { label: 'MED', color: '#ef4444' },
+      7: { label: 'SERUM', color: '#22d3ee' },
+      8: { label: 'PARTS', color: '#f59e0b' },
+      10: { label: 'DUE', color: '#22d3ee' }
+    };
+
+    let ticksHtml = '';
+    for (let t = 0; t <= 12; t++) {
+      let cls = 't-node';
+      if (t < turn) cls += ' past';
+      else if (t === turn) cls += ' now';
+      else if (metrics.complete && weight > 0 && t === metrics.eta) {
+        const anyLate = [...state.selectedIds].some((id) => metrics.eta > state.orders[id].dueTurn);
+        cls += anyLate ? ' projected-late' : ' projected';
+      }
+      const m = milestoneTags[t];
+      const tagHtml = m ? `<span class="t-tag" style="color:${m.color}">${m.label}</span>` : '';
+      ticksHtml += `<div class="${cls}">T${t}${tagHtml}</div>`;
+    }
+    ui.timelineTicks.innerHTML = ticksHtml;
+
+    // Orders Row
+    ui.ordersRow.innerHTML = ORDER_DEFS.map((def) => {
+      const o = state.orders[def.id];
+      const isSelected = state.selectedIds.has(o.id);
+      const isLocked = o.status === 'upcoming';
+      const isDone = o.status === 'delivered';
+      const cls = [
+        'order-card',
+        isSelected ? 'selected' : '',
+        isLocked ? 'locked' : '',
+        isDone ? 'done' : '',
+        isDone && !o.onTime ? 'late' : ''
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      let statusHtml = '';
+      if (isLocked) {
+        statusHtml = `<span class="order-status" style="color:var(--serum);">PREVIEW · DOCKS T${o.readyTurn}</span>`;
+      } else if (isDone) {
+        statusHtml = o.onTime
+          ? `<span class="order-status" style="color:#86efac;">DELIVERED T${o.deliveredTurn} ✓</span>`
+          : `<span class="order-status" style="color:#fca5a5;">LATE T${o.deliveredTurn} (DUE T${o.dueTurn})</span>`;
+      } else if (isSelected) {
+        statusHtml = `<span class="order-status" style="color:var(--ice-bright);">LOADED ON SLED ✓</span>`;
+      } else {
+        statusHtml = `<span class="order-status" style="color:var(--muted);">CLICK TO LOAD</span>`;
+      }
+
+      const deadlineText = o.readyTurn > 0 ? `DOCKS T${o.readyTurn} · DUE T${o.dueTurn}` : `DUE T${o.dueTurn}`;
+      return `
+        <button class="${cls}" data-order="${o.id}" type="button" ${isLocked || isDone ? 'disabled' : ''}>
+          <div class="order-top">
+            <div class="order-name-wrap">
+              <span class="cargo-swatch" style="background:${o.color};box-shadow:0 0 8px ${o.color}55;"></span>
+              <span class="order-name">${o.name}</span>
+            </div>
+            <span class="badge" style="background:#132a40;color:#d6e9fa;border:1px solid #284c6c;">${o.weight} WT</span>
+          </div>
+          <div class="order-meta">
+            <span>${o.desc}</span>
+            <strong>${deadlineText}</strong>
+          </div>
+          <div>${statusHtml}</div>
+        </button>
+      `;
+    }).join('');
+
+    ui.ordersRow.querySelectorAll('.order-card[data-order]').forEach((btn) => {
+      btn.addEventListener('click', () => toggleOrder(btn.dataset.order));
+    });
+
+    // Sled & Fast Cap Labels
+    ui.sledWeightLabel.textContent = `${weight} WT`;
+    ui.shortcutStatusLabel.textContent = fastInfo.broken
+      ? 'FAST ROUTE: BROKEN (0/3)'
+      : `FAST CAP: ${fastInfo.cap}/3`;
+    ui.shortcutStatusLabel.style.color = fastInfo.broken ? '#fca5a5' : '#7dd3fc';
+
+    const canDispatch = state.phase === 'idle' && weight > 0 && metrics.complete;
+    ui.btnClearRoute.disabled = state.phase !== 'idle' || state.route.length === 0;
+    ui.btnDispatch.disabled = !canDispatch;
+    ui.btnDispatch.classList.toggle('warn-break', canDispatch && metrics.breaksAny);
+    ui.btnDispatch.textContent = canDispatch && metrics.breaksAny ? 'Dispatch (Breaks Ice!)' : 'Dispatch Sled';
+
+    // Route Preview HUD
+    if (weight === 0) {
+      ui.routeHud.classList.add('empty');
+      ui.hudRouteBadge.className = 'badge badge-long';
+      ui.hudRouteBadge.textContent = 'IDLE';
+      ui.hudLine1.textContent = state.phase === 'complete'
+        ? 'Shift complete — press R to reset'
+        : '1. Select cargo below to load sled';
+      ui.hudLine2.textContent = 'Fast: 2 turns · 3 cap  |  Long: 5 turns · 6 cap';
+    } else if (!metrics.complete) {
+      ui.routeHud.classList.remove('empty');
+      ui.hudRouteBadge.className = 'badge badge-warn';
+      ui.hudRouteBadge.textContent = state.route.length ? `TRACING (${metrics.turns}T)` : 'TRACE ROUTE';
+      ui.hudLine1.textContent = state.route.length
+        ? `Continue dragging to OUTPOST (${weight} WT loaded)`
+        : `Drag or click Depot → ice → Outpost (${weight} WT)`;
+      ui.hudLine2.textContent = fastInfo.broken
+        ? 'Fast strait broken — route around the wreck (5T)'
+        : `Fast 2T (cap ${fastInfo.cap}) or Long 5T (cap ${state.tiles.get('L1').cap})`;
+    } else {
+      ui.routeHud.classList.remove('empty');
+      ui.hudRouteBadge.className = `badge ${metrics.usesFast ? 'badge-fast' : 'badge-long'}`;
+      ui.hudRouteBadge.textContent = `${metrics.usesFast ? 'FAST' : 'LONG'} · ${metrics.turns} TURNS`;
+
+      const checks = [...state.selectedIds].map((id) => {
+        const o = state.orders[id];
+        const ok = metrics.eta <= o.dueTurn;
+        return `<span style="color:${ok ? '#86efac' : '#fca5a5'};font-weight:700;">${o.short} ${ok ? '✓' : 'LATE'} (T${metrics.eta}/T${o.dueTurn})</span>`;
+      });
+      ui.hudLine1.innerHTML = `<span>ETA: <strong>Turn ${metrics.eta}</strong></span><span>${checks.join(' · ')}</span>`;
+
+      const wearText = metrics.breaksAny
+        ? `<span style="color:#fca5a5;font-weight:800;">Wear -${weight}/tile → 0 CAP (BREAKS BEHIND SLED!)</span>`
+        : `<span style="color:#7dd3fc;">Wear -${weight}/tile → ${metrics.minRemaining} cap left</span>`;
+      ui.hudLine2.innerHTML = wearText;
+    }
+
+    if (state.phase !== 'complete') {
+      ui.summaryOverlay.classList.add('hidden');
+    }
+  }
+
+  /* =========================================================================
+     POINTER INPUT (TRACE BY DRAG OR CLICK)
+     ========================================================================= */
+  function getCanvasPos(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  function tryExtendRoute(tile, fromDrag) {
+    const weight = getSledWeight();
+    if (weight <= 0) {
+      if (!fromDrag) triggerOrderNudge();
+      return;
+    }
+
+    if (state.route.length === 0) {
+      if (tile.id === 'DEPOT') {
+        state.route = ['DEPOT'];
+        audio.playTraceStep(0);
+        renderUI();
+        return;
+      }
+      const depot = state.tiles.get('DEPOT');
+      if (areNeighbors(depot, tile)) {
+        const check = isTileTraversable(tile, weight);
+        if (check.ok) {
+          state.route = ['DEPOT', tile.id];
+          audio.playTraceStep(1);
+          renderUI();
+        } else {
+          triggerTileReject(tile, check.reason);
+        }
+      } else if (!fromDrag) {
+        showToast('Start tracing at DEPOT pier');
+        audio.playBlocked();
+      }
+      return;
+    }
+
+    const existingIdx = state.route.indexOf(tile.id);
+    if (existingIdx !== -1) {
+      // Backtrack when dragging onto predecessor, or clicking any earlier tile
+      if (existingIdx < state.route.length - 1) {
+        if (!fromDrag || existingIdx === state.route.length - 2) {
+          state.route = state.route.slice(0, existingIdx + 1);
+          audio.playTraceStep(existingIdx);
+          renderUI();
+        }
+      }
+      return;
+    }
+
+    const tail = state.tiles.get(state.route[state.route.length - 1]);
+    if (tail.id === 'OUTPOST') return;
+
+    if (!areNeighbors(tail, tile)) {
+      // If dragging fast skipped exactly one intermediate tile, bridge it cleanly
+      if (fromDrag) {
+        let bridge = null;
+        for (const cand of state.tiles.values()) {
+          if (
+            cand.id !== tile.id &&
+            !state.route.includes(cand.id) &&
+            areNeighbors(tail, cand) &&
+            areNeighbors(cand, tile) &&
+            isTileTraversable(cand, weight).ok
+          ) {
+            bridge = cand;
+            break;
+          }
+        }
+        const checkTarget = isTileTraversable(tile, weight);
+        if (bridge && checkTarget.ok) {
+          state.route.push(bridge.id, tile.id);
+          audio.playTraceStep(state.route.length - 1);
+          renderUI();
+        } else if (bridge && !checkTarget.ok) {
+          triggerTileReject(tile, checkTarget.reason);
+        }
+      }
+      return;
+    }
+
+    const check = isTileTraversable(tile, weight);
+    if (!check.ok) {
+      triggerTileReject(tile, check.reason);
+      return;
+    }
+
+    state.route.push(tile.id);
+    audio.playTraceStep(state.route.length - 1);
+    renderUI();
+  }
+
+  function triggerTileReject(tile, reason) {
+    if (blockedCooldown > 0) return;
+    blockedCooldown = 0.35;
+    audio.playBlocked();
+    const p = hexToPixel(tile.q, tile.r);
+    floatingPopups.push({
+      x: p.x,
+      y: p.y - 12,
+      text: reason,
+      color: '#fca5a5',
+      life: 1.0,
+      maxLife: 1.0
+    });
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.button === 2) {
+      clearRoute();
+      return;
+    }
+    if (state.phase !== 'idle') return;
+    audio.ensure();
+    const pos = getCanvasPos(e);
+    const tile = findTileAt(pos.x, pos.y);
+    if (!tile) return;
+
+    if (getSledWeight() <= 0) {
+      triggerOrderNudge();
+      return;
+    }
+
+    state.isDragging = true;
+    tryExtendRoute(tile, false);
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    const pos = getCanvasPos(e);
+    const tile = findTileAt(pos.x, pos.y);
+    state.hoveredTileId = tile ? tile.id : null;
+    if (state.isDragging && state.phase === 'idle' && tile) {
+      tryExtendRoute(tile, true);
+    }
+  });
+
+  window.addEventListener('pointerup', () => {
+    if (state) state.isDragging = false;
+  });
+
+  canvas.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    clearRoute();
+  });
+
+  ui.btnClearRoute.addEventListener('click', clearRoute);
+  ui.btnDispatch.addEventListener('click', dispatchSled);
+  ui.btnReset.addEventListener('click', () => resetGame(true));
+  ui.btnPlayAgain.addEventListener('click', () => resetGame(true));
+  ui.btnInspectMap.addEventListener('click', () => {
+    state.summaryDismissed = true;
+    ui.summaryOverlay.classList.add('hidden');
+  });
+
+  ui.btnAudio.addEventListener('click', () => {
+    audio.muted = !audio.muted;
+    ui.audioIcon.textContent = audio.muted ? 'SFX OFF' : 'SFX ON';
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === 'r') {
+      e.preventDefault();
+      resetGame(true);
+    } else if (k === 'm') {
+      audio.muted = !audio.muted;
+      ui.audioIcon.textContent = audio.muted ? 'SFX OFF' : 'SFX ON';
+    } else if (k === ' ' || k === 'enter') {
+      if (state.phase === 'idle' && getSledWeight() > 0 && isRouteComplete()) {
+        e.preventDefault();
+        dispatchSled();
+      }
+    } else if (k === 'escape') {
+      clearRoute();
+    } else if (k === '1') {
+      toggleOrder('med');
+    } else if (k === '2') {
+      toggleOrder('parts');
+    } else if (k === '3') {
+      toggleOrder('serum');
+    }
+  });
+
+  /* =========================================================================
+     UPDATE LOOP
+     ========================================================================= */
+  let lastTime = performance.now();
+
+  function update(dt) {
+    if (blockedCooldown > 0) blockedCooldown = Math.max(0, blockedCooldown - dt);
+    if (state.toastTimer > 0) state.toastTimer = Math.max(0, state.toastTimer - dt);
+    if (state.shakeTime > 0) state.shakeTime = Math.max(0, state.shakeTime - dt);
+    if (state.closeZoomBoost > 0) state.closeZoomBoost = Math.max(0, state.closeZoomBoost - dt * 1.15);
+
+    // Tile fracture glow & break collapse timers
+    for (const tile of state.tiles.values()) {
+      if (tile.fractureFlash > 0) tile.fractureFlash = Math.max(0, tile.fractureFlash - dt * 0.9);
+      if (tile.broken && tile.breakAnim < 1) {
+        tile.breakAnim = Math.min(1, tile.breakAnim + dt * 2.1);
+      }
+    }
+
+    // Sled Crossing / Empty Return Animation
+    if (state.phase === 'crossing' || state.phase === 'returning') {
+      const s = state.sled;
+      const fromTile = state.tiles.get(s.path[s.segIdx]);
+      const toTile = state.tiles.get(s.path[s.segIdx + 1]);
+      if (fromTile && toTile) {
+        const p0 = hexToPixel(fromTile.q, fromTile.r);
+        const p1 = hexToPixel(toTile.q, toTile.r);
+        s.segT += dt / s.segDuration;
+
+        // Exhaust steam puffs while moving
+        if (Math.random() < 0.45) {
+          particles.push({
+            x: s.x - Math.cos(s.angle) * 14 + (Math.random() - 0.5) * 6,
+            y: s.y - Math.sin(s.angle) * 14 + (Math.random() - 0.5) * 6,
+            vx: -Math.cos(s.angle) * 18 + (Math.random() - 0.5) * 10,
+            vy: -Math.sin(s.angle) * 18 - 10,
+            size: 3 + Math.random() * 4,
+            rot: 0,
+            vrot: 0,
+            life: 0.4,
+            maxLife: 0.4,
+            color: 'rgba(210, 236, 255, 0.7)'
+          });
+        }
+
+        if (s.segT >= 1) {
+          s.segT = 0;
+          s.x = p1.x;
+          s.y = p1.y;
+
+          // Wear applies right as the sled CLEARS the tile it just exited!
+          if (state.phase === 'crossing' && fromTile.kind === 'ice') {
+            applyIceWear(fromTile, s.carryWeight);
+          }
+
+          s.segIdx += 1;
+          if (s.segIdx >= s.path.length - 1) {
+            if (state.phase === 'crossing') finishCrossing();
+            else finishReturn();
+          } else if (state.phase === 'crossing') {
+            audio.playRunnerScrape(s.segDuration * 0.9);
+          }
+        } else {
+          const ease = s.segT < 0.5 ? 2 * s.segT * s.segT : 1 - Math.pow(-2 * s.segT + 2, 2) / 2;
+          s.x = p0.x + (p1.x - p0.x) * ease;
+          s.y = p0.y + (p1.y - p0.y) * ease;
+          s.angle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+        }
+      }
+    } else if (state.phase === 'advancing') {
+      state.advanceTimer -= dt;
+      if (state.advanceTimer <= 0) {
+        state.turn = state.advanceTargetTurn;
+        state.orders.serum.status = 'ready';
+        state.phase = 'idle';
+        audio.playBargeArrival();
+        showToast('T7: Cryo-Serum docked! Trace route to Outpost.', 2.8);
+        const dp = hexToPixel(0, 0);
+        floatingPopups.push({
+          x: dp.x + 26,
+          y: dp.y - 32,
+          text: 'T7: CRYO-SERUM DOCKED!',
+          color: '#22d3ee',
+          life: 2.0,
+          maxLife: 2.0
+        });
+        renderUI();
+      }
+    }
+
+    // Ambient snow
+    snow.forEach((f) => {
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+      if (f.x > layout.width + 10) f.x = -10;
+      if (f.y > layout.height + 10) f.y = -10;
+    });
+
+    // Particles
+    particles = particles.filter((p) => {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 120 * dt;
+      p.rot += p.vrot * dt;
+      p.life -= dt;
+      return p.life > 0;
+    });
+
+    // Water ripples
+    waterRipples = waterRipples.filter((w) => {
+      w.r += 48 * dt;
+      w.alpha -= 0.48 * dt;
+      return w.alpha > 0 && w.r < w.maxR;
+    });
+
+    // Floating popups
+    floatingPopups = floatingPopups.filter((fp) => {
+      fp.y -= 20 * dt;
+      fp.life -= dt;
+      return fp.life > 0;
+    });
+  }
+
+  /* =========================================================================
+     CANVAS 2D PROCEDURAL RENDERER
+     ========================================================================= */
+  function traceHexPath(cx, cy, r) {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const ang = (Math.PI / 180) * (60 * i - 30);
+      const vx = cx + r * Math.cos(ang);
+      const vy = cy + r * Math.sin(ang);
+      if (i === 0) ctx.moveTo(vx, vy);
+      else ctx.lineTo(vx, vy);
+    }
+    ctx.closePath();
+  }
+
+  function drawHarborBackdrop(time) {
+    const { width: w, height: h, hexSize: s } = layout;
+
+    // Deep arctic harbor black-blue water
+    const waterGrad = ctx.createRadialGradient(w * 0.5, h * 0.45, s * 0.5, w * 0.5, h * 0.5, w * 0.7);
+    waterGrad.addColorStop(0, '#0a1d2e');
+    waterGrad.addColorStop(1, '#040b12');
+    ctx.fillStyle = waterGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle open-water caustic swell lines
+    ctx.save();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.055)';
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < 16; i++) {
+      const yy = ((i + 0.5) / 16) * h;
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 40) {
+        const wave = Math.sin(x * 0.014 + time * 1.1 + i * 1.7) * 5;
+        if (x === 0) ctx.moveTo(x, yy + wave);
+        else ctx.lineTo(x, yy + wave);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Distant pack-ice shorelines framing north and south harbor edges
+    const dp = hexToPixel(0, 0);
+    const op = hexToPixel(3, -1);
+
+    // West Timber Salvage Wharf behind Depot
+    ctx.save();
+    ctx.fillStyle = '#0f2030';
+    ctx.beginPath();
+    ctx.moveTo(0, dp.y - s * 1.7);
+    ctx.lineTo(dp.x - s * 0.35, dp.y - s * 1.15);
+    ctx.lineTo(dp.x - s * 0.35, dp.y + s * 1.6);
+    ctx.lineTo(0, dp.y + s * 2.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#264663';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // East Frozen Outpost Peninsula behind Outpost
+    ctx.fillStyle = '#0f2030';
+    ctx.beginPath();
+    ctx.moveTo(w, op.y - s * 1.6);
+    ctx.lineTo(op.x + s * 0.35, op.y - s * 1.05);
+    ctx.lineTo(op.x + s * 0.45, op.y + s * 1.65);
+    ctx.lineTo(w, op.y + s * 2.3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Water ripples on broken channels
+    waterRipples.forEach((rp) => {
+      ctx.save();
+      ctx.strokeStyle = `rgba(125, 211, 252, ${rp.alpha * 0.55})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    });
+  }
+
+  function drawIceTile(tile, time, weight) {
+    const p = hexToPixel(tile.q, tile.r);
+    const r = layout.hexSize * 0.94;
+    const isFast = tile.variant === 'fast';
+    const isInRoute = state.route.includes(tile.id);
+    const routeIdx = state.route.indexOf(tile.id);
+    const isHovered = state.hoveredTileId === tile.id;
+
+    // Broken / sheared open water hex!
+    if (tile.broken) {
+      ctx.save();
+      // Deep dark water hole with jagged fractured rim
+      traceHexPath(p.x, p.y, r * 0.98);
+      ctx.fillStyle = '#030911';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.38)';
+      ctx.setLineDash([6, 5]);
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Bobbing severed ice chunks floating in open dark water
+      const bob = Math.sin(time * 2.1 + tile.q * 1.8) * 2.5;
+      const sinkScale = Math.max(0.32, 1 - tile.breakAnim * 0.65);
+      ctx.save();
+      ctx.translate(p.x - r * 0.25, p.y + bob);
+      ctx.rotate(-0.24 + Math.sin(time * 1.3) * 0.05);
+      ctx.scale(sinkScale, sinkScale);
+      ctx.fillStyle = isFast ? '#163752' : '#4a728c';
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-14, -10);
+      ctx.lineTo(10, -14);
+      ctx.lineTo(15, 7);
+      ctx.lineTo(-8, 12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(p.x + r * 0.26, p.y - bob * 0.8);
+      ctx.rotate(0.35 + Math.cos(time * 1.1) * 0.05);
+      ctx.scale(sinkScale, sinkScale);
+      ctx.fillStyle = isFast ? '#122c42' : '#3a5d75';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(-11, -7);
+      ctx.lineTo(11, -5);
+      ctx.lineTo(7, 11);
+      ctx.lineTo(-10, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // Broken badge
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.85)';
+      ctx.font = '800 10px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('BROKEN 0/' + tile.maxCap, p.x, p.y);
+      ctx.restore();
+      return;
+    }
+
+    // Intact Ice Tile!
+    ctx.save();
+
+    // Thickness extrusion / dark submerged ice edge
+    traceHexPath(p.x, p.y + 6, r);
+    ctx.fillStyle = isFast ? '#081b2c' : '#244760';
+    ctx.fill();
+
+    // Surface ice polygon
+    traceHexPath(p.x, p.y, r);
+    const surfGrad = ctx.createLinearGradient(p.x - r, p.y - r, p.x + r, p.y + r);
+    if (isFast) {
+      // Dark translucent "Black Ice"
+      surfGrad.addColorStop(0, '#103048');
+      surfGrad.addColorStop(0.55, '#0b2235');
+      surfGrad.addColorStop(1, '#143c57');
+    } else {
+      // Thick pale pack-ice shelf
+      surfGrad.addColorStop(0, '#8db9cf');
+      surfGrad.addColorStop(0.5, '#6fa0ba');
+      surfGrad.addColorStop(1, '#5888a3');
+    }
+    ctx.fillStyle = surfGrad;
+    ctx.fill();
+
+    // Specular ice sheen
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = isFast ? 'rgba(125, 211, 252, 0.08)' : 'rgba(255, 255, 255, 0.16)';
+    ctx.beginPath();
+    ctx.moveTo(p.x - r, p.y - r * 0.45);
+    ctx.lineTo(p.x + r * 0.7, p.y - r * 0.9);
+    ctx.lineTo(p.x + r * 0.2, p.y + r * 0.2);
+    ctx.lineTo(p.x - r, p.y + r * 0.05);
+    ctx.closePath();
+    ctx.fill();
+
+    // Sled runner grooves if previously crossed
+    if (tile.runnerScars > 0) {
+      ctx.strokeStyle = isFast ? 'rgba(186, 230, 253, 0.22)' : 'rgba(240, 249, 255, 0.35)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(p.x - r * 0.75, p.y - 6);
+      ctx.lineTo(p.x + r * 0.75, p.y - 6);
+      ctx.moveTo(p.x - r * 0.75, p.y + 6);
+      ctx.lineTo(p.x + r * 0.75, p.y + 6);
+      ctx.stroke();
+    }
+
+    // Progressive fracture cracks! (Tier 1 appears immediately on FIRST damage!)
+    const damage = tile.maxCap - tile.cap;
+    if (damage > 0) {
+      const damageRatio = damage / tile.maxCap;
+      const maxTier = damage >= 2 || damageRatio >= 0.6 ? 3 : 2;
+      tile.cracks.forEach((c) => {
+        if (c.tier > maxTier) return;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        c.pts.forEach((pt, idx) => {
+          const cx = p.x + pt.x * r * 0.88;
+          const cy = p.y + pt.y * r * 0.88;
+          if (idx === 0) ctx.moveTo(cx, cy);
+          else ctx.lineTo(cx, cy);
+        });
+
+        // Deep dark water seam under the crack
+        ctx.strokeStyle = 'rgba(2, 8, 16, 0.92)';
+        ctx.lineWidth = c.tier === 1 ? 5.2 : 2.8;
+        ctx.stroke();
+
+        // Luminous ice cleavage refraction fringe
+        ctx.strokeStyle = isFast ? 'rgba(56, 189, 248, 0.72)' : 'rgba(186, 230, 253, 0.6)';
+        ctx.lineWidth = c.tier === 1 ? 3.2 : 1.8;
+        ctx.stroke();
+
+        // Crisp crystalline bright edge along fracture
+        ctx.strokeStyle = tile.fractureFlash > 0
+          ? `rgba(255, 250, 210, ${0.85 + tile.fractureFlash * 0.15})`
+          : (c.tier === 1 ? '#f8fdff' : 'rgba(240, 249, 255, 0.82)');
+        ctx.lineWidth = c.tier === 1 ? 1.8 : 1.0;
+        ctx.stroke();
+      });
+    }
+
+    // Active fracture flash ring when tile just cracked
+    if (tile.fractureFlash > 0) {
+      ctx.fillStyle = `rgba(186, 230, 253, ${tile.fractureFlash * 0.34})`;
+      ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+    }
+    ctx.restore();
+
+    // Hex border & route selection outline
+    traceHexPath(p.x, p.y, r);
+    const overWeight = weight > 0 && tile.cap < weight;
+    if (isInRoute) {
+      const willBreak = weight > 0 && tile.cap - weight === 0;
+      ctx.strokeStyle = willBreak ? '#fb7185' : '#38bdf8';
+      ctx.lineWidth = 3.2;
+    } else if (isHovered && state.phase === 'idle') {
+      ctx.strokeStyle = overWeight ? '#ef4444' : '#bae6fd';
+      ctx.lineWidth = 2.4;
+    } else if (damage > 0 && isFast) {
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.0;
+    } else {
+      ctx.strokeStyle = isFast ? '#2b678c' : '#b8d9eb';
+      ctx.lineWidth = 1.8;
+    }
+    ctx.stroke();
+
+    // Subtle CRACKED indicator on strained fast-lane ice
+    if (damage > 0 && isFast) {
+      ctx.fillStyle = 'rgba(253, 224, 71, 0.92)';
+      ctx.font = '800 9px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('FRACTURED', p.x, p.y - r * 0.56);
+    }
+
+    // Capacity pill & pip bar inside tile
+    const pillW = Math.min(r * 1.18, 66);
+    const pillH = 22;
+    const py = p.y + r * 0.34;
+    ctx.fillStyle = 'rgba(5, 14, 23, 0.84)';
+    ctx.beginPath();
+    ctx.roundRect(p.x - pillW * 0.5, py - pillH * 0.5, pillW, pillH, 6);
+    ctx.fill();
+    ctx.strokeStyle = isFast ? 'rgba(56, 189, 248, 0.45)' : 'rgba(186, 230, 253, 0.4)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Draw capacity readout
+    ctx.font = '800 11px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    if (isInRoute && weight > 0) {
+      const after = tile.cap - weight;
+      const warnColor = after === 0 ? '#fca5a5' : '#7dd3fc';
+      ctx.fillStyle = warnColor;
+      ctx.fillText(after === 0 ? `${tile.cap}→0!` : `${tile.cap}→${after}`, p.x, py + 0.5);
+    } else {
+      ctx.fillStyle = overWeight ? '#fca5a5' : (tile.cap < tile.maxCap && isFast ? '#fde047' : '#e2f4ff');
+      ctx.fillText(`CAP ${tile.cap}/${tile.maxCap}`, p.x, py + 0.5);
+    }
+
+    // Route step badge if selected
+    if (isInRoute && routeIdx > 0) {
+      ctx.fillStyle = '#0ea5e9';
+      ctx.beginPath();
+      ctx.arc(p.x - r * 0.5, p.y - r * 0.45, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 10px ui-monospace, monospace';
+      ctx.fillText(String(routeIdx), p.x - r * 0.5, p.y - r * 0.44);
+    }
+
+    ctx.restore();
+  }
+
+  function drawChannelHeaders() {
+    const f1 = hexToPixel(1, -1);
+    const f2 = hexToPixel(2, -1);
+    const l3 = hexToPixel(1, 2);
+    const r = layout.hexSize;
+    const fastInfo = getFastCapStatus();
+
+    const drawPill = (cx, cy, text, stroke, fg) => {
+      ctx.save();
+      ctx.font = '800 10px ui-monospace, monospace';
+      const w = ctx.measureText(text).width + 18;
+      ctx.fillStyle = 'rgba(5, 14, 24, 0.88)';
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(cx - w * 0.5, cy - 10, w, 20, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = fg;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, cx, cy);
+      ctx.restore();
+    };
+
+    const fastLabel = fastInfo.broken
+      ? 'FAST · BROKEN (0/3)'
+      : `FAST · 2T · ${fastInfo.cap}/3 CAP`;
+    drawPill(
+      (f1.x + f2.x) * 0.5,
+      f1.y - r * 1.15,
+      fastLabel,
+      fastInfo.broken ? 'rgba(239, 68, 68, 0.65)' : 'rgba(56, 189, 248, 0.55)',
+      fastInfo.broken ? '#fca5a5' : '#bae6fd'
+    );
+
+    drawPill(
+      l3.x,
+      l3.y + r * 1.15,
+      'LONG · 5T · 6 CAP',
+      'rgba(148, 163, 184, 0.45)',
+      '#cbd5e1'
+    );
+  }
+
+  function drawWreckReef() {
+    const w1 = hexToPixel(1, 0);
+    const w2 = hexToPixel(2, 0);
+    const w3 = hexToPixel(1, 1);
+    const r = layout.hexSize * 0.9;
+
+    // Draw rock pedestals on W1, W2, W3
+    [w1, w2, w3].forEach((p, idx) => {
+      ctx.save();
+      traceHexPath(p.x, p.y + 4, r);
+      ctx.fillStyle = '#0b1620';
+      ctx.fill();
+
+      traceHexPath(p.x, p.y, r);
+      ctx.fillStyle = idx === 2 ? '#1c2b38' : '#182633';
+      ctx.fill();
+      ctx.strokeStyle = '#334c61';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Jagged basalt rock & snow cap
+      ctx.fillStyle = '#263847';
+      ctx.beginPath();
+      ctx.moveTo(p.x - r * 0.52, p.y + r * 0.22);
+      ctx.lineTo(p.x - r * 0.2, p.y - r * 0.45);
+      ctx.lineTo(p.x + r * 0.35, p.y - r * 0.28);
+      ctx.lineTo(p.x + r * 0.54, p.y + r * 0.26);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(220, 238, 250, 0.72)';
+      ctx.beginPath();
+      ctx.moveTo(p.x - r * 0.28, p.y - r * 0.16);
+      ctx.lineTo(p.x - r * 0.2, p.y - r * 0.45);
+      ctx.lineTo(p.x + r * 0.35, p.y - r * 0.28);
+      ctx.lineTo(p.x + r * 0.1, p.y - r * 0.12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    });
+
+    // Grounded rusted salvage trawler hull spanning W1 -> W2
+    ctx.save();
+    const mx = (w1.x + w2.x) * 0.5;
+    const my = (w1.y + w2.y) * 0.5 - 4;
+    ctx.translate(mx, my);
+    ctx.rotate(-0.14);
+
+    const len = layout.hexSize * 1.45;
+    const wid = layout.hexSize * 0.46;
+
+    // Hull shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.beginPath();
+    ctx.ellipse(3, 8, len * 0.85, wid * 0.75, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rusted hull
+    ctx.fillStyle = '#5c3326';
+    ctx.strokeStyle = '#8b4e38';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-len * 0.72, -wid * 0.45);
+    ctx.lineTo(len * 0.45, -wid * 0.55);
+    ctx.lineTo(len * 0.85, 0);
+    ctx.lineTo(len * 0.45, wid * 0.55);
+    ctx.lineTo(-len * 0.72, wid * 0.45);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Deckhouse + tilted smokestack + snow drift
+    ctx.fillStyle = '#384b5c';
+    ctx.fillRect(-len * 0.42, -wid * 0.32, len * 0.45, wid * 0.64);
+    ctx.fillStyle = '#d9ecf7';
+    ctx.fillRect(-len * 0.42, -wid * 0.32, len * 0.45, wid * 0.18);
+
+    ctx.fillStyle = '#8b3a2b';
+    ctx.beginPath();
+    ctx.arc(-len * 0.1, 0, wid * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(148, 178, 202, 0.65)';
+    ctx.font = '800 9px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('GROUNDED WRECK', (w1.x + w2.x) * 0.5, w1.y + layout.hexSize * 0.62);
+    ctx.restore();
+  }
+
+  function drawPier(tile, time) {
+    const p = hexToPixel(tile.q, tile.r);
+    const r = layout.hexSize * 0.96;
+    const isDepot = tile.id === 'DEPOT';
+    const isHovered = state.hoveredTileId === tile.id;
+    const isInRoute = state.route.includes(tile.id);
+
+    ctx.save();
+    // Timber & steel pier deck
+    traceHexPath(p.x, p.y + 5, r);
+    ctx.fillStyle = '#101b24';
+    ctx.fill();
+
+    traceHexPath(p.x, p.y, r);
+    ctx.fillStyle = isDepot ? '#233545' : '#1f3644';
+    ctx.fill();
+    ctx.strokeStyle = isInRoute ? '#38bdf8' : (isHovered ? '#fde047' : '#4f7391');
+    ctx.lineWidth = isInRoute ? 3 : 2.2;
+    ctx.stroke();
+
+    // Deck planking lines
+    ctx.save();
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(10, 18, 26, 0.45)';
+    ctx.lineWidth = 1.5;
+    for (let dx = -r; dx <= r; dx += 11) {
+      ctx.beginPath();
+      ctx.moveTo(p.x + dx, p.y - r);
+      ctx.lineTo(p.x + dx, p.y + r);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    if (isDepot) {
+      // Warm amber gantry floodlight glow
+      const glow = ctx.createRadialGradient(p.x - 10, p.y - 12, 4, p.x, p.y, r * 1.15);
+      glow.addColorStop(0, 'rgba(251, 191, 36, 0.25)');
+      glow.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r * 1.15, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Crane mast arm
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(p.x - r * 0.48, p.y - r * 0.35);
+      ctx.lineTo(p.x - r * 0.08, p.y - r * 0.62);
+      ctx.stroke();
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(p.x - r * 0.48, p.y - r * 0.35, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Waiting Cargo Crates at Pier Slip
+      let offsetY = p.y + r * 0.14;
+      ['med', 'parts', 'serum'].forEach((id, i) => {
+        const o = state.orders[id];
+        if (o.status === 'ready' && !state.selectedIds.has(id)) {
+          ctx.fillStyle = o.color;
+          ctx.fillRect(p.x - r * 0.56 + i * 16, offsetY, 12, 12);
+          ctx.strokeStyle = '#09131d';
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(p.x - r * 0.56 + i * 16, offsetY, 12, 12);
+        }
+      });
+
+      ctx.fillStyle = '#fde68a';
+      ctx.font = '800 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('DEPOT PIER', p.x, p.y + r * 0.62);
+    } else {
+      // Outpost Clinic / Receiver Station
+      const pulse = 0.55 + Math.sin(time * 3.4) * 0.25;
+      const glow = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, r * 1.15);
+      glow.addColorStop(0, `rgba(34, 211, 238, ${0.22 * pulse})`);
+      glow.addColorStop(1, 'rgba(34, 211, 238, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r * 1.15, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Clinic Hut + Signal Beacon
+      ctx.fillStyle = '#334e63';
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(p.x - 16, p.y - r * 0.52, 32, 22, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // Red Cross / Beacon
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(p.x - 2, p.y - r * 0.48, 4, 12);
+      ctx.fillRect(p.x - 6, p.y - r * 0.44, 12, 4);
+
+      ctx.fillStyle = `rgba(103, 232, 249, ${pulse + 0.2})`;
+      ctx.beginPath();
+      ctx.arc(p.x + 18, p.y - r * 0.42, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#a5f3fc';
+      ctx.font = '800 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('OUTPOST', p.x, p.y + r * 0.62);
+    }
+    ctx.restore();
+  }
+
+  function drawRoutePreview(time, weight) {
+    if (state.route.length < 2) return;
+    const metrics = getRouteMetrics();
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Glow ribbon
+    ctx.strokeStyle = metrics.breaksAny ? 'rgba(239, 68, 68, 0.34)' : 'rgba(56, 189, 248, 0.34)';
+    ctx.lineWidth = 11;
+    ctx.beginPath();
+    state.route.forEach((id, i) => {
+      const t = state.tiles.get(id);
+      const p = hexToPixel(t.q, t.r);
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    });
+    ctx.stroke();
+
+    // Animated dashed directional line
+    ctx.strokeStyle = metrics.breaksAny ? '#fca5a5' : '#bae6fd';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([10, 8]);
+    ctx.lineDashOffset = -time * 42;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Projected ETA pill near Outpost when route reaches Outpost
+    if (metrics.complete && weight > 0) {
+      const outP = hexToPixel(3, -1);
+      const anyLate = [...state.selectedIds].some((id) => metrics.eta > state.orders[id].dueTurn);
+      const label = `${metrics.turns}T · ETA T${metrics.eta}${anyLate ? ' (LATE!)' : ' ✓'}`;
+      ctx.font = '800 11px ui-monospace, monospace';
+      const tw = ctx.measureText(label).width + 18;
+      const bx = outP.x + layout.hexSize * 0.15 - tw * 0.5;
+      const by = outP.y - layout.hexSize * 1.15;
+      ctx.fillStyle = anyLate ? 'rgba(127, 29, 29, 0.92)' : 'rgba(6, 78, 59, 0.92)';
+      ctx.strokeStyle = anyLate ? '#f87171' : '#34d399';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, tw, 22, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, bx + tw * 0.5, by + 11);
+    }
+    ctx.restore();
+  }
+
+  function drawSled() {
+    const s = state.sled;
+    const isMoving = state.phase === 'crossing' || state.phase === 'returning';
+    const loadedIds = isMoving
+      ? s.carryIds
+      : [...state.selectedIds];
+
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate(s.angle);
+
+    // Headlight cone
+    const cone = ctx.createLinearGradient(14, 0, 74, 0);
+    cone.addColorStop(0, 'rgba(254, 240, 138, 0.34)');
+    cone.addColorStop(1, 'rgba(254, 240, 138, 0)');
+    ctx.fillStyle = cone;
+    ctx.beginPath();
+    ctx.moveTo(14, -4);
+    ctx.lineTo(74, -22);
+    ctx.lineTo(74, 22);
+    ctx.lineTo(14, 4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Steel sled runners
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-18, -11);
+    ctx.lineTo(17, -11);
+    ctx.quadraticCurveTo(22, -11, 24, -7);
+    ctx.moveTo(-18, 11);
+    ctx.lineTo(17, 11);
+    ctx.quadraticCurveTo(22, 11, 24, 7);
+    ctx.stroke();
+
+    // Sled deck chassis
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(-16, -9, 32, 18, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Forward engine cowling
+    ctx.fillStyle = '#ea580c';
+    ctx.fillRect(8, -7, 9, 14);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(16, -4, 3, 8);
+
+    // Loaded cargo crates visible on flatbed!
+    loadedIds.forEach((id, i) => {
+      const o = state.orders[id];
+      const cx = -12 + i * 10;
+      const cy = -6;
+      ctx.fillStyle = o.color;
+      ctx.fillRect(cx, cy, 9, 12);
+      ctx.strokeStyle = '#09131d';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cx, cy, 9, 12);
+    });
+
+    ctx.restore();
+  }
+
+  function drawEffects() {
+    // Particles (fractured ice shards, exhaust steam)
+    particles.forEach((p) => {
+      const alpha = Math.max(0, p.life / p.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(-p.size * 0.5, -p.size * 0.5, p.size, p.size * 0.75);
+      ctx.restore();
+    });
+
+    // Blowing sleet snow
+    snow.forEach((f) => {
+      ctx.fillStyle = `rgba(220, 240, 255, ${f.a})`;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Floating crisp callout badges
+    floatingPopups.forEach((fp) => {
+      const alpha = Math.min(1, (fp.life / fp.maxLife) * 1.4);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font = '800 12px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#040b12';
+      ctx.fillText(fp.text, fp.x + 1, fp.y + 1);
+      ctx.fillStyle = fp.color;
+      ctx.fillText(fp.text, fp.x, fp.y);
+      ctx.restore();
+    });
+
+    // Toast notification at bottom center of canvas
+    if (state.toastTimer > 0 && state.toastText) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, state.toastTimer * 1.5);
+      ctx.font = '700 12px sans-serif';
+      const tw = ctx.measureText(state.toastText).width + 26;
+      const x = layout.width * 0.5 - tw * 0.5;
+      const y = layout.height - 38;
+      ctx.fillStyle = 'rgba(8, 22, 36, 0.92)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(x, y, tw, 26, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(state.toastText, layout.width * 0.5, y + 13);
+      ctx.restore();
+    }
+  }
+
+  function renderFrame(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    syncLayout();
+    update(dt);
+
+    const time = now / 1000;
+    const weight = getSledWeight();
+
+    ctx.save();
+    ctx.scale(layout.dpr, layout.dpr);
+
+    // Subtle close-view fracture zoom & shake on first fracture / shear
+    let sx = 0;
+    let sy = 0;
+    if (state.shakeTime > 0) {
+      const mag = state.shakeAmp * (state.shakeTime / 0.42);
+      sx = (Math.random() - 0.5) * mag * 2;
+      sy = (Math.random() - 0.5) * mag * 2;
+    }
+
+    if (state.closeZoomBoost > 0 && state.closeFocusTileId) {
+      const ft = state.tiles.get(state.closeFocusTileId);
+      const fp = hexToPixel(ft.q, ft.r);
+      const zoom = 1 + state.closeZoomBoost * 0.09;
+      ctx.translate(fp.x + sx, fp.y + sy);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-fp.x, -fp.y);
+    } else if (sx || sy) {
+      ctx.translate(sx, sy);
+    }
+
+    drawHarborBackdrop(time);
+
+    // Draw ice tiles
+    for (const tile of state.tiles.values()) {
+      if (tile.kind === 'ice') drawIceTile(tile, time, weight);
+    }
+
+    // Draw center grounded wreck & reef
+    drawWreckReef();
+
+    // Draw Depot & Outpost piers
+    drawPier(state.tiles.get('DEPOT'), time);
+    drawPier(state.tiles.get('OUTPOST'), time);
+
+    // Draw crisp channel headers above Fast Lane and below Long Crossing
+    drawChannelHeaders();
+
+    // Draw traced route ribbon & ETA tag
+    drawRoutePreview(time, weight);
+
+    // Draw sled
+    drawSled();
+
+    // Draw particles, snow & popups
+    drawEffects();
+
+    ctx.restore();
+    requestAnimationFrame(renderFrame);
+  }
+
+  /* =========================================================================
+     BOOT
+     ========================================================================= */
+  resetGame(false);
+  window.addEventListener('resize', syncLayout);
+  requestAnimationFrame((t) => {
+    lastTime = t;
+    renderFrame(t);
+  });
+})();
+</script>
+</body>
+</html>

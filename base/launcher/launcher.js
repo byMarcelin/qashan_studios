@@ -2,12 +2,17 @@ const app = document.getElementById("app");
 const progress = document.getElementById("progress");
 const storageKey = "qashan.playtest.v1:" + location.pathname.replace(/index\.html$/, "");
 const gameMs = 180_000;
+const arabicNumber = new Intl.NumberFormat("ar", {numberingSystem: "arab", useGrouping: false});
+const number = value => arabicNumber.format(value);
+const ltr = value => "\u2066" + value + "\u2069";
+const isolate = value => "\u2068" + value + "\u2069";
+const fraction = (value, max) => ltr(number(value) + "/" + number(max));
 const criteria = [
-  ["hook", "Instant hook", "I wanted to find out what would happen."],
-  ["feel", "Game feel", "The controls and feedback felt satisfying."],
-  ["fun", "Fun", "I enjoyed the time I spent playing."],
-  ["replay", "Replay urge", "I wanted another run when time ended."],
-  ["share", "Clip potential", "I'd share a short clip of this game."],
+  ["hook", "جاذبية البداية", "أردت أن أعرف ما الذي سيحدث بعد ذلك."],
+  ["feel", "إحساس اللعب", "كان التحكم واستجابة اللعبة مُرضيين."],
+  ["fun", "المتعة", "استمتعت بوقت اللعب."],
+  ["replay", "الرغبة في إعادة اللعب", "عندما انتهى الوقت، أردت أن ألعب مرة أخرى."],
+  ["share", "قابلية مشاركة المقاطع", "قد أشارك مقطعًا قصيرًا من هذه اللعبة."],
 ];
 
 let catalog = [];
@@ -84,14 +89,14 @@ function replaceView(playing = false) {
     play = null;
   }
   progress.hidden = !session || session.index >= session.order.length;
-  if (!progress.hidden) progress.textContent = "Game " + (session.index + 1) + " of " + session.order.length;
+  if (!progress.hidden) progress.textContent = "اللعبة " + number(session.index + 1) + " من " + number(session.order.length);
   app.classList.toggle("is-playing", playing);
   app.replaceChildren();
 }
 
 function timeText(ms) {
   const seconds = Math.ceil(ms / 1000);
-  return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+  return ltr(number(Math.floor(seconds / 60)) + ":" + number(seconds % 60).padStart(2, "٠"));
 }
 
 function playedMs() {
@@ -118,20 +123,20 @@ async function readCatalog() {
     catalogError = "";
   } catch {
     catalog = [];
-    catalogError = "The game catalog could not load. Open the hosted playtest or start the local preview.";
+    catalogError = "تعذّر تحميل قائمة الألعاب. افتح رابط التجربة المنشور أو شغّل المعاينة المحلية.";
   }
 }
 
 function showLobby() {
   replaceView();
   const ready = catalog.filter(game => game.ready === true);
-  const lobby = panel("panel setup", "Prototype playtest",
-    "Play each game for three minutes in a shuffled lineup. The clock pauses for scorecards. Rate each game, then choose your winner.");
+  const lobby = panel("panel setup", "تجربة الألعاب",
+    "جرّب كل لعبة لمدة ثلاث دقائق بترتيب عشوائي. يتوقف المؤقت أثناء التقييم. قيّم كل لعبة ثم اختر لعبتك المفضلة.");
   const inventory = element("div", "", "inventory");
   for (const [label, value] of [
-    ["Ready to play", ready.length + " / " + catalog.length],
-    ["Gameplay budget", timeText(ready.length * gameMs)],
-    ["Per game", timeText(gameMs)],
+    ["الألعاب الجاهزة", number(ready.length) + " من " + number(catalog.length)],
+    ["إجمالي وقت اللعب", timeText(ready.length * gameMs)],
+    ["مدة كل لعبة", timeText(gameMs)],
   ]) {
     const metric = element("dl");
     metric.append(element("dt", label), element("dd", value));
@@ -139,17 +144,19 @@ function showLobby() {
   }
   lobby.append(inventory);
   if (catalogError) lobby.append(element("p", catalogError, "error"));
-  else if (!ready.length) lobby.append(element("p", "Games appear here after they are built and the catalog is regenerated."));
-  else if (ready.length < catalog.length) lobby.append(element("p", "This run includes the " + ready.length + " ready games."));
-  lobby.append(element("p", "Two-seat builds start with solo assist. Press P in a game to play with a second person.", "muted"));
+  else if (!ready.length) lobby.append(element("p", "ستظهر الألعاب هنا بعد تجهيزها وتحديث القائمة."));
+  else if (ready.length < catalog.length) lobby.append(element("p", "عدد الألعاب الجاهزة في هذه التجربة " + number(ready.length) + "."));
+  if (ready.some(game => game.players === 2)) {
+    lobby.append(element("p", "تبدأ ألعاب اللاعبين بمساعد تلقائي. اضغط على مفتاح P داخل اللعبة للعب مع شخص آخر.", "muted"));
+  }
 
   const actions = element("div", "", "actions");
   if (session) {
     const finished = session.index >= session.order.length;
-    actions.append(button(finished ? "View saved results" : "Resume saved run", showSession, true));
+    actions.append(button(finished ? "عرض النتائج المحفوظة" : "متابعة التجربة المحفوظة", showSession, true));
   }
-  const start = button(session ? "Start a new run" : "Shuffle and play", () => {
-    if (session && !confirm("Replace the saved run and its ratings?")) return;
+  const start = button(session ? "بدء تجربة جديدة" : "ابدأ اللعب بترتيب عشوائي", () => {
+    if (session && !confirm("هل تريد استبدال التجربة المحفوظة وتقييماتها؟")) return;
     session = {
       version: 2, order: shuffle(ready), index: 0, phase: "play",
       durations: ready.map(() => gameMs), remainingMs: gameMs, ratings: {}, winner: "",
@@ -159,12 +166,12 @@ function showLobby() {
   }, !session);
   start.disabled = ready.length === 0;
   actions.append(start);
-  actions.append(button("Refresh games", async () => {
+  actions.append(button("تحديث قائمة الألعاب", async () => {
     await readCatalog();
     showLobby();
   }));
   lobby.append(actions);
-  if (storageError) lobby.append(element("p", "Saved runs are unavailable in this browser. Results can still be copied or downloaded.", "error"));
+  if (storageError) lobby.append(element("p", "يتعذّر حفظ التجربة في هذا المتصفح. يمكنك نسخ النتائج أو تنزيلها.", "error"));
 }
 
 function showSession() {
@@ -178,15 +185,15 @@ function showPlay() {
   const game = session.order[session.index];
   const heading = element("section", "", "play-head");
   const label = element("div");
-  label.append(element("h1", "Play the prototype"), element("p", "R restarts the game. Click the play area if you lose keyboard focus.", "muted"));
+  label.append(element("h1", "جرّب اللعبة"), element("p", "اضغط على مفتاح R لإعادة تشغيل اللعبة. انقر على منطقة اللعب إذا توقفت مفاتيح التحكم عن الاستجابة.", "muted"));
   const controls = element("div", "", "play-controls");
   const timer = element("div", "", "clock");
-  timer.setAttribute("aria-label", "Time remaining");
+  timer.setAttribute("aria-label", "الوقت المتبقي");
   timer.setAttribute("role", "timer");
-  const pause = element("button", "Pause");
+  const pause = element("button", "إيقاف مؤقت");
   pause.type = "button";
   pause.disabled = true;
-  const exit = button("Save & exit", () => {
+  const exit = button("حفظ وخروج", () => {
     save();
     showLobby();
   });
@@ -199,9 +206,9 @@ function showPlay() {
   track.append(fill);
   const shell = element("div", "", "frame-shell");
   const frame = element("iframe");
-  frame.title = "Prototype play area";
+  frame.title = "منطقة اللعب";
   const overlay = element("div", "", "game-message");
-  const status = element("h2", "Loading game…");
+  const status = element("h2", "جارٍ تحميل اللعبة…");
   overlay.append(status);
   shell.append(frame, overlay);
   app.append(heading, track, shell);
@@ -217,10 +224,10 @@ function showPlay() {
   });
 
   if (!catalog.some(entry => entry.id === game.id && entry.ready === true)) {
-    showGameError(view, "This game is unavailable in the current build.");
+    showGameError(view, "هذه اللعبة غير متاحة في النسخة الحالية.");
     return;
   }
-  view.timeout = setTimeout(() => showGameError(view, "The game did not report that it was ready."), 12_000);
+  view.timeout = setTimeout(() => showGameError(view, "لم تجهز اللعبة في الوقت المحدد."), 12_000);
   frame.src = "./games/" + game.id + "/index.html";
 }
 
@@ -236,11 +243,11 @@ function showGameError(view, message) {
   syncPlay();
   view.pause.disabled = true;
   const actions = element("div", "", "actions");
-  actions.append(button("Retry game", async () => {
+  actions.append(button("إعادة محاولة التحميل", async () => {
     await readCatalog();
     if (view === play) showPlay();
   }, true));
-  view.overlay.replaceChildren(element("h2", "Game paused"), element("p", message), actions);
+  view.overlay.replaceChildren(element("h2", "اللعبة متوقفة مؤقتًا"), element("p", message), actions);
   view.overlay.hidden = false;
 }
 
@@ -294,8 +301,8 @@ function syncPlay() {
     }
   }
   if (view.error) return;
-  view.pause.textContent = view.manual ? "Resume" : "Pause";
-  view.status.textContent = view.manual ? "Paused" : "Return to this window to play";
+  view.pause.textContent = view.manual ? "متابعة اللعب" : "إيقاف مؤقت";
+  view.status.textContent = view.manual ? "اللعب متوقف مؤقتًا" : "عُد إلى هذه النافذة لمتابعة اللعب";
   view.overlay.hidden = active;
 }
 
@@ -303,8 +310,8 @@ window.addEventListener("message", event => {
   const view = play;
   if (!view || event.origin !== location.origin || event.source !== view.frame.contentWindow) return;
   if (event.data?.type === "qashan:error") {
-    const message = typeof event.data.message === "string" ? event.data.message.slice(0, 300) : "The game stopped unexpectedly.";
-    showGameError(view, message);
+    console.warn("Game error", event.data.message);
+    showGameError(view, "توقفت اللعبة بشكل غير متوقع.");
   }
   if (event.data?.type === "qashan:ready" && !view.ready && !view.error) {
     clearTimeout(view.timeout);
@@ -326,8 +333,10 @@ function showRating() {
   replaceView();
   const game = session.order[session.index];
   const rating = session.ratings[game.id] ??= {scores: {}, notes: ""};
-  const section = panel("panel rating-panel", game.title, "Rate each item from 0 (lowest) to 5 (highest).");
+  const section = panel("panel rating-panel", game.title, "قيّم كل بند من ٠ (الأدنى) إلى ٥ (الأعلى).");
+  section.querySelector("h1").replaceChildren(element("bdi", game.title));
   const form = element("form", "", "score-form");
+  form.noValidate = true;
   for (const [key, name, description] of criteria) {
     const row = element("div", "", "score-row");
     const words = element("div");
@@ -347,19 +356,22 @@ function showRating() {
       input.required = true;
       input.addEventListener("change", () => {
         rating.scores[key] = n;
+        if (criteria.every(([criterion]) => Number.isInteger(rating.scores[criterion]))) validation.textContent = "";
         save();
       });
-      option.append(input, element("span", String(n)));
+      option.append(input, element("span", number(n)));
       scale.append(option);
     }
     row.append(words, scale);
     form.append(row);
   }
 
-  const label = element("label", "Notes (optional)", "notes-label");
+  const label = element("label", "ملاحظات (اختيارية)", "notes-label");
   label.htmlFor = "game-notes";
   const notes = element("textarea");
   notes.id = label.htmlFor;
+  notes.dir = "auto";
+  notes.placeholder = "ما الذي لفت انتباهك أو واجهت صعوبة فيه؟";
   notes.maxLength = 1500;
   notes.value = rating.notes;
   notes.addEventListener("input", () => {
@@ -367,11 +379,14 @@ function showRating() {
     save();
   });
   form.append(label, notes);
+  const validation = element("p", "", "error");
+  validation.setAttribute("role", "alert");
+  form.append(validation);
   const actions = element("div", "", "actions");
   const finalGame = session.index === session.order.length - 1;
-  const next = element("button", finalGame ? "See results" : "Save & play next", "primary");
+  const next = element("button", finalGame ? "عرض النتائج" : "حفظ والانتقال إلى اللعبة التالية", "primary");
   next.type = "submit";
-  actions.append(next, button("Save & exit", () => {
+  actions.append(next, button("حفظ وخروج", () => {
     save();
     showLobby();
   }));
@@ -379,6 +394,12 @@ function showRating() {
   section.append(form);
   form.addEventListener("submit", event => {
     event.preventDefault();
+    const missing = criteria.find(([key]) => !Number.isInteger(rating.scores[key]));
+    if (missing) {
+      validation.textContent = "يرجى اختيار درجة لكل بند قبل المتابعة.";
+      form.querySelector('input[name="' + missing[0] + '"]').focus();
+      return;
+    }
     session.index++;
     session.phase = "play";
     session.remainingMs = finalGame ? 0 : session.durations[session.index];
@@ -398,12 +419,13 @@ function scoredGames() {
 
 function reportText(games) {
   const winner = games.find(game => game.id === session.winner);
-  const header = "Qashan Studios playtest — " + games.length + " games · " + timeText(playedMs()) + " gameplay";
+  const header = "نتائج تجربة استوديوهات قاشان · عدد الألعاب " + number(games.length) + " · وقت اللعب " + timeText(playedMs());
   const listing = games.map((game, i) => {
-    const scores = criteria.map(([key, title]) => title + " " + game.scores[key] + "/5").join(" · ");
-    return [i + 1 + ". " + game.title + " — " + game.total + "/25", scores, game.notes].filter(Boolean).join("\n");
+    const scores = criteria.map(([key, title]) => title + " " + fraction(game.scores[key], 5)).join(" · ");
+    return [number(i + 1) + ". " + isolate(game.title) + " — " + fraction(game.total, 25), scores,
+      game.notes ? "الملاحظات — " + game.notes : ""].filter(Boolean).join("\n");
   });
-  return [header, winner ? "My winner — " + winner.title : "", ...listing].filter(Boolean).join("\n\n");
+  return [header, winner ? "لعبتي المفضلة — " + isolate(winner.title) : "", ...listing].filter(Boolean).join("\n\n");
 }
 
 function downloadResults(games) {
@@ -425,13 +447,13 @@ function downloadResults(games) {
 function showResults() {
   replaceView();
   const games = scoredGames();
-  const results = panel("panel", "Playtest results", "Your scores set the order. Pick your winner below.");
+  const results = panel("panel", "نتائج تجربة الألعاب", "تحدّد تقييماتك ترتيب الألعاب. اختر لعبتك المفضلة أدناه.");
   const tableShell = element("div", "", "table-shell");
   const table = element("table");
-  table.append(element("caption", "Sorted by total score. Ties are shown alphabetically."));
+  table.append(element("caption", "الترتيب حسب مجموع النقاط. عند التعادل، تُرتّب الألعاب أبجديًا."));
   const head = element("thead");
   const heads = element("tr");
-  for (const title of ["Game", ...criteria.map(([, name]) => name), "Total", "My winner"]) {
+  for (const title of ["اللعبة", ...criteria.map(([, name]) => name), "المجموع", "لعبتي المفضلة"]) {
     const cell = element("th", title);
     cell.scope = "col";
     heads.append(cell);
@@ -441,18 +463,19 @@ function showResults() {
   const body = element("tbody");
   for (const game of games) {
     const row = element("tr");
-    const cell = element("th", game.title);
+    const cell = element("th");
+    cell.append(element("bdi", game.title));
     cell.scope = "row";
     row.append(cell);
-    for (const [key] of criteria) row.append(element("td", game.scores[key] + "/5"));
-    row.append(element("td", game.total + "/25", "total"));
+    for (const [key] of criteria) row.append(element("td", fraction(game.scores[key], 5)));
+    row.append(element("td", fraction(game.total, 25), "total"));
     const winnerCell = element("td");
     const winner = element("input", "", "winner-input");
     winner.type = "radio";
     winner.name = "winner";
     winner.value = game.id;
     winner.checked = session.winner === game.id;
-    winner.setAttribute("aria-label", "Choose " + game.title + " as my winner");
+    winner.setAttribute("aria-label", "اختيار " + isolate(game.title) + " كلعبتي المفضلة");
     winner.addEventListener("change", () => {
       session.winner = game.id;
       save();
@@ -463,6 +486,7 @@ function showResults() {
     if (game.notes) {
       const noteRow = element("tr");
       const note = element("td", game.notes, "result-note muted");
+      note.dir = "auto";
       note.colSpan = 8;
       noteRow.append(note);
       body.append(noteRow);
@@ -474,24 +498,24 @@ function showResults() {
   const fallback = element("textarea");
   fallback.readOnly = true;
   fallback.hidden = true;
-  fallback.setAttribute("aria-label", "Results to copy");
+  fallback.setAttribute("aria-label", "النتائج الجاهزة للنسخ");
   const status = element("p", "", "muted");
   status.setAttribute("role", "status");
   const actions = element("div", "", "actions");
-  actions.append(button("Copy results", async () => {
+  actions.append(button("نسخ النتائج", async () => {
     const report = reportText(games);
     try {
       await navigator.clipboard.writeText(report);
-      status.textContent = "Results copied.";
+      status.textContent = "تم نسخ النتائج.";
       fallback.hidden = true;
     } catch {
       fallback.value = report;
       fallback.hidden = false;
       fallback.focus();
       fallback.select();
-      status.textContent = "Press Ctrl+C or Command+C to copy the selected results.";
+      status.textContent = "اضغط على Ctrl+C أو Command+C لنسخ النتائج المحددة.";
     }
-  }, true), button("Download JSON", () => downloadResults(games)), button("Back to setup", showLobby));
+  }, true), button("تنزيل النتائج بصيغة JSON", () => downloadResults(games)), button("العودة إلى البداية", showLobby));
   results.append(actions, status, fallback);
 }
 

@@ -1,0 +1,104 @@
+{
+  "games": [
+    {
+      "id": "bubble-freight",
+      "title": "Bubble Freight",
+      "players": 2
+    },
+    {
+      "id": "cut-your-losses",
+      "title": "Cut Your Losses",
+      "players": 2
+    },
+    {
+      "id": "sieve-tug",
+      "title": "Sieve Tug",
+      "players": 2
+    },
+    {
+      "id": "where-the-beams-meet",
+      "title": "Where the Beams Meet",
+      "players": 2
+    },
+    {
+      "id": "dig-and-drop",
+      "title": "Dig & Drop",
+      "players": 2
+    },
+    {
+      "id": "brake-tax",
+      "title": "Brake Tax",
+      "players": 2
+    },
+    {
+      "id": "finish-second",
+      "title": "Finish Second",
+      "players": 2
+    },
+    {
+      "id": "borrow-my-hitbox",
+      "title": "Borrow My Hitbox",
+      "players": 2
+    },
+    {
+      "id": "the-room-takes-a-bite",
+      "title": "The Room Takes a Bite",
+      "players": 2
+    },
+    {
+      "id": "carbon-copy",
+      "title": "Carbon Copy",
+      "players": 1
+    },
+    {
+      "id": "cut-here",
+      "title": "Cut Here",
+      "players": 2
+    },
+    {
+      "id": "fold-me-in",
+      "title": "Fold Me In",
+      "players": 2
+    },
+    {
+      "id": "hold-the-hole",
+      "title": "Hold the Hole",
+      "players": 2
+    },
+    {
+      "id": "peel-pressure",
+      "title": "Peel Pressure",
+      "players": 2
+    },
+    {
+      "id": "the-dirt-is-looking-back",
+      "title": "The Dirt Is Looking Back",
+      "players": 1
+    },
+    {
+      "id": "spill-swap",
+      "title": "Spill Swap",
+      "players": 2
+    },
+    {
+      "id": "air-mail",
+      "title": "Air Mail",
+      "players": 2
+    },
+    {
+      "id": "last-straw",
+      "title": "Last Straw",
+      "players": 2
+    },
+    {
+      "id": "dead-weight",
+      "title": "Dead Weight",
+      "players": 2
+    },
+    {
+      "id": "exact-change",
+      "title": "Exact Change",
+      "players": 1
+    }
+  ]
+}

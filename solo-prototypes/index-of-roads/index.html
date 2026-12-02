@@ -1,0 +1,2607 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Index of Roads — Walking Libraries Tactics</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #141019;
+      color: #f4e6c8;
+      font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+    }
+    #app {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+    }
+    #topbar {
+      position: relative;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 14px;
+      background: linear-gradient(180deg, rgba(22, 17, 28, 0.96), rgba(22, 17, 28, 0.86));
+      border-bottom: 1px solid rgba(217, 168, 96, 0.28);
+      min-height: 44px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 14px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #f3d299;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      background: rgba(255, 240, 210, 0.08);
+      border: 1px solid rgba(217, 168, 96, 0.25);
+      color: #ebd7b3;
+      white-space: nowrap;
+    }
+    .badge.warn {
+      background: rgba(224, 72, 54, 0.18);
+      border-color: rgba(224, 72, 54, 0.55);
+      color: #ffb2a6;
+    }
+    .badge.ok {
+      background: rgba(58, 173, 152, 0.18);
+      border-color: rgba(90, 209, 190, 0.5);
+      color: #9bf3e3;
+    }
+    .badge.gold {
+      background: rgba(224, 159, 62, 0.18);
+      border-color: rgba(242, 189, 98, 0.55);
+      color: #ffe0a3;
+    }
+    .roster-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    button.ui-btn {
+      appearance: none;
+      border: 1px solid rgba(217, 168, 96, 0.42);
+      background: rgba(45, 34, 52, 0.92);
+      color: #f6e7c8;
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    button.ui-btn:hover:not(:disabled) {
+      background: rgba(74, 55, 82, 0.98);
+      border-color: #f3c87d;
+      transform: translateY(-1px);
+    }
+    button.ui-btn:active:not(:disabled) {
+      transform: translateY(0);
+    }
+    button.ui-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    button.ui-btn.primary {
+      background: linear-gradient(180deg, #c97f2d, #9b5819);
+      border-color: #f7c578;
+      color: #fff8ea;
+      box-shadow: 0 2px 10px rgba(201, 127, 45, 0.28);
+    }
+    button.ui-btn.primary:hover:not(:disabled) {
+      background: linear-gradient(180deg, #de8f37, #ad641e);
+    }
+    button.ui-btn.danger {
+      background: linear-gradient(180deg, #b63d31, #84251c);
+      border-color: #ff8e80;
+      color: #fff2ef;
+      box-shadow: 0 2px 10px rgba(182, 61, 49, 0.3);
+    }
+    button.ui-btn.danger:hover:not(:disabled) {
+      background: linear-gradient(180deg, #cf483b, #972b21);
+    }
+    button.ui-btn.active {
+      background: linear-gradient(180deg, #2d7d74, #1e5952);
+      border-color: #70ebd9;
+      color: #ecfffc;
+      box-shadow: 0 0 12px rgba(90, 209, 190, 0.35);
+    }
+    #stage-wrap {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(circle at 50% 42%, rgba(76, 52, 42, 0.28), rgba(16, 12, 21, 0.96) 76%);
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: default;
+    }
+    #bottombar {
+      position: relative;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 16px;
+      background: linear-gradient(0deg, rgba(22, 17, 28, 0.97), rgba(22, 17, 28, 0.88));
+      border-top: 1px solid rgba(217, 168, 96, 0.28);
+      min-height: 54px;
+      flex-wrap: wrap;
+    }
+    #selection-info {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 240px;
+      flex: 0 1 auto;
+    }
+    .sel-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: #f4d399;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .sel-sub {
+      font-size: 12px;
+      color: #cfc0a5;
+    }
+    #command-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    #hint-pill {
+      font-size: 12px;
+      color: #cbb99a;
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(217, 168, 96, 0.16);
+      flex: 1 1 280px;
+      text-align: center;
+    }
+    #overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(13, 10, 18, 0.68);
+      backdrop-filter: blur(3px);
+      padding: 20px;
+    }
+    #overlay.open {
+      display: flex;
+    }
+    .modal {
+      width: min(500px, 94vw);
+      background: linear-gradient(180deg, #271f2e, #1a1420);
+      border: 1.5px solid rgba(240, 188, 106, 0.55);
+      border-radius: 12px;
+      padding: 22px 24px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+    }
+    .modal h2 {
+      margin: 0 0 8px 0;
+      font-size: 20px;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: #f7d494;
+    }
+    .modal p {
+      margin: 0 0 14px 0;
+      font-size: 14px;
+      line-height: 1.5;
+      color: #e4d6bb;
+    }
+    .modal-summary {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin: 0 0 16px 0;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.28);
+      border: 1px solid rgba(217, 168, 96, 0.2);
+      font-size: 13px;
+      color: #ecdcb8;
+    }
+    .modal-actions {
+      display: flex;
+      gap: 10px;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand">
+      <h1>Index of Roads</h1>
+      <span id="crossing-badge" class="badge gold">CROSSING I / II</span>
+      <span id="turn-badge" class="badge">TURN 1</span>
+      <span id="map-action-badge" class="badge ok">MAP COMMAND: READY</span>
+    </div>
+    <div id="roster-strip" class="roster-strip"></div>
+    <div class="top-actions">
+      <button id="btn-undo" class="ui-btn" title="Undo last step or turn (Z)">Undo (Z)</button>
+      <button id="btn-reset" class="ui-btn" title="Reset run to Crossing I Turn 1 (R)">Reset (R)</button>
+      <button id="btn-audio" class="ui-btn" title="Toggle synthesized audio (M)">Sound: On</button>
+    </div>
+  </header>
+
+  <main id="stage-wrap">
+    <canvas id="board" aria-label="Index of Roads Tactical Grid"></canvas>
+    <div id="overlay" role="dialog" aria-modal="true">
+      <div class="modal">
+        <h2 id="modal-title"></h2>
+        <p id="modal-body"></p>
+        <div id="modal-summary" class="modal-summary"></div>
+        <div id="modal-actions" class="modal-actions"></div>
+      </div>
+    </div>
+  </main>
+
+  <footer id="bottombar">
+    <div id="selection-info">
+      <div>
+        <div id="sel-title" class="sel-title">Atlas Library</div>
+        <div id="sel-sub" class="sel-sub">Click a destination or Fold Map I to drop the bridge.</div>
+      </div>
+    </div>
+    <div id="hint-pill">Select caravan units · Click blue tiles to move · Hover Fold to preview drops</div>
+    <div id="command-controls">
+      <button id="btn-map-action" class="ui-btn danger">Fold Map I (5×1)</button>
+      <button id="btn-end-turn" class="ui-btn primary">End Turn (Space)</button>
+    </div>
+  </footer>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  // =========================================================================
+  // 1. PROCEDURAL WEB AUDIO ENGINE
+  // =========================================================================
+  const AudioFX = (() => {
+    let ctx = null;
+    let noiseBuf = null;
+    let enabled = true;
+
+    function ensure() {
+      if (!enabled) return null;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!ctx) {
+        ctx = new AC();
+        const len = Math.floor(ctx.sampleRate * 0.6);
+        noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const ch = noiseBuf.getChannelData(0);
+        for (let i = 0; i < len; i++) {
+          ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 0.35);
+        }
+      }
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      return ctx;
+    }
+
+    function playTone(freq, endFreq, dur, type = 'triangle', gainVal = 0.14, delay = 0) {
+      const c = ensure();
+      if (!c) return;
+      const t = c.currentTime + delay;
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t);
+      if (endFreq !== freq) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t + dur);
+      }
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(gainVal, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(gain);
+      gain.connect(c.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    }
+
+    function playNoise(filterFreq, q, dur, gainVal = 0.16, delay = 0, sweepTo = null) {
+      const c = ensure();
+      if (!c || !noiseBuf) return;
+      const t = c.currentTime + delay;
+      const src = c.createBufferSource();
+      src.buffer = noiseBuf;
+      const filter = c.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(filterFreq, t);
+      if (sweepTo) filter.frequency.exponentialRampToValueAtTime(sweepTo, t + dur);
+      filter.Q.setValueAtTime(q, t);
+      const gain = c.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(gainVal, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(c.destination);
+      src.start(t);
+      src.stop(t + dur + 0.02);
+    }
+
+    return {
+      isEnabled: () => enabled,
+      toggle() {
+        enabled = !enabled;
+        if (enabled) ensure();
+        return enabled;
+      },
+      unlock: ensure,
+      select() {
+        playTone(540, 720, 0.06, 'triangle', 0.08);
+      },
+      step(heavy, onBridge) {
+        if (onBridge) {
+          playTone(heavy ? 135 : 210, heavy ? 90 : 150, 0.08, 'triangle', heavy ? 0.13 : 0.08);
+          playNoise(900, 1.5, 0.06, 0.07);
+        } else {
+          playNoise(heavy ? 650 : 1400, 1.0, heavy ? 0.11 : 0.07, heavy ? 0.12 : 0.08, 0, 320);
+          if (heavy) playTone(88, 60, 0.09, 'sine', 0.11);
+        }
+      },
+      unfold() {
+        playNoise(700, 1.2, 0.26, 0.18, 0, 2100);
+        playTone(280, 440, 0.16, 'triangle', 0.11, 0.03);
+        playTone(660, 660, 0.12, 'sine', 0.09, 0.18);
+      },
+      fold() {
+        playNoise(1500, 1.1, 0.18, 0.22, 0, 260);
+        playTone(165, 48, 0.22, 'sawtooth', 0.16, 0.02);
+        playTone(95, 36, 0.28, 'sine', 0.20, 0.04);
+      },
+      fall() {
+        playTone(420, 78, 0.44, 'sine', 0.16, 0.06);
+        playNoise(400, 0.8, 0.35, 0.14, 0.12, 110);
+      },
+      winch() {
+        for (let i = 0; i < 4; i++) {
+          playTone(210 + i * 48, 190 + i * 48, 0.07, 'square', 0.07, i * 0.07);
+        }
+        playTone(110, 75, 0.28, 'triangle', 0.16, 0.28);
+        playNoise(420, 1.4, 0.22, 0.14, 0.26, 180);
+      },
+      enemyMove() {
+        playNoise(480, 1.6, 0.09, 0.08, 0, 280);
+        playTone(120, 92, 0.08, 'sawtooth', 0.06);
+      },
+      gate() {
+        playTone(392, 392, 0.22, 'triangle', 0.11, 0);
+        playTone(493.88, 493.88, 0.24, 'triangle', 0.11, 0.07);
+        playTone(587.33, 587.33, 0.30, 'sine', 0.12, 0.14);
+      },
+      victory() {
+        const notes = [293.66, 369.99, 440, 587.33];
+        notes.forEach((n, i) => playTone(n, n, 0.34, 'triangle', 0.13, i * 0.09));
+      },
+      defeat() {
+        playTone(220, 155, 0.28, 'sawtooth', 0.13, 0);
+        playTone(155, 82, 0.42, 'sawtooth', 0.15, 0.22);
+      }
+    };
+  })();
+
+  // =========================================================================
+  // 2. STATIC ENCOUNTER DEFINITIONS & MAP BLUEPRINTS
+  // =========================================================================
+  // Tile codes:
+  // '.' = SAND (solid desert plateau)
+  // '#' = ROCK (impassable cliff / monolith)
+  // '~' = CHASM (deadly canyon void; bridges can span it)
+  // 'c' = CRACKED (fragile sandstone ledge: Outrider only!)
+  // 'W' = WINCH (ancient counterweight mechanism)
+  // 'D' = DRAWBRIDGE (chasm until Winch triggers, then stone bridge!)
+  // 'G' = GATE (Sanctuary extraction portal)
+
+  const MAPS_CATALOG = {
+    map1: {
+      id: 'map1',
+      name: 'Great Atlas',
+      shortName: 'Map I',
+      length: 5,
+      color: '#d97736',
+      trim: '#ffe3a8',
+      ownerId: 'atlas'
+    },
+    map2: {
+      id: 'map2',
+      name: 'Side Folio',
+      shortName: 'Map II',
+      length: 2,
+      color: '#3578b8',
+      trim: '#c9e6ff',
+      ownerId: 'folio'
+    }
+  };
+
+  function parseGrid(rows) {
+    return rows.map(line => line.trim().split(/\s+/));
+  }
+
+  const ENCOUNTERS = {
+    1: {
+      id: 1,
+      title: 'Crossing I · The Shattered Causeway',
+      subtitle: 'Fold Map I now to drop the pursuit with your scout, or spend Map II to rescue the outrider.',
+      cols: 12,
+      rows: 7,
+      grid: parseGrid([
+        '# # # # # # # # # # # #',
+        '. . . ~ ~ ~ ~ ~ ~ . . .',
+        '. . . . ~ ~ ~ ~ ~ . . G',
+        '. . . . ~ ~ # # ~ . . G',
+        '. . . # # . . . . G # #',
+        '. . . ~ ~ ~ ~ ~ ~ . # #',
+        '. . . . . . . . . . # #'
+      ]),
+      initialBridges: [
+        {
+          mapId: 'map1',
+          tiles: [
+            { x: 4, y: 2 }, { x: 5, y: 2 }, { x: 6, y: 2 }, { x: 7, y: 2 }, { x: 8, y: 2 }
+          ]
+        }
+      ],
+      playerUnits: [
+        { id: 'atlas', kind: 'library', name: 'Atlas Caravan', mapId: 'map1', x: 9, y: 2, move: 2, lightFoot: false },
+        { id: 'folio', kind: 'library', name: 'Folio Archive', mapId: 'map2', x: 5, y: 4, move: 2, lightFoot: false },
+        { id: 'outrider', kind: 'outrider', name: 'Outrider', mapId: null, x: 5, y: 2, move: 3, lightFoot: true }
+      ],
+      enemies: [
+        { id: 'maw1', name: 'Dune Maw', kind: 'maw', x: 6, y: 2, move: 3 },
+        { id: 'stalker1', name: 'Sand Stalker', kind: 'stalker', x: 3, y: 2, move: 4 }
+      ],
+      winchTarget: null
+    },
+    2: {
+      id: 2,
+      title: 'Crossing II · The Twin Abyss',
+      subtitleBranchA: 'Both atlases carried onward — relay Map I (5×1) + Map II (2×1) across the 7-tile South Abyss.',
+      subtitleBranchB: 'The outrider survived — cross Map I (5×1), dash the cracked ledge, and raise the Winch Drawbridge.',
+      cols: 14,
+      rows: 7,
+      grid: parseGrid([
+        '# . . . . . . . . . . . . #',
+        '# # # # # # # # # # # # . #',
+        '# # # # # # # # c c W # . #',
+        '. . . ~ ~ ~ ~ ~ . D D D . G',
+        '. . . ~ ~ # ~ ~ # # # # . G',
+        '. . . ~ ~ ~ ~ ~ ~ ~ . . . G',
+        '# # # ~ ~ ~ ~ ~ ~ ~ # # # #'
+      ]),
+      initialBridges: [],
+      playerUnits: [
+        { id: 'atlas', kind: 'library', name: 'Atlas Caravan', mapId: 'map1', x: 2, y: 4, move: 2, lightFoot: false },
+        { id: 'folio', kind: 'library', name: 'Folio Archive', mapId: 'map2', x: 1, y: 4, move: 2, lightFoot: false },
+        { id: 'outrider', kind: 'outrider', name: 'Outrider', mapId: null, x: 2, y: 3, move: 3, lightFoot: true }
+      ],
+      enemies: [
+        { id: 'ridge', name: 'Ridge Stalker', kind: 'ridge', x: 1, y: 0, move: 2 },
+        { id: 'west', name: 'West Maw', kind: 'maw', x: 0, y: 4, move: 2 }
+      ],
+      winchPos: { x: 10, y: 2 },
+      drawbridgeTiles: [
+        { x: 9, y: 3 }, { x: 10, y: 3 }, { x: 11, y: 3 }
+      ]
+    }
+  };
+
+  // =========================================================================
+  // 3. GAME STATE & SNAPSHOTS
+  // =========================================================================
+  const canvas = document.getElementById('board');
+  const ctx = canvas.getContext('2d');
+
+  let state = null;
+  let undoStack = [];
+
+  // Visual / interaction transient state
+  const ui = {
+    hoverTile: null,
+    hoverFoldMapId: null,
+    unfoldModeMapId: null, // when active, clicking valid span unfolds that map
+    hoverCandidateIdx: -1,
+    animations: [], // floating texts, falling units, ripples, bridge flips
+    turnPhase: 'PLAYER', // 'PLAYER' | 'ENEMY' | 'MODAL'
+    cellSize: 68,
+    originX: 40,
+    originY: 40,
+    time: 0,
+    lastTs: 0,
+    statusMessage: ''
+  };
+
+  function cloneState(s) {
+    return JSON.parse(JSON.stringify(s));
+  }
+
+  function createCrossingState(crossingId, carryover) {
+    const def = ENCOUNTERS[crossingId];
+    const hasMap2 = carryover ? carryover.hasMap2 : true;
+    const hasOutrider = carryover ? carryover.hasOutrider : true;
+
+    const units = def.playerUnits
+      .filter(u => u.id !== 'outrider' || hasOutrider)
+      .map(u => ({
+        ...u,
+        alive: true,
+        extracted: false,
+        moved: false,
+        hasMap: u.id === 'atlas' ? true : (u.id === 'folio' ? hasMap2 : false),
+        lostMapReason: u.id === 'folio' && !hasMap2 ? 'Left behind at Crossing I' : null,
+        visX: u.x,
+        visY: u.y
+      }));
+
+    const enemies = def.enemies.map(e => ({
+      ...e,
+      alive: true,
+      visX: e.x,
+      visY: e.y
+    }));
+
+    const bridges = def.initialBridges.map(b => ({
+      mapId: b.mapId,
+      tiles: b.tiles.map(t => ({ ...t })),
+      foldProgress: 1 // 1 = open, 0 = folded
+    }));
+
+    return {
+      crossingId,
+      turn: 1,
+      mapActionUsed: false,
+      drawbridgeRaised: false,
+      selectedUnitId: units[0] ? units[0].id : null,
+      units,
+      enemies,
+      bridges,
+      carryover: carryover || { hasMap2: true, hasOutrider: true, branch: null, totalDrops: 0, totalTurns: 0 },
+      stats: {
+        dropsThisCrossing: 0
+      },
+      outcome: null // null | 'CROSSING_1_CLEAR' | 'VICTORY' | 'DEFEAT'
+    };
+  }
+
+  function startNewRun() {
+    undoStack = [];
+    ui.animations = [];
+    ui.hoverFoldMapId = null;
+    ui.unfoldModeMapId = null;
+    ui.turnPhase = 'PLAYER';
+    ui.statusMessage = '';
+    state = createCrossingState(1, {
+      hasMap2: true,
+      hasOutrider: true,
+      branch: null,
+      totalDrops: 0,
+      totalTurns: 0
+    });
+    hideModal();
+    syncUI();
+  }
+
+  function pushUndo() {
+    if (!state) return;
+    undoStack.push(cloneState(state));
+    if (undoStack.length > 40) undoStack.shift();
+  }
+
+  function popUndo() {
+    if (undoStack.length === 0 || ui.turnPhase === 'ENEMY') return;
+    state = undoStack.pop();
+    ui.unfoldModeMapId = null;
+    ui.hoverFoldMapId = null;
+    ui.turnPhase = 'PLAYER';
+    ui.animations = [];
+    hideModal();
+    AudioFX.select();
+    syncUI();
+  }
+
+  // =========================================================================
+  // 4. GRID & TACTICAL RULES ENGINE
+  // =========================================================================
+  function getDef(s = state) {
+    return ENCOUNTERS[s.crossingId];
+  }
+
+  function inBounds(x, y, s = state) {
+    const d = getDef(s);
+    return x >= 0 && y >= 0 && x < d.cols && y < d.rows;
+  }
+
+  function getBaseTile(x, y, s = state) {
+    if (!inBounds(x, y, s)) return '#';
+    return getDef(s).grid[y][x];
+  }
+
+  function getBridgeAt(x, y, s = state, ignoreMapId = null, extraBridge = null) {
+    for (const b of s.bridges) {
+      if (b.mapId === ignoreMapId) continue;
+      if (b.tiles.some(t => t.x === x && t.y === y)) return b;
+    }
+    if (extraBridge && extraBridge.tiles.some(t => t.x === x && t.y === y)) {
+      return extraBridge;
+    }
+    return null;
+  }
+
+  function isWalkableForUnit(x, y, unit, s = state) {
+    if (!inBounds(x, y, s)) return false;
+    const base = getBaseTile(x, y, s);
+    if (base === '#') return false;
+    if (base === 'c' && !unit.lightFoot) return false;
+    if (base === 'W' && !unit.lightFoot) return false; // Winch ledge is behind cracked sandstone
+    if (base === '~') {
+      return Boolean(getBridgeAt(x, y, s));
+    }
+    if (base === 'D') {
+      return s.drawbridgeRaised || Boolean(getBridgeAt(x, y, s));
+    }
+    return true;
+  }
+
+  function isWalkableForEnemy(x, y, s = state, ignoreMapId = null, extraBridge = null) {
+    if (!inBounds(x, y, s)) return false;
+    const base = getBaseTile(x, y, s);
+    if (base === '#' || base === 'c' || base === 'W') return false;
+    if (base === '~') {
+      return Boolean(getBridgeAt(x, y, s, ignoreMapId, extraBridge));
+    }
+    if (base === 'D') {
+      return s.drawbridgeRaised || Boolean(getBridgeAt(x, y, s, ignoreMapId, extraBridge));
+    }
+    return true;
+  }
+
+  function getOccupantAt(x, y, s = state) {
+    for (const u of s.units) {
+      if (u.alive && !u.extracted && u.x === x && u.y === y) return { type: 'player', entity: u };
+    }
+    for (const e of s.enemies) {
+      if (e.alive && e.x === x && e.y === y) return { type: 'enemy', entity: e };
+    }
+    return null;
+  }
+
+  // Computes legal movement tiles & shortest paths via BFS for a selected player unit
+  function computeLegalMoves(unit, s = state) {
+    const result = new Map(); // key "x,y" -> path array [{x,y}, ...]
+    if (!unit || !unit.alive || unit.extracted || unit.moved) return result;
+
+    const queue = [{ x: unit.x, y: unit.y, path: [] }];
+    const bestCost = new Map();
+    bestCost.set(`${unit.x},${unit.y}`, 0);
+
+    const dirs = [
+      { dx: 1, dy: 0 }, { dx: -1, dy: 0 },
+      { dx: 0, dy: 1 }, { dx: 0, dy: -1 }
+    ];
+
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      if (cur.path.length >= unit.move) continue;
+
+      for (const d of dirs) {
+        const nx = cur.x + d.dx;
+        const ny = cur.y + d.dy;
+        const key = `${nx},${ny}`;
+        if (!isWalkableForUnit(nx, ny, unit, s)) continue;
+
+        const occ = getOccupantAt(nx, ny, s);
+        // Cannot enter enemy tiles or end on an ally tile (can pass through allies? No, compact grid is cleaner when units block, EXCEPT Gate tile allows extracting!).
+        if (occ && occ.type === 'enemy') continue;
+        if (occ && occ.type === 'player' && occ.entity.id !== unit.id) {
+          // Cannot stop on an ally tile, and let's allow passing through friendly units ONLY if not ending on them? Actually blocking or passing through:
+          // Check Crossing 2 Branch A: Atlas is at (2,4), Folio at (1,4), Atlas moves first! Check Branch B: Outrider moves first, then Atlas, then Folio!
+          // Allowing pass-through of friendly units (just not stopping on them!) eliminates annoying traffic jams on 1-wide bridges!
+        }
+
+        const nextCost = cur.path.length + 1;
+        if (!bestCost.has(key) || nextCost < bestCost.get(key)) {
+          bestCost.set(key, nextCost);
+          const nextPath = [...cur.path, { x: nx, y: ny }];
+          queue.push({ x: nx, y: ny, path: nextPath });
+
+          const base = getBaseTile(nx, ny, s);
+          // Gate extraction check: in Crossing 1, Atlas cannot extract while Map I is still unfolded!
+          const blockedAtlasGate =
+            s.crossingId === 1 &&
+            unit.id === 'atlas' &&
+            base === 'G' &&
+            isMapDeployed('map1', s);
+
+          const canStop = (!occ || (occ.type === 'player' && occ.entity.id === unit.id)) && !blockedAtlasGate;
+          if (canStop) {
+            result.set(key, nextPath);
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  function isMapDeployed(mapId, s = state) {
+    return s.bridges.some(b => b.mapId === mapId);
+  }
+
+  function manhattan(ax, ay, bx, by) {
+    return Math.abs(ax - bx) + Math.abs(ay - by);
+  }
+
+  function isBridgeInRange(library, bridge, s = state) {
+    if (!library || !library.alive || library.extracted) return false;
+    return bridge.tiles.some(t => manhattan(library.x, library.y, t.x, t.y) <= 2);
+  }
+
+  function canFoldMap(library, s = state) {
+    if (!library || !library.alive || library.extracted || !library.hasMap) return false;
+    if (s.mapActionUsed) return false;
+    const bridge = s.bridges.find(b => b.mapId === library.mapId);
+    if (!bridge) return false;
+    return isBridgeInRange(library, bridge, s);
+  }
+
+  function canUnfoldMap(library, s = state) {
+    if (!library || !library.alive || library.extracted || !library.hasMap) return false;
+    if (s.mapActionUsed) return false;
+    return !isMapDeployed(library.mapId, s);
+  }
+
+  // Finds all valid legal bridge placements for a Library's map:
+  // Every tile must be a CHASM ('~' or unraised 'D'? Wait: don't allow paper map on 'D' Drawbridge slots, or check!
+  // Wait: in Crossing 2, 'D' is 3 tiles wide so neither 5x1 nor 2x1 fits cleanly if 'D' is non-bridgeable OR 3-wide chasm!
+  // Keeping 'D' strictly non-bridgeable by paper maps ("Collapsed Stone Drawbridge") makes it visually explicit!)
+  function getLegalUnfoldSpans(library, s = state) {
+    if (!canUnfoldMap(library, s)) return [];
+    const mapSpec = MAPS_CATALOG[library.mapId];
+    const len = mapSpec.length;
+    const d = getDef(s);
+    const spans = [];
+    const seen = new Set();
+
+    const dirs = [
+      { dx: 1, dy: 0 }, { dx: -1, dy: 0 },
+      { dx: 0, dy: 1 }, { dx: 0, dy: -1 }
+    ];
+
+    for (let ay = 0; ay < d.rows; ay++) {
+      for (let ax = 0; ax < d.cols; ax++) {
+        // Anchor tile (start of span) must be within Range 2 of the library
+        if (manhattan(library.x, library.y, ax, ay) > 2) continue;
+
+        for (const dir of dirs) {
+          const tiles = [];
+          let valid = true;
+          for (let i = 0; i < len; i++) {
+            const tx = ax + dir.dx * i;
+            const ty = ay + dir.dy * i;
+            if (!inBounds(tx, ty, s)) { valid = false; break; }
+            if (getBaseTile(tx, ty, s) !== '~') { valid = false; break; }
+            if (getBridgeAt(tx, ty, s)) { valid = false; break; }
+            tiles.push({ x: tx, y: ty });
+          }
+          if (!valid) continue;
+
+          // Bridge must touch at least one solid tile or another deployed bridge at one of its ends/sides
+          // so you don't float a disconnected bridge in the void!
+          const touchesSupport = tiles.some(t =>
+            dirs.some(nd => {
+              const nx = t.x + nd.dx;
+              const ny = t.y + nd.dy;
+              if (!inBounds(nx, ny, s)) return false;
+              const base = getBaseTile(nx, ny, s);
+              if (base === '.' || base === 'G') return true;
+              if (getBridgeAt(nx, ny, s)) return true;
+              return false;
+            })
+          );
+          if (!touchesSupport) continue;
+
+          // Canonical key (sorted tiles) to avoid duplicate reversed placements
+          const sortedKey = tiles
+            .map(t => `${t.x},${t.y}`)
+            .sort()
+            .join('|');
+          if (!seen.has(sortedKey)) {
+            seen.add(sortedKey);
+            spans.push({ mapId: library.mapId, tiles });
+          }
+        }
+      }
+    }
+    return spans;
+  }
+
+  // Deterministic BFS pathfinder for enemy intent & movement
+  // Supports hypothetical board previews (ignoreMapId = fold preview, extraBridge = unfold preview)
+  function computeEnemyIntent(enemy, s = state, ignoreMapId = null, extraBridge = null) {
+    if (!enemy || !enemy.alive) return null;
+
+    // Will this enemy drop if ignoreMapId is folded?
+    if (ignoreMapId) {
+      const dropBridge = s.bridges.find(b => b.mapId === ignoreMapId);
+      if (dropBridge && dropBridge.tiles.some(t => t.x === enemy.x && t.y === enemy.y)) {
+        return { drops: true, path: [], targetUnit: null, steps: [] };
+      }
+    }
+
+    const targets = s.units.filter(u => u.alive && !u.extracted);
+    if (targets.length === 0) return { drops: false, path: [], targetUnit: null, steps: [] };
+
+    // Remove units that would drop on ignoreMapId from hypothetical targets
+    const validTargets = targets.filter(u => {
+      if (!ignoreMapId) return true;
+      const dropBridge = s.bridges.find(b => b.mapId === ignoreMapId);
+      return !(dropBridge && dropBridge.tiles.some(t => t.x === u.x && t.y === u.y));
+    });
+    if (validTargets.length === 0) return { drops: false, path: [], targetUnit: null, steps: [] };
+
+    const queue = [{ x: enemy.x, y: enemy.y, path: [] }];
+    const visited = new Set([`${enemy.x},${enemy.y}`]);
+    const dirs = [
+      { dx: 1, dy: 0 }, { dx: 0, dy: 1 },
+      { dx: -1, dy: 0 }, { dx: 0, dy: -1 }
+    ];
+
+    let foundPath = null;
+    let foundTarget = null;
+
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      const hit = validTargets.find(t => t.x === cur.x && t.y === cur.y);
+      if (hit && cur.path.length > 0) {
+        foundPath = cur.path;
+        foundTarget = hit;
+        break;
+      }
+
+      for (const d of dirs) {
+        const nx = cur.x + d.dx;
+        const ny = cur.y + d.dy;
+        const key = `${nx},${ny}`;
+        if (visited.has(key)) continue;
+        if (!isWalkableForEnemy(nx, ny, s, ignoreMapId, extraBridge)) continue;
+
+        // Don't step through other alive enemies (unless already dropped in preview)
+        const blockingEnemy = s.enemies.find(e2 => {
+          if (e2.id === enemy.id || !e2.alive) return false;
+          if (ignoreMapId) {
+            const b = s.bridges.find(br => br.mapId === ignoreMapId);
+            if (b && b.tiles.some(t => t.x === e2.x && t.y === e2.y)) return false;
+          }
+          return e2.x === nx && e2.y === ny;
+        });
+        if (blockingEnemy) continue;
+
+        visited.add(key);
+        queue.push({ x: nx, y: ny, path: [...cur.path, { x: nx, y: ny }] });
+      }
+    }
+
+    // Special fallback for Ridge Stalker or blocked enemies: if no target reachable (e.g. Crossing 1 after fold when Gate blocks? Wait: South Mesa connects to South Detour!
+    // In Crossing 2 before Winch is pulled, Ridge Stalker is on y=0 and can ALWAYS reach (12,3)->(12,5)->West? No, (9..11,3) is chasm until Winch!
+    // Look! Before Winch is pulled, in Crossing 2 Branch B, Ridge Stalker can reach East Sanctuary (12,3)->(12,5) and wait at the East Gate OR approach East Sanctuary!
+    // Let's make sure Ridge Stalker STILL marches east along y=0 toward the East Sanctuary (12,3) even while the chasm separates West from East!)
+    if (!foundPath && s.crossingId === 2 && enemy.id === 'ridge') {
+      const waypoint = { x: 12, y: 3 };
+      const q2 = [{ x: enemy.x, y: enemy.y, path: [] }];
+      const vis2 = new Set([`${enemy.x},${enemy.y}`]);
+      while (q2.length > 0) {
+        const cur = q2.shift();
+        if (cur.x === waypoint.x && cur.y === waypoint.y && cur.path.length > 0) {
+          foundPath = cur.path;
+          break;
+        }
+        for (const d of dirs) {
+          const nx = cur.x + d.dx;
+          const ny = cur.y + d.dy;
+          const key = `${nx},${ny}`;
+          if (vis2.has(key)) continue;
+          if (!isWalkableForEnemy(nx, ny, s, ignoreMapId, extraBridge)) continue;
+          vis2.add(key);
+          q2.push({ x: nx, y: ny, path: [...cur.path, { x: nx, y: ny }] });
+        }
+      }
+    }
+
+    if (!foundPath) {
+      // Fallback: approach nearest valid target by Manhattan step along walkable tiles
+      const q3 = [{ x: enemy.x, y: enemy.y, path: [] }];
+      const vis3 = new Set([`${enemy.x},${enemy.y}`]);
+      let bestNode = null;
+      let bestDist = Infinity;
+      while (q3.length > 0) {
+        const cur = q3.shift();
+        for (const t of validTargets) {
+          const md = manhattan(cur.x, cur.y, t.x, t.y);
+          if (md < bestDist && cur.path.length > 0) {
+            bestDist = md;
+            bestNode = cur;
+          }
+        }
+        for (const d of dirs) {
+          const nx = cur.x + d.dx;
+          const ny = cur.y + d.dy;
+          const key = `${nx},${ny}`;
+          if (vis3.has(key)) continue;
+          if (!isWalkableForEnemy(nx, ny, s, ignoreMapId, extraBridge)) continue;
+          vis3.add(key);
+          q3.push({ x: nx, y: ny, path: [...cur.path, { x: nx, y: ny }] });
+        }
+      }
+      foundPath = bestNode ? bestNode.path : [];
+    }
+
+    const steps = foundPath.slice(0, enemy.move);
+    return {
+      drops: false,
+      path: foundPath,
+      steps,
+      targetUnit: foundTarget,
+      strikesThisTurn: Boolean(foundTarget && foundPath.length <= enemy.move)
+    };
+  }
+
+  // =========================================================================
+  // 5. ACTIONS: MOVE, FOLD, UNFOLD, WINCH, END TURN
+  // =========================================================================
+  function getSelectedUnit() {
+    if (!state || !state.selectedUnitId) return null;
+    const u = state.units.find(x => x.id === state.selectedUnitId);
+    if (!u || !u.alive || u.extracted) return null;
+    return u;
+  }
+
+  function autoSelectNextUnit() {
+    const alive = state.units.filter(u => u.alive && !u.extracted);
+    const unmoved = alive.find(u => !u.moved);
+    state.selectedUnitId = unmoved ? unmoved.id : (alive[0] ? alive[0].id : null);
+  }
+
+  function spawnFallAnim(entity, isEnemy) {
+    ui.animations.push({
+      kind: 'fall',
+      x: entity.x,
+      y: entity.y,
+      name: entity.name,
+      isEnemy,
+      entityKind: entity.kind,
+      t: 0,
+      dur: 0.72
+    });
+  }
+
+  function spawnFloatText(x, y, text, color = '#ffe5a3') {
+    ui.animations.push({
+      kind: 'float',
+      x,
+      y,
+      text,
+      color,
+      t: 0,
+      dur: 1.35
+    });
+  }
+
+  function spawnBridgeAnim(tiles, mode, mapId) {
+    ui.animations.push({
+      kind: 'bridge',
+      tiles: tiles.map(t => ({ ...t })),
+      mode, // 'fold' | 'unfold'
+      mapId,
+      t: 0,
+      dur: 0.34
+    });
+  }
+
+  function moveUnitTo(unit, path) {
+    if (!path || path.length === 0 || ui.turnPhase !== 'PLAYER') return;
+    pushUndo();
+    const dest = path[path.length - 1];
+    const onBridge = Boolean(getBridgeAt(dest.x, dest.y));
+    AudioFX.step(unit.kind === 'library', onBridge);
+
+    unit.x = dest.x;
+    unit.y = dest.y;
+    unit.moved = true;
+
+    ui.unfoldModeMapId = null;
+    ui.hoverFoldMapId = null;
+
+    // Check Winch trigger in Crossing 2
+    const def = getDef();
+    if (def.winchPos && dest.x === def.winchPos.x && dest.y === def.winchPos.y && !state.drawbridgeRaised) {
+      state.drawbridgeRaised = true;
+      AudioFX.winch();
+      spawnFloatText(dest.x, dest.y - 0.3, 'DRAWBRIDGE RAISED!', '#7cf2df');
+      ui.statusMessage = 'Ancient Winch turned! Stone Drawbridge raised across the chasm.';
+    }
+
+    // Check Extraction Gate
+    if (getBaseTile(dest.x, dest.y) === 'G') {
+      // Crossing 1 safety: if Atlas has Map I within Range 2 and Map Action unused, auto-stow Map I on exit if needed
+      // (Actually, we lock Atlas's gate entry in Crossing 1 until Map I is folded, so Map I is always safely folded!)
+      unit.extracted = true;
+      AudioFX.gate();
+      spawnFloatText(dest.x, dest.y - 0.25, 'CROSSED!', '#8df7e4');
+      ui.statusMessage = `${unit.name} reached the Sanctuary Gate.`;
+    }
+
+    checkCrossingComplete();
+    if (!state.outcome) {
+      // Keep the moved Library selected if it can still Fold or Unfold this turn!
+      const keepSelection =
+        unit.alive &&
+        !unit.extracted &&
+        unit.kind === 'library' &&
+        (canFoldMap(unit) || canUnfoldMap(unit));
+      if (!keepSelection) {
+        autoSelectNextUnit();
+      }
+    }
+    syncUI();
+  }
+
+  function executeFold(library) {
+    if (!canFoldMap(library)) return;
+    pushUndo();
+
+    const bridgeIdx = state.bridges.findIndex(b => b.mapId === library.mapId);
+    const bridge = state.bridges[bridgeIdx];
+    const removedTiles = bridge.tiles;
+
+    // Remove the bridge
+    state.bridges.splice(bridgeIdx, 1);
+    state.mapActionUsed = true;
+    ui.hoverFoldMapId = null;
+    ui.unfoldModeMapId = null;
+
+    AudioFX.fold();
+    spawnBridgeAnim(removedTiles, 'fold', library.mapId);
+
+    let droppedAny = false;
+    let droppedLibrary = false;
+
+    // Check player units standing on removed tiles
+    for (const u of state.units) {
+      if (!u.alive || u.extracted) continue;
+      if (removedTiles.some(t => t.x === u.x && t.y === u.y)) {
+        u.alive = false;
+        droppedAny = true;
+        spawnFallAnim(u, false);
+        spawnFloatText(u.x, u.y - 0.2, `${u.name.toUpperCase()} FELL!`, '#ff8878');
+        if (u.kind === 'library') {
+          droppedLibrary = true;
+        }
+      }
+    }
+
+    // Check enemies standing on removed tiles
+    for (const e of state.enemies) {
+      if (!e.alive) continue;
+      if (removedTiles.some(t => t.x === e.x && t.y === e.y)) {
+        e.alive = false;
+        droppedAny = true;
+        state.stats.dropsThisCrossing += 1;
+        state.carryover.totalDrops += 1;
+        spawnFallAnim(e, true);
+        spawnFloatText(e.x, e.y - 0.2, `${e.name.toUpperCase()} DROPPED!`, '#ffd470');
+      }
+    }
+
+    if (droppedAny) {
+      AudioFX.fall();
+    }
+
+    if (droppedLibrary) {
+      triggerDefeat('A Walking Library fell when its own bridge folded beneath it.');
+      return;
+    }
+
+    if (state.crossingId === 1 && library.mapId === 'map1') {
+      const outriderDead = state.units.some(u => u.id === 'outrider' && !u.alive);
+      if (outriderDead) {
+        ui.statusMessage = 'Map I snapped shut! Dune Maw and Outrider plunged into the rift. Sand Stalker reroutes south.';
+      } else {
+        ui.statusMessage = 'Map I packed safely back into the Atlas Library.';
+      }
+    } else {
+      ui.statusMessage = `${MAPS_CATALOG[library.mapId].name} folded back into ${library.name}.`;
+    }
+
+    checkCrossingComplete();
+    syncUI();
+  }
+
+  function executeUnfold(library, span) {
+    if (!canUnfoldMap(library) || !span) return;
+    pushUndo();
+
+    state.bridges.push({
+      mapId: library.mapId,
+      tiles: span.tiles.map(t => ({ ...t })),
+      foldProgress: 1
+    });
+    state.mapActionUsed = true;
+    ui.unfoldModeMapId = null;
+    ui.hoverCandidateIdx = -1;
+
+    AudioFX.unfold();
+    spawnBridgeAnim(span.tiles, 'unfold', library.mapId);
+    const mid = span.tiles[Math.floor(span.tiles.length / 2)];
+    spawnFloatText(mid.x, mid.y - 0.52, `${MAPS_CATALOG[library.mapId].shortName.toUpperCase()} OPEN`, '#ffe3a3');
+
+    if (state.crossingId === 1 && library.mapId === 'map2') {
+      ui.statusMessage = 'Map II unfolded! Outrider can escape south, but Sand Stalker now has a direct shortcut.';
+    } else {
+      ui.statusMessage = `${MAPS_CATALOG[library.mapId].name} unfolded across the chasm.`;
+    }
+
+    syncUI();
+  }
+
+  function endPlayerTurn() {
+    if (ui.turnPhase !== 'PLAYER' || state.outcome) return;
+    pushUndo();
+    ui.unfoldModeMapId = null;
+    ui.hoverFoldMapId = null;
+    ui.turnPhase = 'ENEMY';
+    syncUI();
+
+    const activeEnemies = state.enemies.filter(e => e.alive);
+    let stepIndex = 0;
+
+    function runNextEnemy() {
+      if (state.outcome) {
+        ui.turnPhase = 'MODAL';
+        syncUI();
+        return;
+      }
+      if (stepIndex >= activeEnemies.length) {
+        // Begin next Player Turn
+        state.turn += 1;
+        state.mapActionUsed = false;
+        for (const u of state.units) {
+          u.moved = false;
+        }
+        ui.turnPhase = 'PLAYER';
+        autoSelectNextUnit();
+        syncUI();
+        return;
+      }
+
+      const enemy = activeEnemies[stepIndex++];
+      if (!enemy.alive) {
+        runNextEnemy();
+        return;
+      }
+
+      const intent = computeEnemyIntent(enemy, state);
+      if (intent && intent.steps.length > 0) {
+        const dest = intent.steps[intent.steps.length - 1];
+        enemy.x = dest.x;
+        enemy.y = dest.y;
+        AudioFX.enemyMove();
+
+        const struck = state.units.find(u => u.alive && !u.extracted && u.x === enemy.x && u.y === enemy.y);
+        if (struck) {
+          struck.alive = false;
+          spawnFloatText(struck.x, struck.y - 0.2, `${struck.name.toUpperCase()} CAUGHT!`, '#ff7a6b');
+          if (struck.kind === 'library') {
+            triggerDefeat(`${struck.name} was overtaken by the ${enemy.name}!`);
+            return;
+          } else {
+            ui.statusMessage = `The ${enemy.name} caught the Outrider!`;
+            if (state.crossingId === 2 && !state.drawbridgeRaised && !state.carryover.hasMap2) {
+              triggerDefeat('Outrider fell before raising the Winch Drawbridge — the Caravan cannot cross alone.');
+              return;
+            }
+          }
+        }
+      }
+
+      syncUI();
+      setTimeout(runNextEnemy, 210);
+    }
+
+    setTimeout(runNextEnemy, 150);
+  }
+
+  function checkCrossingComplete() {
+    if (state.outcome) return;
+    const remaining = state.units.filter(u => u.alive && !u.extracted);
+    if (remaining.length > 0) return;
+
+    if (state.crossingId === 1) {
+      const outriderSaved = state.units.some(u => u.id === 'outrider' && u.alive);
+      const map2Kept = !isMapDeployed('map2') && state.units.some(u => u.id === 'folio' && u.hasMap);
+      const branch = outriderSaved ? 'B' : 'A';
+
+      state.outcome = 'CROSSING_1_CLEAR';
+      ui.turnPhase = 'MODAL';
+      AudioFX.victory();
+
+      const nextCarry = {
+        hasMap2: map2Kept,
+        hasOutrider: outriderSaved,
+        branch,
+        totalDrops: state.carryover.totalDrops,
+        totalTurns: state.carryover.totalTurns + state.turn
+      };
+
+      const title = 'Crossing I Cleared';
+      const body = outriderSaved
+        ? 'You opened Map II to rescue the Outrider. The pursuit closed in along your shortcut, forcing Folio Archive to leave Map II behind at the gate.'
+        : 'You snapped Map I shut right beneath the Dune Maw. Your Outrider was lost to the rift, while Sand Stalker lost time on the southern canyon detour.';
+
+      const summary = [
+        `<strong>Route Taken:</strong> ${outriderSaved ? 'Saved Outrider (Map II Spent)' : 'Folded Map I (Outrider Sacrificed)'}`,
+        `<strong>Carried Onward:</strong> Map I (5×1)${map2Kept ? ' + Map II (2×1)' : ' · Map II left behind'}${outriderSaved ? ' + Outrider (Light-Foot Scout)' : ' · No Outrider'}`,
+        `<strong>Next Encounter:</strong> ${outriderSaved ? 'Use the Outrider on the Cracked Ledge to raise the Stone Drawbridge.' : 'Relay Map I + Map II together across the 7-tile South Abyss.'}`
+      ];
+
+      showModal(title, body, summary, [
+        {
+          label: 'Advance to Crossing II →',
+          cls: 'primary',
+          onClick: () => {
+            undoStack = [];
+            ui.animations = [];
+            ui.hoverFoldMapId = null;
+            ui.unfoldModeMapId = null;
+            ui.turnPhase = 'PLAYER';
+            state = createCrossingState(2, nextCarry);
+            ui.statusMessage = ENCOUNTERS[2][outriderSaved ? 'subtitleBranchB' : 'subtitleBranchA'];
+            hideModal();
+            syncUI();
+          }
+        },
+        {
+          label: 'Replay Crossing I (R)',
+          cls: '',
+          onClick: () => startNewRun()
+        }
+      ]);
+    } else {
+      state.outcome = 'VICTORY';
+      ui.turnPhase = 'MODAL';
+      AudioFX.victory();
+
+      const totalTurns = state.carryover.totalTurns + state.turn;
+      const outriderAlive = state.units.some(u => u.id === 'outrider' && u.alive);
+      const branchLabel = state.carryover.branch === 'A'
+        ? 'Two-Map Relay (Map I + Map II)'
+        : 'Scout Rescue & Winch Drawbridge';
+
+      showModal(
+        'Caravan Reaches Sanctuary',
+        outriderAlive
+          ? 'Both Walking Libraries and the rescued Outrider outpaced the Ridge Stalker across the Twin Abyss.'
+          : 'Atlas and Folio relayed their twin atlases across the 7-tile abyss, reaching the Sanctuary ahead of the Ridge Stalker.',
+        [
+          `<strong>Solution Branch:</strong> ${branchLabel}`,
+          `<strong>Total Turns:</strong> ${totalTurns}`,
+          `<strong>Pursuers Dropped in Abyss:</strong> ${state.carryover.totalDrops}`,
+          `<strong>Surviving Caravan:</strong> ${state.units.filter(u => u.alive).map(u => u.name).join(', ')}`
+        ],
+        [
+          {
+            label: 'Play Again · Try Other Branch (R)',
+            cls: 'primary',
+            onClick: () => startNewRun()
+          }
+        ]
+      );
+    }
+  }
+
+  function triggerDefeat(reason) {
+    state.outcome = 'DEFEAT';
+    ui.turnPhase = 'MODAL';
+    AudioFX.defeat();
+
+    const buttons = [];
+    if (undoStack.length > 0) {
+      buttons.push({
+        label: 'Undo Last Step (Z)',
+        cls: 'primary',
+        onClick: () => popUndo()
+      });
+    }
+    if (state.crossingId === 2) {
+      buttons.push({
+        label: 'Retry Crossing II',
+        cls: '',
+        onClick: () => {
+          undoStack = [];
+          ui.animations = [];
+          ui.hoverFoldMapId = null;
+          ui.unfoldModeMapId = null;
+          ui.turnPhase = 'PLAYER';
+          state = createCrossingState(2, { ...state.carryover });
+          hideModal();
+          syncUI();
+        }
+      });
+    }
+    buttons.push({
+      label: 'Reset Full Run (R)',
+      cls: '',
+      onClick: () => startNewRun()
+    });
+
+    showModal(
+      'Caravan Shattered',
+      reason,
+      [
+        `<strong>Encounter:</strong> ${getDef().title}`,
+        `<strong>Turn:</strong> ${state.turn}`
+      ],
+      buttons
+    );
+    syncUI();
+  }
+
+  // =========================================================================
+  // 6. DOM HUD & MODAL HELPERS
+  // =========================================================================
+  const elCrossing = document.getElementById('crossing-badge');
+  const elTurn = document.getElementById('turn-badge');
+  const elMapBadge = document.getElementById('map-action-badge');
+  const elRoster = document.getElementById('roster-strip');
+  const elSelTitle = document.getElementById('sel-title');
+  const elSelSub = document.getElementById('sel-sub');
+  const elHint = document.getElementById('hint-pill');
+  const btnMapAction = document.getElementById('btn-map-action');
+  const btnEndTurn = document.getElementById('btn-end-turn');
+  const btnUndo = document.getElementById('btn-undo');
+  const btnReset = document.getElementById('btn-reset');
+  const btnAudio = document.getElementById('btn-audio');
+  const elOverlay = document.getElementById('overlay');
+  const elModalTitle = document.getElementById('modal-title');
+  const elModalBody = document.getElementById('modal-body');
+  const elModalSummary = document.getElementById('modal-summary');
+  const elModalActions = document.getElementById('modal-actions');
+
+  function showModal(title, body, summaryLines, buttons) {
+    elModalTitle.textContent = title;
+    elModalBody.textContent = body;
+    elModalSummary.innerHTML = summaryLines.map(l => `<div>${l}</div>`).join('');
+    elModalActions.innerHTML = '';
+    for (const b of buttons) {
+      const btn = document.createElement('button');
+      btn.className = `ui-btn ${b.cls || ''}`.trim();
+      btn.textContent = b.label;
+      btn.onclick = () => {
+        AudioFX.unlock();
+        b.onClick();
+      };
+      elModalActions.appendChild(btn);
+    }
+    elOverlay.classList.add('open');
+  }
+
+  function hideModal() {
+    elOverlay.classList.remove('open');
+  }
+
+  function syncUI() {
+    if (!state) return;
+    const def = getDef();
+
+    elCrossing.textContent = `CROSSING ${state.crossingId === 1 ? 'I' : 'II'} / II`;
+    elTurn.textContent = ui.turnPhase === 'ENEMY' ? `TURN ${state.turn} · PURSUIT` : `TURN ${state.turn}`;
+
+    if (state.mapActionUsed) {
+      elMapBadge.textContent = 'MAP: USED';
+      elMapBadge.className = 'badge warn';
+    } else {
+      elMapBadge.textContent = 'MAP: READY';
+      elMapBadge.className = 'badge ok';
+    }
+
+    // Roster strip
+    elRoster.innerHTML = '';
+    for (const u of state.units) {
+      const span = document.createElement('span');
+      const isSelected = u.id === state.selectedUnitId && u.alive && !u.extracted;
+      let cls = 'badge';
+      if (!u.alive) cls += ' warn';
+      else if (u.extracted) cls += ' ok';
+      else if (isSelected) cls += ' gold';
+      span.className = cls;
+
+      let status = 'Ready';
+      if (!u.alive) status = 'Lost';
+      else if (u.extracted) status = 'Safe';
+      else if (u.moved) status = 'Moved';
+
+      let mapTag = '';
+      if (u.kind === 'library') {
+        const spec = MAPS_CATALOG[u.mapId];
+        if (!u.hasMap) mapTag = ' · No Map';
+        else if (isMapDeployed(u.mapId)) mapTag = ` · ${spec.shortName} Open`;
+        else mapTag = ` · ${spec.shortName}`;
+      } else {
+        mapTag = ' · 3 MV';
+      }
+
+      span.textContent = `${u.name.split(' ')[0]} (${status})${mapTag}`;
+      span.style.cursor = u.alive && !u.extracted ? 'pointer' : 'default';
+      span.onclick = () => {
+        if (ui.turnPhase !== 'PLAYER' || !u.alive || u.extracted) return;
+        AudioFX.unlock();
+        AudioFX.select();
+        state.selectedUnitId = u.id;
+        ui.unfoldModeMapId = null;
+        syncUI();
+      };
+      elRoster.appendChild(span);
+    }
+
+    // Selected unit bottom info + map button
+    const sel = getSelectedUnit();
+    if (sel) {
+      elSelTitle.textContent = `${sel.name} · Move ${sel.move}${sel.lightFoot ? ' · Crosses Cracked Ledges' : ''}`;
+      if (sel.kind === 'library') {
+        const spec = MAPS_CATALOG[sel.mapId];
+        const deployed = isMapDeployed(sel.mapId);
+        if (!sel.hasMap) {
+          elSelSub.textContent = 'Map II was left behind in Crossing I to rescue the Outrider.';
+          btnMapAction.disabled = true;
+          btnMapAction.className = 'ui-btn';
+          btnMapAction.textContent = 'No Stored Map';
+        } else if (deployed) {
+          const bridge = state.bridges.find(b => b.mapId === sel.mapId);
+          const inRange = isBridgeInRange(sel, bridge);
+          const canFold = canFoldMap(sel);
+          const dropsLib = bridge && state.units.some(u =>
+            u.alive && !u.extracted && u.kind === 'library' &&
+            bridge.tiles.some(t => t.x === u.x && t.y === u.y)
+          );
+          btnMapAction.disabled = !canFold || ui.turnPhase !== 'PLAYER';
+          btnMapAction.className = 'ui-btn danger';
+          btnMapAction.textContent = dropsLib
+            ? `Fold ${spec.shortName} (Drops Library!)`
+            : `Fold ${spec.shortName} (${spec.length}×1)`;
+          if (!inRange) {
+            elSelSub.textContent = `${spec.name} is unfolded out of reach (move within 2 tiles to fold).`;
+          } else if (state.mapActionUsed) {
+            elSelSub.textContent = 'Map Command already spent this turn.';
+          } else if (dropsLib) {
+            elSelSub.textContent = `Warning: a Walking Library is standing on ${spec.shortName}!`;
+          } else {
+            elSelSub.textContent = `Hover Fold ${spec.shortName} to preview dropped tiles & rerouted pursuers.`;
+          }
+        } else {
+          const spans = getLegalUnfoldSpans(sel);
+          const canUnfold = canUnfoldMap(sel) && spans.length > 0;
+          btnMapAction.disabled = !canUnfold || ui.turnPhase !== 'PLAYER';
+          btnMapAction.className = ui.unfoldModeMapId === sel.mapId ? 'ui-btn active' : 'ui-btn primary';
+          btnMapAction.textContent = ui.unfoldModeMapId === sel.mapId
+            ? `Cancel Unfold (${spec.shortName})`
+            : `Unfold ${spec.shortName} (${spec.length}×1)`;
+          if (state.mapActionUsed) {
+            elSelSub.textContent = 'Map Command already spent this turn.';
+          } else if (spans.length === 0) {
+            elSelSub.textContent = `No ${spec.length}-tile chasm within 2 tiles of ${sel.name}.`;
+          } else if (ui.unfoldModeMapId === sel.mapId) {
+            elSelSub.textContent = `Click a golden chasm span (${spans.length} legal) to unfold ${spec.name}.`;
+          } else {
+            elSelSub.textContent = `Stored: ${spec.name} (${spec.length}×1 bridge). Click Unfold to choose placement.`;
+          }
+        }
+      } else {
+        elSelSub.textContent = state.crossingId === 2
+          ? 'Agile scout: crosses amber Cracked Sandstone to pull the Stone Winch.'
+          : 'Nimble scout trapped on Bridge I — fold Map I or bridge south with Map II.';
+        btnMapAction.disabled = true;
+        btnMapAction.className = 'ui-btn';
+        btnMapAction.textContent = 'No Stored Map';
+      }
+    } else {
+      elSelTitle.textContent = 'Caravan';
+      elSelSub.textContent = 'All active units have acted or crossed.';
+      btnMapAction.disabled = true;
+      btnMapAction.className = 'ui-btn';
+      btnMapAction.textContent = 'Map Command';
+    }
+
+    elHint.textContent = ui.statusMessage || def.subtitle || (state.carryover.branch === 'A' ? def.subtitleBranchA : def.subtitleBranchB);
+    btnEndTurn.disabled = ui.turnPhase !== 'PLAYER' || Boolean(state.outcome);
+    btnUndo.disabled = undoStack.length === 0 || ui.turnPhase === 'ENEMY';
+    btnAudio.textContent = AudioFX.isEnabled() ? 'Sound: On' : 'Sound: Off';
+  }
+
+  // =========================================================================
+  // 7. INPUT HANDLING (MOUSE + KEYBOARD)
+  // =========================================================================
+  function getCanvasTileFromEvent(ev) {
+    const rect = canvas.getBoundingClientRect();
+    const px = ev.clientX - rect.left;
+    const py = ev.clientY - rect.top;
+    const gx = Math.floor((px - ui.originX) / ui.cellSize);
+    const gy = Math.floor((py - ui.originY) / ui.cellSize);
+    if (!state || !inBounds(gx, gy)) return null;
+    return { x: gx, y: gy, px, py };
+  }
+
+  function findBestCandidateIndex(spans, tile, px, py) {
+    if (!tile || spans.length === 0) return -1;
+    let bestIdx = -1;
+    let bestScore = Infinity;
+    for (let i = 0; i < spans.length; i++) {
+      if (!spans[i].tiles.some(t => t.x === tile.x && t.y === tile.y)) continue;
+      // Score by centroid distance to cursor for intuitive tie-breaking
+      let cx = 0, cy = 0;
+      for (const t of spans[i].tiles) {
+        cx += ui.originX + (t.x + 0.5) * ui.cellSize;
+        cy += ui.originY + (t.y + 0.5) * ui.cellSize;
+      }
+      cx /= spans[i].tiles.length;
+      cy /= spans[i].tiles.length;
+      const dist = Math.hypot(px - cx, py - cy);
+      if (dist < bestScore) {
+        bestScore = dist;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  canvas.addEventListener('mousemove', (ev) => {
+    if (!state) return;
+    const hit = getCanvasTileFromEvent(ev);
+    ui.hoverTile = hit ? { x: hit.x, y: hit.y } : null;
+
+    if (ui.unfoldModeMapId && hit) {
+      const lib = state.units.find(u => u.mapId === ui.unfoldModeMapId);
+      const spans = getLegalUnfoldSpans(lib);
+      ui.hoverCandidateIdx = findBestCandidateIndex(spans, hit, hit.px, hit.py);
+    } else {
+      ui.hoverCandidateIdx = -1;
+    }
+
+    // Update cursor shape
+    let cursor = 'default';
+    if (hit && ui.turnPhase === 'PLAYER') {
+      if (ui.unfoldModeMapId && ui.hoverCandidateIdx >= 0) {
+        cursor = 'pointer';
+      } else {
+        const occ = getOccupantAt(hit.x, hit.y);
+        if (occ && occ.type === 'player') cursor = 'pointer';
+        else {
+          const sel = getSelectedUnit();
+          if (sel) {
+            const moves = computeLegalMoves(sel);
+            if (moves.has(`${hit.x},${hit.y}`)) cursor = 'pointer';
+          }
+        }
+      }
+    }
+    canvas.style.cursor = cursor;
+  });
+
+  canvas.addEventListener('mouseleave', () => {
+    ui.hoverTile = null;
+    ui.hoverCandidateIdx = -1;
+    canvas.style.cursor = 'default';
+  });
+
+  canvas.addEventListener('click', (ev) => {
+    AudioFX.unlock();
+    if (!state || ui.turnPhase !== 'PLAYER' || state.outcome) return;
+    const hit = getCanvasTileFromEvent(ev);
+    if (!hit) return;
+
+    // 1. If Unfold Placement Mode is active, check candidate span click
+    if (ui.unfoldModeMapId) {
+      const lib = state.units.find(u => u.mapId === ui.unfoldModeMapId);
+      const spans = getLegalUnfoldSpans(lib);
+      const idx = findBestCandidateIndex(spans, hit, hit.px, hit.py);
+      if (idx >= 0) {
+        executeUnfold(lib, spans[idx]);
+        return;
+      }
+      // Clicking a player unit cancels unfold mode and selects that unit
+      const occ = getOccupantAt(hit.x, hit.y);
+      if (occ && occ.type === 'player') {
+        ui.unfoldModeMapId = null;
+        state.selectedUnitId = occ.entity.id;
+        AudioFX.select();
+        syncUI();
+        return;
+      }
+      ui.unfoldModeMapId = null;
+      syncUI();
+      return;
+    }
+
+    // 2. Check clicking a legal move destination for the currently selected unit
+    const sel = getSelectedUnit();
+    if (sel) {
+      const moves = computeLegalMoves(sel);
+      const path = moves.get(`${hit.x},${hit.y}`);
+      if (path) {
+        moveUnitTo(sel, path);
+        return;
+      }
+    }
+
+    // 3. Check selecting a player unit
+    const occ = getOccupantAt(hit.x, hit.y);
+    if (occ && occ.type === 'player') {
+      state.selectedUnitId = occ.entity.id;
+      ui.unfoldModeMapId = null;
+      AudioFX.select();
+      syncUI();
+      return;
+    }
+  });
+
+  // Map Action button: hover shows live Fold preview & enemy reroute!
+  btnMapAction.addEventListener('mouseenter', () => {
+    if (!state || ui.turnPhase !== 'PLAYER') return;
+    const sel = getSelectedUnit();
+    if (sel && sel.kind === 'library' && canFoldMap(sel)) {
+      ui.hoverFoldMapId = sel.mapId;
+    }
+  });
+
+  btnMapAction.addEventListener('mouseleave', () => {
+    ui.hoverFoldMapId = null;
+  });
+
+  btnMapAction.addEventListener('click', () => {
+    AudioFX.unlock();
+    if (!state || ui.turnPhase !== 'PLAYER' || state.outcome) return;
+    const sel = getSelectedUnit();
+    if (!sel || sel.kind !== 'library') return;
+
+    if (isMapDeployed(sel.mapId)) {
+      if (canFoldMap(sel)) executeFold(sel);
+    } else if (canUnfoldMap(sel)) {
+      if (ui.unfoldModeMapId === sel.mapId) {
+        ui.unfoldModeMapId = null;
+      } else {
+        const spans = getLegalUnfoldSpans(sel);
+        if (spans.length === 1) {
+          // Wait: if only 1 legal span exists, entering mode lets them see it and click, OR should we preview?
+          // Let's enter placement mode so they visually see the exact bridge + enemy intent change BEFORE committing!
+          ui.unfoldModeMapId = sel.mapId;
+          AudioFX.select();
+        } else if (spans.length > 1) {
+          ui.unfoldModeMapId = sel.mapId;
+          AudioFX.select();
+        }
+      }
+      syncUI();
+    }
+  });
+
+  btnEndTurn.addEventListener('click', () => {
+    AudioFX.unlock();
+    endPlayerTurn();
+  });
+
+  btnUndo.addEventListener('click', () => {
+    AudioFX.unlock();
+    popUndo();
+  });
+
+  btnReset.addEventListener('click', () => {
+    AudioFX.unlock();
+    startNewRun();
+  });
+
+  btnAudio.addEventListener('click', () => {
+    AudioFX.toggle();
+    if (AudioFX.isEnabled()) AudioFX.select();
+    syncUI();
+  });
+
+  window.addEventListener('keydown', (ev) => {
+    if (ev.key === 'r' || ev.key === 'R') {
+      ev.preventDefault();
+      AudioFX.unlock();
+      startNewRun();
+      return;
+    }
+    if (ev.key === 'z' || ev.key === 'Z') {
+      ev.preventDefault();
+      AudioFX.unlock();
+      popUndo();
+      return;
+    }
+    if (ev.key === 'm' || ev.key === 'M') {
+      AudioFX.toggle();
+      syncUI();
+      return;
+    }
+    if (ev.key === 'Escape') {
+      if (ui.unfoldModeMapId) {
+        ui.unfoldModeMapId = null;
+        syncUI();
+      }
+      return;
+    }
+    if (ev.key === ' ' || ev.key === 'Enter') {
+      if (elOverlay.classList.contains('open')) {
+        const primaryBtn = elModalActions.querySelector('button.primary') || elModalActions.querySelector('button');
+        if (primaryBtn) {
+          ev.preventDefault();
+          primaryBtn.click();
+        }
+        return;
+      }
+      if (ui.turnPhase === 'PLAYER' && !state.outcome) {
+        ev.preventDefault();
+        AudioFX.unlock();
+        endPlayerTurn();
+      }
+    }
+  });
+
+  // =========================================================================
+  // 8. CANVAS 2D PROCEDURAL ART & ON-GRID RENDERER
+  // =========================================================================
+  function resizeCanvas() {
+    const wrap = document.getElementById('stage-wrap');
+    const w = wrap.clientWidth;
+    const h = wrap.clientHeight;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+    }
+    if (!state) return;
+    const def = getDef();
+    const padX = 36;
+    const padY = 44;
+    const cs = Math.floor(Math.min((w - padX * 2) / def.cols, (h - padY * 2) / def.rows));
+    ui.cellSize = Math.max(36, Math.min(84, cs));
+    const boardW = def.cols * ui.cellSize;
+    const boardH = def.rows * ui.cellSize;
+    ui.originX = Math.floor((w - boardW) / 2);
+    ui.originY = Math.floor((h - boardH) / 2);
+  }
+
+  window.addEventListener('resize', resizeCanvas);
+
+  function hash2D(x, y) {
+    let n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+    return n - Math.floor(n);
+  }
+
+  function drawRoundedRect(x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  function render(ts) {
+    const dt = ui.lastTs ? Math.min(0.05, (ts - ui.lastTs) / 1000) : 0.016;
+    ui.lastTs = ts;
+    ui.time += dt;
+
+    resizeCanvas();
+
+    const wrap = document.getElementById('stage-wrap');
+    const w = wrap.clientWidth;
+    const h = wrap.clientHeight;
+    const dpr = canvas.width / Math.max(1, w);
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+
+    if (!state) {
+      ctx.restore();
+      requestAnimationFrame(render);
+      return;
+    }
+
+    // Smooth visual position interpolation for units & enemies
+    const lerpRate = Math.min(1, dt * 16);
+    for (const u of state.units) {
+      u.visX += (u.x - u.visX) * lerpRate;
+      u.visY += (u.y - u.visY) * lerpRate;
+    }
+    for (const e of state.enemies) {
+      e.visX += (e.x - e.visX) * lerpRate;
+      e.visY += (e.y - e.visY) * lerpRate;
+    }
+
+    const def = getDef();
+    const cs = ui.cellSize;
+    const ox = ui.originX;
+    const oy = ui.originY;
+
+    // Subtle desert dust gradient under the board
+    const boardW = def.cols * cs;
+    const boardH = def.rows * cs;
+    drawRoundedRect(ox - 10, oy - 10, boardW + 20, boardH + 26, 14);
+    ctx.fillStyle = '#0e0b13';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(217, 168, 96, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Determine preview context (Fold hover or Unfold candidate hover)
+    const sel = getSelectedUnit();
+    const foldPreviewMapId = ui.hoverFoldMapId;
+    let unfoldPreviewSpan = null;
+    let unfoldCandidates = [];
+    if (ui.unfoldModeMapId && sel && sel.mapId === ui.unfoldModeMapId) {
+      unfoldCandidates = getLegalUnfoldSpans(sel);
+      if (ui.hoverCandidateIdx >= 0 && unfoldCandidates[ui.hoverCandidateIdx]) {
+        unfoldPreviewSpan = unfoldCandidates[ui.hoverCandidateIdx];
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // A. DRAW BASE TILES (CHASM DEPTH + CLIFFS + SAND + CRACKED + GATE + WINCH)
+    // -----------------------------------------------------------------------
+    for (let y = 0; y < def.rows; y++) {
+      for (let x = 0; x < def.cols; x++) {
+        const px = ox + x * cs;
+        const py = oy + y * cs;
+        const base = def.grid[y][x];
+        const rnd = hash2D(x, y);
+
+        const isChasmNow = base === '~' || (base === 'D' && !state.drawbridgeRaised);
+        if (isChasmNow) {
+          // Deep abyss cell
+          ctx.fillStyle = '#130f1c';
+          ctx.fillRect(px, py, cs, cs);
+
+          // Upper canyon wall drop-off if tile above is solid ground
+          const above = y > 0 ? def.grid[y - 1][x] : '#';
+          const aboveSolid = above !== '~' && !(above === 'D' && !state.drawbridgeRaised);
+          if (aboveSolid) {
+            const wallH = Math.round(cs * 0.24);
+            const grad = ctx.createLinearGradient(px, py, px, py + wallH);
+            grad.addColorStop(0, '#6a4633');
+            grad.addColorStop(1, '#261822');
+            ctx.fillStyle = grad;
+            ctx.fillRect(px, py, cs, wallH);
+            ctx.fillStyle = 'rgba(0,0,0,0.35)';
+            ctx.fillRect(px, py + wallH, cs, 4);
+          }
+
+          // Subtle abyss depth contour lines
+          ctx.strokeStyle = 'rgba(130, 110, 170, 0.08)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(px + 0.5, py + 0.5, cs - 1, cs - 1);
+
+          // Drawbridge sunken stone gears motif for 'D'
+          if (base === 'D') {
+            ctx.strokeStyle = 'rgba(130, 185, 190, 0.25)';
+            ctx.setLineDash([4, 4]);
+            ctx.strokeRect(px + 6, py + 6, cs - 12, cs - 12);
+            ctx.setLineDash([]);
+            ctx.fillStyle = 'rgba(130, 185, 190, 0.25)';
+            ctx.beginPath();
+            ctx.arc(px + cs * 0.5, py + cs * 0.5, cs * 0.1, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          continue;
+        }
+
+        if (base === '#') {
+          // Layered sandstone monolith
+          ctx.fillStyle = '#4a3126';
+          ctx.fillRect(px, py, cs, cs);
+          drawRoundedRect(px + 3, py + 3, cs - 6, cs - 8, 6);
+          ctx.fillStyle = '#7b5540';
+          ctx.fill();
+          drawRoundedRect(px + 6, py + 5, cs - 14, cs - 16, 4);
+          ctx.fillStyle = rnd > 0.5 ? '#9c7154' : '#8d6449';
+          ctx.fill();
+          continue;
+        }
+
+        if (base === 'D' && state.drawbridgeRaised) {
+          // Raised ancient stone drawbridge
+          ctx.fillStyle = '#53626c';
+          ctx.fillRect(px, py, cs, cs);
+          drawRoundedRect(px + 2, py + 2, cs - 4, cs - 4, 4);
+          ctx.fillStyle = '#7e96a1';
+          ctx.fill();
+          ctx.strokeStyle = '#b4cfd9';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(px + 5, py + 5, cs - 10, cs - 10);
+          continue;
+        }
+
+        // Solid SAND / CRACKED / WINCH / GATE plateau
+        const sandHue = rnd > 0.6 ? '#dfc494' : rnd > 0.3 ? '#d8ba87' : '#d2b27c';
+        ctx.fillStyle = sandHue;
+        ctx.fillRect(px, py, cs, cs);
+
+        // Subtle wind ripple lines
+        ctx.strokeStyle = 'rgba(138, 102, 54, 0.22)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(px + cs * 0.16, py + cs * (0.35 + rnd * 0.2));
+        ctx.quadraticCurveTo(px + cs * 0.5, py + cs * (0.28 + rnd * 0.2), px + cs * 0.84, py + cs * (0.38 + rnd * 0.2));
+        ctx.stroke();
+
+        // Tile grid border
+        ctx.strokeStyle = 'rgba(122, 87, 45, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(px + 0.5, py + 0.5, cs - 1, cs - 1);
+
+        if (base === 'c') {
+          // Cracked sandstone (Outrider only)
+          ctx.fillStyle = 'rgba(214, 128, 42, 0.22)';
+          ctx.fillRect(px + 2, py + 2, cs - 4, cs - 4);
+          ctx.strokeStyle = '#6c3818';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(px + cs * 0.14, py + cs * 0.2);
+          ctx.lineTo(px + cs * 0.48, py + cs * 0.48);
+          ctx.lineTo(px + cs * 0.32, py + cs * 0.82);
+          ctx.moveTo(px + cs * 0.48, py + cs * 0.48);
+          ctx.lineTo(px + cs * 0.82, py + cs * 0.68);
+          ctx.stroke();
+
+          ctx.fillStyle = '#5c2d12';
+          ctx.font = `700 ${Math.max(9, Math.round(cs * 0.14))}px sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText('SCOUT', px + cs * 0.5, py + cs * 0.9);
+        }
+
+        if (base === 'W') {
+          // Ancient Winch capstan
+          const cx = px + cs * 0.5;
+          const cy = py + cs * 0.48;
+          ctx.fillStyle = state.drawbridgeRaised ? 'rgba(60, 200, 175, 0.24)' : 'rgba(240, 180, 70, 0.25)';
+          ctx.fillRect(px + 2, py + 2, cs - 4, cs - 4);
+
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(state.drawbridgeRaised ? Math.PI / 4 : Math.sin(ui.time * 2) * 0.08);
+          ctx.strokeStyle = state.drawbridgeRaised ? '#4ce3cb' : '#e09a38';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, cs * 0.22, 0, Math.PI * 2);
+          ctx.stroke();
+          for (let a = 0; a < 4; a++) {
+            const ang = (a * Math.PI) / 2;
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(ang) * -cs * 0.3, Math.sin(ang) * -cs * 0.3);
+            ctx.lineTo(Math.cos(ang) * cs * 0.3, Math.sin(ang) * cs * 0.3);
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          ctx.fillStyle = '#2c1e16';
+          ctx.font = `800 ${Math.max(9, Math.round(cs * 0.15))}px sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText(state.drawbridgeRaised ? 'RAISED' : 'WINCH', cx, py + cs * 0.91);
+        }
+
+        if (base === 'G') {
+          // Sanctuary Gate portal
+          const pulse = 0.72 + 0.28 * Math.sin(ui.time * 3.2);
+          const atlasLocked =
+            state.crossingId === 1 &&
+            y < 4 &&
+            sel && sel.id === 'atlas' &&
+            isMapDeployed('map1');
+          ctx.fillStyle = atlasLocked ? 'rgba(180, 130, 65, 0.25)' : `rgba(42, 168, 150, ${0.28 * pulse})`;
+          ctx.fillRect(px + 2, py + 2, cs - 4, cs - 4);
+          ctx.strokeStyle = atlasLocked ? '#f2ba66' : '#6cf0da';
+          ctx.lineWidth = 2.2;
+          drawRoundedRect(px + 6, py + 6, cs - 12, cs - 12, 8);
+          ctx.stroke();
+
+          ctx.fillStyle = atlasLocked ? '#5a3512' : '#144c44';
+          ctx.font = `800 ${Math.max(9, Math.round(cs * 0.15))}px sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText(atlasLocked ? 'FOLD I' : 'GATE', px + cs * 0.5, py + cs * 0.55);
+        }
+      }
+    }
+
+    // Visual linkage line from Winch to Drawbridge in Crossing 2
+    if (def.winchPos && def.drawbridgeTiles) {
+      const wx = ox + (def.winchPos.x + 0.5) * cs;
+      const wy = oy + (def.winchPos.y + 0.5) * cs;
+      const dx = ox + (def.drawbridgeTiles[1].x + 0.5) * cs;
+      const dy = oy + (def.drawbridgeTiles[1].y + 0.5) * cs;
+      ctx.save();
+      ctx.strokeStyle = state.drawbridgeRaised ? 'rgba(95, 240, 215, 0.5)' : 'rgba(235, 175, 70, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(wx, wy);
+      ctx.lineTo(dx, dy);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // -----------------------------------------------------------------------
+    // B. DRAW DEPLOYED MAP BRIDGES
+    // -----------------------------------------------------------------------
+    for (const bridge of state.bridges) {
+      const spec = MAPS_CATALOG[bridge.mapId];
+      const isFoldHovered = foldPreviewMapId === bridge.mapId;
+      const tiles = bridge.tiles;
+      const horiz = tiles.length <= 1 || tiles[0].y === tiles[1].y;
+
+      for (let i = 0; i < tiles.length; i++) {
+        const t = tiles[i];
+        const px = ox + t.x * cs;
+        const py = oy + t.y * cs;
+
+        // Shadow below bridge deck
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.fillRect(px + 4, py + 8, cs - 8, cs - 4);
+
+        // Parchment bridge plank
+        const margin = 4;
+        drawRoundedRect(px + margin, py + margin, cs - margin * 2, cs - margin * 2, 5);
+        ctx.fillStyle = isFoldHovered ? '#f7b2a6' : '#f4e4c1';
+        ctx.fill();
+
+        // Colored map border
+        ctx.strokeStyle = isFoldHovered ? '#e03b2a' : spec.color;
+        ctx.lineWidth = isFoldHovered ? 3 : 2.5;
+        ctx.stroke();
+
+        // Cartography road line across tile
+        ctx.strokeStyle = isFoldHovered ? '#b82518' : spec.color;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        if (horiz) {
+          ctx.moveTo(px + 6, py + cs * 0.5);
+          ctx.lineTo(px + cs - 6, py + cs * 0.5);
+        } else {
+          ctx.moveTo(px + cs * 0.5, py + 6);
+          ctx.lineTo(px + cs * 0.5, py + cs - 6);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Fold crease ticks & brass corner rivets
+        ctx.fillStyle = spec.color;
+        ctx.beginPath();
+        ctx.arc(px + 9, py + 9, 2, 0, Math.PI * 2);
+        ctx.arc(px + cs - 9, py + 9, 2, 0, Math.PI * 2);
+        ctx.arc(px + 9, py + cs - 9, 2, 0, Math.PI * 2);
+        ctx.arc(px + cs - 9, py + cs - 9, 2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crimson warning hatch when hovering Fold!
+        if (isFoldHovered) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(px + 4, py + 4, cs - 8, cs - 8);
+          ctx.clip();
+          ctx.strokeStyle = 'rgba(210, 38, 24, 0.52)';
+          ctx.lineWidth = 4;
+          for (let s = -cs; s < cs * 2; s += 12) {
+            ctx.beginPath();
+            ctx.moveTo(px + s, py);
+            ctx.lineTo(px + s + cs, py + cs);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+
+      // Bridge label pill on first tile
+      const ft = tiles[0];
+      const lx = ox + ft.x * cs + cs * 0.5;
+      const ly = oy + ft.y * cs + 13;
+      ctx.fillStyle = isFoldHovered ? '#b82418' : spec.color;
+      drawRoundedRect(lx - 24, ly - 9, 48, 15, 4);
+      ctx.fill();
+      ctx.fillStyle = '#fff9ee';
+      ctx.font = '800 9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(isFoldHovered ? 'FOLD!' : spec.shortName.toUpperCase(), lx, ly + 1.5);
+    }
+
+    // -----------------------------------------------------------------------
+    // C. BRIDGE FOLD / UNFOLD ANIMATIONS
+    // -----------------------------------------------------------------------
+    for (let i = ui.animations.length - 1; i >= 0; i--) {
+      const a = ui.animations[i];
+      a.t += dt;
+      if (a.t >= a.dur) {
+        ui.animations.splice(i, 1);
+        continue;
+      }
+      const p = a.t / a.dur;
+      if (a.kind === 'bridge') {
+        const spec = MAPS_CATALOG[a.mapId];
+        for (let idx = 0; idx < a.tiles.length; idx++) {
+          const t = a.tiles[idx];
+          const px = ox + t.x * cs;
+          const py = oy + t.y * cs;
+          const scale = a.mode === 'fold' ? Math.max(0.05, 1 - p) : p;
+          ctx.save();
+          ctx.translate(px + cs * 0.5, py + cs * 0.5);
+          ctx.scale(scale, 0.7 + 0.3 * scale);
+          ctx.globalAlpha = a.mode === 'fold' ? (1 - p) * 0.85 : (1 - p) * 0.65;
+          drawRoundedRect(-cs * 0.44, -cs * 0.44, cs * 0.88, cs * 0.88, 5);
+          ctx.fillStyle = spec.trim;
+          ctx.fill();
+          ctx.strokeStyle = spec.color;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // D. LEGAL MOVEMENT DESTINATIONS & UNFOLD CANDIDATE SPANS
+    // -----------------------------------------------------------------------
+    if (ui.turnPhase === 'PLAYER' && !state.outcome) {
+      if (ui.unfoldModeMapId && sel && sel.mapId === ui.unfoldModeMapId) {
+        // Draw Library Range 2 ring hint
+        ctx.save();
+        ctx.strokeStyle = 'rgba(247, 200, 120, 0.35)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 4]);
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            if (Math.abs(dx) + Math.abs(dy) > 2) continue;
+            const rx = sel.x + dx;
+            const ry = sel.y + dy;
+            if (!inBounds(rx, ry)) continue;
+            ctx.strokeRect(ox + rx * cs + 2, oy + ry * cs + 2, cs - 4, cs - 4);
+          }
+        }
+        ctx.restore();
+
+        // Draw candidate unfold spans
+        for (let i = 0; i < unfoldCandidates.length; i++) {
+          const cand = unfoldCandidates[i];
+          const active = i === ui.hoverCandidateIdx;
+          const pulse = 0.6 + 0.4 * Math.sin(ui.time * 5);
+          for (const t of cand.tiles) {
+            const px = ox + t.x * cs;
+            const py = oy + t.y * cs;
+            drawRoundedRect(px + 5, py + 5, cs - 10, cs - 10, 6);
+            ctx.fillStyle = active ? 'rgba(248, 206, 108, 0.48)' : `rgba(248, 206, 108, ${0.18 * pulse})`;
+            ctx.fill();
+            ctx.strokeStyle = active ? '#ffe8a8' : 'rgba(248, 206, 108, 0.72)';
+            ctx.lineWidth = active ? 2.5 : 1.5;
+            ctx.setLineDash(active ? [] : [5, 4]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+        }
+      } else if (sel && !sel.moved) {
+        // Draw visible legal movement destinations
+        const moves = computeLegalMoves(sel);
+        const pulse = 0.7 + 0.3 * Math.sin(ui.time * 4);
+        for (const [key, path] of moves.entries()) {
+          const [tx, ty] = key.split(',').map(Number);
+          const px = ox + tx * cs;
+          const py = oy + ty * cs;
+          const isHov = ui.hoverTile && ui.hoverTile.x === tx && ui.hoverTile.y === ty;
+          const isGate = getBaseTile(tx, ty) === 'G';
+
+          drawRoundedRect(px + 4, py + 4, cs - 8, cs - 8, 7);
+          ctx.fillStyle = isHov
+            ? (isGate ? 'rgba(92, 240, 214, 0.45)' : 'rgba(92, 202, 240, 0.42)')
+            : (isGate ? `rgba(92, 240, 214, ${0.22 * pulse})` : `rgba(92, 202, 240, ${0.18 * pulse})`);
+          ctx.fill();
+          ctx.strokeStyle = isGate ? '#7cf7e2' : '#7ad6ff';
+          ctx.lineWidth = isHov ? 2.5 : 1.5;
+          ctx.stroke();
+
+          // Small step dot
+          ctx.fillStyle = isGate ? '#b5fff1' : '#bdeaff';
+          ctx.beginPath();
+          ctx.arc(px + cs * 0.5, py + cs * 0.5, isHov ? 5 : 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Show hovered path trace
+        if (ui.hoverTile) {
+          const hovPath = moves.get(`${ui.hoverTile.x},${ui.hoverTile.y}`);
+          if (hovPath && hovPath.length > 0) {
+            ctx.save();
+            ctx.strokeStyle = '#b8ebff';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(ox + (sel.x + 0.5) * cs, oy + (sel.y + 0.5) * cs);
+            for (const step of hovPath) {
+              ctx.lineTo(ox + (step.x + 0.5) * cs, oy + (step.y + 0.5) * cs);
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // E. ENEMY INTENT PATHS (UPDATES DYNAMICALLY ON FOLD / UNFOLD PREVIEW!)
+    // -----------------------------------------------------------------------
+    for (const enemy of state.enemies) {
+      if (!enemy.alive) continue;
+      const intent = computeEnemyIntent(enemy, state, foldPreviewMapId, unfoldPreviewSpan);
+      if (!intent || intent.drops || intent.path.length === 0) continue;
+
+      const isRerouted = Boolean(foldPreviewMapId || unfoldPreviewSpan);
+      ctx.save();
+      // Full predicted path (faint)
+      ctx.strokeStyle = isRerouted ? 'rgba(255, 198, 92, 0.45)' : 'rgba(240, 120, 62, 0.30)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 5]);
+      ctx.beginPath();
+      ctx.moveTo(ox + (enemy.x + 0.5) * cs, oy + (enemy.y + 0.5) * cs);
+      for (const p of intent.path) {
+        ctx.lineTo(ox + (p.x + 0.5) * cs, oy + (p.y + 0.5) * cs);
+      }
+      ctx.stroke();
+
+      // Next-turn actual step reach (bright arrow)
+      if (intent.steps.length > 0) {
+        ctx.strokeStyle = isRerouted ? '#ffcf6e' : '#ff7b47';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([7, 4]);
+        ctx.beginPath();
+        ctx.moveTo(ox + (enemy.x + 0.5) * cs, oy + (enemy.y + 0.5) * cs);
+        for (const p of intent.steps) {
+          ctx.lineTo(ox + (p.x + 0.5) * cs, oy + (p.y + 0.5) * cs);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const end = intent.steps[intent.steps.length - 1];
+        const ex = ox + (end.x + 0.5) * cs;
+        const ey = oy + (end.y + 0.5) * cs;
+        ctx.fillStyle = intent.strikesThisTurn ? '#ff4838' : (isRerouted ? '#ffd470' : '#ff8652');
+        ctx.beginPath();
+        ctx.arc(ex, ey, intent.strikesThisTurn ? 6.5 : 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // -----------------------------------------------------------------------
+    // F. DRAW UNITS (LIBRARIES, OUTRIDER, ENEMIES) + FOLD DROP PREVIEW TAGS
+    // -----------------------------------------------------------------------
+    const foldDropBridge = foldPreviewMapId ? state.bridges.find(b => b.mapId === foldPreviewMapId) : null;
+
+    // Player units
+    for (const u of state.units) {
+      if (!u.alive || u.extracted) continue;
+      const cx = ox + (u.visX + 0.5) * cs;
+      const cy = oy + (u.visY + 0.5) * cs;
+      const isSelected = sel && sel.id === u.id;
+      const bob = Math.sin(ui.time * 3 + (u.id === 'atlas' ? 0 : 1.7)) * 1.8;
+
+      // Selection halo
+      if (isSelected) {
+        ctx.strokeStyle = '#ffe59c';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(cx, cy + cs * 0.08, cs * 0.36, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.34)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + cs * 0.28, cs * 0.24, cs * 0.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (u.kind === 'library') {
+        const spec = MAPS_CATALOG[u.mapId];
+        const deployed = isMapDeployed(u.mapId);
+
+        // Articulated mechanical walking stilt legs
+        ctx.strokeStyle = '#2d2220';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(cx - cs * 0.14, cy + cs * 0.08 + bob);
+        ctx.lineTo(cx - cs * 0.22, cy + cs * 0.28);
+        ctx.moveTo(cx + cs * 0.14, cy + cs * 0.08 + bob);
+        ctx.lineTo(cx + cs * 0.22, cy + cs * 0.28);
+        ctx.moveTo(cx - cs * 0.05, cy + cs * 0.1 + bob);
+        ctx.lineTo(cx - cs * 0.08, cy + cs * 0.3);
+        ctx.moveTo(cx + cs * 0.05, cy + cs * 0.1 + bob);
+        ctx.lineTo(cx + cs * 0.08, cy + cs * 0.3);
+        ctx.stroke();
+
+        // Timber & brass archive hull
+        const hullW = u.id === 'atlas' ? cs * 0.44 : cs * 0.38;
+        const hullH = u.id === 'atlas' ? cs * 0.34 : cs * 0.3;
+        drawRoundedRect(cx - hullW / 2, cy - hullH / 2 - cs * 0.04 + bob, hullW, hullH, 5);
+        ctx.fillStyle = u.moved ? '#6d5747' : '#8d694b';
+        ctx.fill();
+        ctx.strokeStyle = '#e5bd77';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        // Stored atlas/folio strapped on top of library
+        if (u.hasMap && !deployed) {
+          drawRoundedRect(cx - hullW * 0.42, cy - hullH * 0.88 + bob, hullW * 0.84, hullH * 0.56, 3);
+          ctx.fillStyle = spec.color;
+          ctx.fill();
+          ctx.strokeStyle = spec.trim;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          // Page edge highlight
+          ctx.fillStyle = '#f6e9cb';
+          ctx.fillRect(cx - hullW * 0.34, cy - hullH * 0.46 + bob, hullW * 0.68, 3);
+        } else {
+          // Empty cradle / open spine
+          ctx.strokeStyle = u.hasMap ? spec.trim : 'rgba(200,190,175,0.35)';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(cx - hullW * 0.3, cy - hullH * 0.72 + bob, hullW * 0.6, hullH * 0.3);
+        }
+
+        // Tiny glowing lantern eye
+        ctx.fillStyle = u.moved ? '#8aa69f' : '#ffdf85';
+        ctx.beginPath();
+        ctx.arc(cx + hullW * 0.25, cy - cs * 0.04 + bob, 3, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Outrider desert courier
+        ctx.fillStyle = u.moved ? '#457878' : '#2fb3a7';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - cs * 0.26 + bob);
+        ctx.lineTo(cx + cs * 0.2, cy + cs * 0.2 + bob);
+        ctx.lineTo(cx - cs * 0.2, cy + cs * 0.2 + bob);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#d4fff8';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        // Hooded head
+        ctx.fillStyle = '#f3e2be';
+        ctx.beginPath();
+        ctx.arc(cx, cy - cs * 0.16 + bob, cs * 0.09, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Scout spear-pennant
+        ctx.strokeStyle = '#ffe5a3';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx + cs * 0.15, cy + cs * 0.22 + bob);
+        ctx.lineTo(cx + cs * 0.21, cy - cs * 0.24 + bob);
+        ctx.stroke();
+      }
+
+      // Unit name tag underneath
+      ctx.fillStyle = 'rgba(20, 15, 26, 0.82)';
+      drawRoundedRect(cx - 26, cy + cs * 0.31, 52, 13, 3);
+      ctx.fill();
+      ctx.fillStyle = u.moved ? '#a89f8d' : '#f7e4ba';
+      ctx.font = '700 9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(u.id === 'atlas' ? 'ATLAS' : u.id === 'folio' ? 'FOLIO' : 'OUTRIDER', cx, cy + cs * 0.31 + 10);
+
+      // Fold Drop warning badge if standing on hovered Fold bridge!
+      if (foldDropBridge && foldDropBridge.tiles.some(t => t.x === u.x && t.y === u.y)) {
+        drawDropPreviewBadge(cx, cy - cs * 0.4, u.kind === 'library' ? 'DEFEAT!' : 'LOST!', '#e83d2e');
+      }
+    }
+
+    // Enemy units (Dune Maw / Stalkers)
+    for (const e of state.enemies) {
+      if (!e.alive) continue;
+      const cx = ox + (e.visX + 0.5) * cs;
+      const cy = oy + (e.visY + 0.5) * cs;
+      const sway = Math.sin(ui.time * 4.2 + e.x) * 2.2;
+
+      // Shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.42)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + cs * 0.26, cs * 0.26, cs * 0.11, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Segmented chitinous body
+      for (let seg = 2; seg >= 0; seg--) {
+        const sx = cx - seg * cs * 0.08;
+        const sy = cy + sway * (seg * 0.35);
+        const rad = cs * (0.22 - seg * 0.035);
+        ctx.fillStyle = seg === 0 ? '#3a1a24' : '#26121b';
+        ctx.beginPath();
+        ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ff6b45';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+
+      // Mandibles & glowing eyes
+      ctx.strokeStyle = '#ffbfa3';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(cx + cs * 0.12, cy - cs * 0.1);
+      ctx.lineTo(cx + cs * 0.28, cy - cs * 0.04);
+      ctx.moveTo(cx + cs * 0.12, cy + cs * 0.1);
+      ctx.lineTo(cx + cs * 0.28, cy + cs * 0.04);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffea75';
+      ctx.beginPath();
+      ctx.arc(cx + cs * 0.09, cy - cs * 0.06, 2.5, 0, Math.PI * 2);
+      ctx.arc(cx + cs * 0.09, cy + cs * 0.06, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Move speed tag
+      ctx.fillStyle = 'rgba(42, 14, 18, 0.88)';
+      drawRoundedRect(cx - 26, cy + cs * 0.31, 52, 13, 3);
+      ctx.fill();
+      ctx.fillStyle = '#ffae94';
+      ctx.font = '700 9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`MV ${e.move}`, cx, cy + cs * 0.31 + 10);
+
+      // Fold Drop warning badge if standing on hovered Fold bridge!
+      if (foldDropBridge && foldDropBridge.tiles.some(t => t.x === e.x && t.y === e.y)) {
+        drawDropPreviewBadge(cx, cy - cs * 0.4, 'DROPS!', '#f09c2b');
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // G. FALLING UNIT & FLOATING TEXT ANIMATIONS
+    // -----------------------------------------------------------------------
+    for (const a of ui.animations) {
+      const p = Math.min(1, a.t / a.dur);
+      const ax = ox + (a.x + 0.5) * cs;
+      const ay = oy + (a.y + 0.5) * cs;
+
+      if (a.kind === 'fall') {
+        const dropY = ay + p * p * cs * 0.9;
+        const scale = Math.max(0.12, 1 - p * 0.85);
+        ctx.save();
+        ctx.translate(ax, dropY);
+        ctx.rotate(p * (a.isEnemy ? 2.4 : -2.1));
+        ctx.scale(scale, scale);
+        ctx.globalAlpha = 1 - p;
+
+        // Abyss dust ring
+        ctx.strokeStyle = a.isEnemy ? '#ff8b54' : '#73ebdc';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, cs * 0.24, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = a.isEnemy ? '#451c26' : '#2a8c82';
+        ctx.fill();
+        ctx.restore();
+      } else if (a.kind === 'float') {
+        ctx.save();
+        ctx.globalAlpha = 1 - Math.pow(p, 2);
+        ctx.font = '800 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#120d18';
+        ctx.fillText(a.text, ax + 1, ay - p * 28 + 1);
+        ctx.fillStyle = a.color;
+        ctx.fillText(a.text, ax, ay - p * 28);
+        ctx.restore();
+      }
+    }
+
+    ctx.restore();
+    requestAnimationFrame(render);
+  }
+
+  function drawDropPreviewBadge(cx, cy, label, bg) {
+    const bounce = Math.sin(ui.time * 9) * 2.5;
+    ctx.save();
+    ctx.translate(cx, cy + bounce);
+
+    // Downward arrow
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.moveTo(-6, 10);
+    ctx.lineTo(6, 10);
+    ctx.lineTo(0, 18);
+    ctx.closePath();
+    ctx.fill();
+
+    drawRoundedRect(-28, -9, 56, 19, 5);
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.strokeStyle = '#fff3df';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fffaf0';
+    ctx.font = '800 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, 0, 4);
+    ctx.restore();
+  }
+
+  // Expose minimal read-only debug hook for automated test verification
+  window.__INDEX_OF_ROADS__ = {
+    getState: () => state,
+    getLegalMoves: (id) => {
+      const u = state.units.find(x => x.id === id);
+      return u ? Array.from(computeLegalMoves(u).keys()) : [];
+    },
+    getLegalUnfoldSpans: (id) => {
+      const u = state.units.find(x => x.id === id);
+      return u ? getLegalUnfoldSpans(u) : [];
+    },
+    getEnemyIntent: (id) => {
+      const e = state.enemies.find(x => x.id === id);
+      return e ? computeEnemyIntent(e, state, ui.hoverFoldMapId, null) : null;
+    }
+  };
+
+  // Boot directly into Crossing I, Turn 1
+  startNewRun();
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
