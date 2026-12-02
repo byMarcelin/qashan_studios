@@ -1,7 +1,7 @@
 const app = document.getElementById("app");
 const progress = document.getElementById("progress");
 const storageKey = "qashan.playtest.v1:" + location.pathname.replace(/index\.html$/, "");
-const sessionMs = 600_000;
+const gameMs = 180_000;
 const criteria = [
   ["hook", "Instant hook", "I wanted to find out what would happen."],
   ["feel", "Game feel", "The controls and feedback felt satisfying."],
@@ -19,14 +19,31 @@ let storageError = false;
 function restore() {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
-    if (saved?.version === 1 && saved.order.length && saved.ratings &&
-        Number.isInteger(saved.index) && saved.index >= 0 && saved.index <= saved.order.length) {
-      return saved;
-    }
+    if (!saved?.order.length || !saved.ratings || !Number.isInteger(saved.index) ||
+        saved.index < 0 || saved.index > saved.order.length) return null;
+    if (saved.version === 2) return saved;
+    if (saved.version === 1) return upgradeSavedRun(saved);
   } catch {
     return null;
   }
   return null;
+}
+
+function upgradeSavedRun(saved) {
+  const oldRunMs = 600_000;
+  const count = saved.order.length;
+  const oldGameMs = index => Math.floor((index + 1) * oldRunMs / count) - Math.floor(index * oldRunMs / count);
+  const awaitingRating = saved.phase === "rating" || saved.remainingMs <= 0;
+  const durations = saved.order.map((_, index) =>
+    index < saved.index || (index === saved.index && awaitingRating) ? oldGameMs(index) : gameMs);
+  let remainingMs = 0;
+  if (saved.index < count && !awaitingRating) {
+    const oldDuration = oldGameMs(saved.index);
+    const elapsed = Math.min(oldDuration, Math.max(0, oldDuration - saved.remainingMs));
+    durations[saved.index] = Math.max(gameMs, elapsed);
+    remainingMs = Math.max(0, gameMs - elapsed);
+  }
+  return { ...saved, version: 2, durations, remainingMs };
 }
 
 function save() {
@@ -77,8 +94,8 @@ function timeText(ms) {
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 }
 
-function budget(index, count) {
-  return Math.floor((index + 1) * sessionMs / count) - Math.floor(index * sessionMs / count);
+function playedMs() {
+  return session.durations.slice(0, session.index).reduce((total, duration) => total + duration, 0);
 }
 
 function shuffle(games) {
@@ -109,12 +126,12 @@ function showLobby() {
   replaceView();
   const ready = catalog.filter(game => game.ready === true);
   const lobby = panel("panel setup", "Prototype playtest",
-    "Play for ten minutes across a shuffled lineup. The clock pauses for scorecards. Rate each game yourself, then choose your winner.");
+    "Play each game for three minutes in a shuffled lineup. The clock pauses for scorecards. Rate each game, then choose your winner.");
   const inventory = element("div", "", "inventory");
   for (const [label, value] of [
     ["Ready to play", ready.length + " / " + catalog.length],
-    ["Gameplay budget", "10:00"],
-    ["Per game", ready.length ? timeText(sessionMs / ready.length) : "—"],
+    ["Gameplay budget", timeText(ready.length * gameMs)],
+    ["Per game", timeText(gameMs)],
   ]) {
     const metric = element("dl");
     metric.append(element("dt", label), element("dd", value));
@@ -134,8 +151,8 @@ function showLobby() {
   const start = button(session ? "Start a new run" : "Shuffle and play", () => {
     if (session && !confirm("Replace the saved run and its ratings?")) return;
     session = {
-      version: 1, order: shuffle(ready), index: 0, phase: "play",
-      remainingMs: budget(0, ready.length), ratings: {}, winner: "",
+      version: 2, order: shuffle(ready), index: 0, phase: "play",
+      durations: ready.map(() => gameMs), remainingMs: gameMs, ratings: {}, winner: "",
     };
     save();
     showSession();
@@ -209,7 +226,7 @@ function showPlay() {
 
 function paintTime(view) {
   view.timer.textContent = timeText(session.remainingMs);
-  view.fill.style.transform = "scaleX(" + session.remainingMs / budget(session.index, session.order.length) + ")";
+  view.fill.style.transform = "scaleX(" + session.remainingMs / session.durations[session.index] + ")";
 }
 
 function showGameError(view, message) {
@@ -364,7 +381,7 @@ function showRating() {
     event.preventDefault();
     session.index++;
     session.phase = "play";
-    session.remainingMs = finalGame ? 0 : budget(session.index, session.order.length);
+    session.remainingMs = finalGame ? 0 : session.durations[session.index];
     save();
     showSession();
   });
@@ -381,7 +398,7 @@ function scoredGames() {
 
 function reportText(games) {
   const winner = games.find(game => game.id === session.winner);
-  const header = "Qashan Studios playtest — " + games.length + " games, 10 minutes";
+  const header = "Qashan Studios playtest — " + games.length + " games · " + timeText(playedMs()) + " gameplay";
   const listing = games.map((game, i) => {
     const scores = criteria.map(([key, title]) => title + " " + game.scores[key] + "/5").join(" · ");
     return [i + 1 + ". " + game.title + " — " + game.total + "/25", scores, game.notes].filter(Boolean).join("\n");
@@ -391,7 +408,7 @@ function reportText(games) {
 
 function downloadResults(games) {
   const data = {
-    playedMinutes: 10,
+    playedMinutes: playedMs() / 60_000,
     ratingScale: [0, 5],
     winner: session.winner || null,
     games,

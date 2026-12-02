@@ -16,14 +16,14 @@ For a smaller run or retry, ask Antigravity to pass `ids` as a list of slugs fro
 
 Double-click `Playtest.cmd` on Windows, or run `node build.mjs` followed by `node serve.mjs`. The preview serves the same `dist/` files that GitHub Pages will publish. Rebuild after games finish. The launcher offers completed games only, and displays how many of the 20 are ready.
 
-With all 20 builds, a session shuffles their order and gives each game 30 seconds of a ten-minute gameplay budget. With a subset, the launcher shows the smaller lineup and divides the ten minutes across it. Rating and paused time are excluded. Two-seat prototypes start with solo assist and use `P` to switch to a second human. During play, `R` restarts the current game without adding time.
+A session shuffles the ready games and gives each one three minutes. Ten games take 30 minutes of gameplay, with rating and paused time excluded. Two-seat prototypes start with solo assist and use `P` to switch to a second human. During play, `R` restarts the current game without adding time.
 
 After each game, rate fun, hook, controls, clarity and replay desire from 0–5 and add an optional note. Progress stays in the tester's browser. At the end, the tester can rank the games and copy a plain-text report into WhatsApp or Discord, or download JSON and attach it. Testers share the report themselves.
 
 ## Publish to GitHub Pages
 
-1. Add the source files and any finished `games/<id>/index.html` files to your GitHub repository.
-2. In the repository, choose **Settings → Pages → Source → GitHub Actions**.
-3. Under **Actions**, run **Publish playtest to GitHub Pages**. Share the Pages URL from the completed deployment.
+1. In the repository, set **Settings → Pages → Source** to **GitHub Actions** once.
+2. Push the source files and finished `games/<id>/index.html` files to `main`.
+3. Open the **Publish playtest to GitHub Pages** run under **Actions** and share the URL from the completed deployment.
 
-The manually triggered workflow packages and publishes `dist/`. The published site uses static HTML, CSS, JavaScript and a JSON game catalog. Its paths work under a GitHub Pages repository URL. Draft files and source specs stay outside the published artifact. [GitHub Pages workflow documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
+The workflow packages and publishes `dist/` on each push to `main`. You can also run it manually from **Actions**. The published site uses static HTML, CSS, JavaScript and a JSON game catalog. Its paths work under a GitHub Pages repository URL. Draft files and source specs stay outside the published artifact. [GitHub Pages workflow documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
