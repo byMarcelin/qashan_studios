@@ -1,0 +1,1123 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finish Second</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #090c12;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+</style>
+<canvas aria-label="Finish Second"></canvas>
+<script type="module">
+  import { createGame } from '../../base/runtime.js';
+
+  const W = 960;
+  const H = 540;
+  const CENTER_Y = 282;
+
+  const BELT_TOP = 64;
+  const BELT_BOTTOM = 500;
+  const BELT_LEFT = 48;
+  const FINISH_X = 812;
+  const FUNNEL_START_X = 240;
+  const FUNNEL_END_X = 762;
+  const HALF_WIDE = 174;
+  const HALF_NARROW = 54;
+
+  const RUNNER_R = 22;
+  const BELT_SPEED = 95;
+  const MOVE_SPEED = 148;
+  const STRAFE_SPEED = 176;
+  const SHOVE_RANGE = 80;
+  const SHOVE_IMPULSE = 465;
+  const SHOVE_RECOIL = 68;
+  const SHOVE_COOLDOWN = 0.72;
+  const WHIFF_COOLDOWN = 0.52;
+  const SLIP_DURATION = 0.30;
+  const CPU_WINDUP_TIME = 0.48;
+  const TIE_EPSILON = 1e-4;
+
+  let gameMode = 'solo';
+
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function wallBounds(x) {
+    const t = clamp((x - FUNNEL_START_X) / (FUNNEL_END_X - FUNNEL_START_X), 0, 1);
+    const half = lerp(HALF_WIDE, HALF_NARROW, t);
+    return {
+      top: CENTER_Y - half,
+      bottom: CENTER_Y + half,
+      half,
+      t,
+    };
+  }
+
+  function makeRunner(id, x, y, palette) {
+    return {
+      id,
+      x,
+      y,
+      prevX: x,
+      vx: 0,
+      vy: 0,
+      r: RUNNER_R,
+      facingX: 1,
+      facingY: 0,
+      cooldown: 0,
+      shoveAnim: 0,
+      shoveDirX: 1,
+      shoveDirY: 0,
+      shoveHit: false,
+      slipTimer: 0,
+      windup: 0,
+      windupMax: CPU_WINDUP_TIME,
+      stride: id === 1 ? 0 : Math.PI,
+      stepDustTimer: 0,
+      inputX: 0,
+      inputY: 0,
+      palette,
+      alive: true,
+    };
+  }
+
+  function start() {
+    return {
+      elapsed: 0,
+      beltOffset: 0,
+      bumperX: 72,
+      bumperSpeed: 30,
+      jawOpen: 1,
+      chompFlash: 0,
+      modeFlash: 0,
+      result: null,
+      particles: [],
+      shoes: [],
+      shoveArcs: [],
+      runners: [
+        makeRunner(1, 340, CENTER_Y - 46, {
+          body: '#0ea5e9',
+          trim: '#bae6fd',
+          head: '#e0f2fe',
+          shoe: '#38bdf8',
+          sole: '#f8fafc',
+          glow: '#7dd3fc',
+        }),
+        makeRunner(2, 340, CENTER_Y + 46, {
+          body: '#f97316',
+          trim: '#fed7aa',
+          head: '#ffedd5',
+          shoe: '#fb7185',
+          sole: '#fef08a',
+          glow: '#fdba74',
+        }),
+      ],
+    };
+  }
+
+  function spawnBurst(state, x, y, color, count, speedMin, speedMax, sizeMin, sizeMax) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = lerp(speedMin, speedMax, Math.random());
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        life: lerp(0.22, 0.48, Math.random()),
+        maxLife: 0.48,
+        size: lerp(sizeMin, sizeMax, Math.random()),
+        color,
+      });
+    }
+  }
+
+  function spawnShoes(state, runner) {
+    for (let side = -1; side <= 1; side += 2) {
+      const angle = Math.PI + side * (0.28 + Math.random() * 0.35);
+      const speed = 220 + Math.random() * 140;
+      state.shoes.push({
+        x: FINISH_X - 6,
+        y: runner.y + side * 12,
+        z: 10,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed * 0.75,
+        vz: 170 + Math.random() * 90,
+        rot: Math.random() * Math.PI * 2,
+        vrot: side * (10 + Math.random() * 6),
+        color: runner.palette.shoe,
+        sole: runner.palette.sole,
+      });
+    }
+  }
+
+  function executeShove(state, attacker, target, api) {
+    const dx = target.x - attacker.x;
+    const dy = target.y - attacker.y;
+    const dist = Math.hypot(dx, dy);
+
+    let dirX = attacker.facingX;
+    let dirY = attacker.facingY;
+    if (dist > 0.001 && dist <= SHOVE_RANGE + 34) {
+      dirX = dx / dist;
+      dirY = dy / dist;
+    } else if (Math.hypot(dirX, dirY) < 0.001) {
+      dirX = 1;
+      dirY = 0;
+    }
+
+    attacker.shoveAnim = 0.20;
+    attacker.shoveDirX = dirX;
+    attacker.shoveDirY = dirY;
+    attacker.windup = 0;
+
+    if (dist <= SHOVE_RANGE) {
+      const nx = dist > 0.001 ? dx / dist : 1;
+      const ny = dist > 0.001 ? dy / dist : 0;
+      // Add slight forward push on side-by-side hits so any shove destabilizes footing toward the jaws.
+      const forwardBias = nx > -0.2 ? 0.22 : 0;
+      const pushLen = Math.hypot(nx + forwardBias, ny) || 1;
+      const px = (nx + forwardBias) / pushLen;
+      const py = ny / pushLen;
+
+      target.vx += px * SHOVE_IMPULSE;
+      target.vy += py * SHOVE_IMPULSE;
+      target.slipTimer = Math.max(target.slipTimer, SLIP_DURATION);
+      if (target.windup > 0) {
+        target.windup = 0;
+        target.cooldown = Math.max(target.cooldown, 0.55);
+      }
+
+      attacker.vx -= px * SHOVE_RECOIL;
+      attacker.vy -= py * SHOVE_RECOIL * 0.65;
+      attacker.cooldown = SHOVE_COOLDOWN;
+      attacker.shoveHit = true;
+
+      const hitX = attacker.x + nx * attacker.r;
+      const hitY = attacker.y + ny * attacker.r;
+      state.shoveArcs.push({
+        x: hitX,
+        y: hitY,
+        angle: Math.atan2(ny, nx),
+        life: 0.22,
+        maxLife: 0.22,
+        color: attacker.palette.glow,
+      });
+      spawnBurst(state, hitX, hitY, '#fef08a', 14, 90, 280, 3, 7);
+      spawnBurst(state, hitX, hitY, attacker.palette.trim, 8, 60, 190, 2, 5);
+
+      api.hitstop(0.055);
+      api.shake(7.5, 0.18);
+      api.sound('hit');
+    } else {
+      attacker.vx += dirX * 95;
+      attacker.vy += dirY * 95;
+      attacker.cooldown = WHIFF_COOLDOWN;
+      attacker.shoveHit = false;
+      state.shoveArcs.push({
+        x: attacker.x + dirX * (attacker.r + 6),
+        y: attacker.y + dirY * (attacker.r + 6),
+        angle: Math.atan2(dirY, dirX),
+        life: 0.15,
+        maxLife: 0.15,
+        color: '#94a3b8',
+      });
+      api.sound('click');
+    }
+  }
+
+  function updateCpuIntent(state, cpu, p1, dt, api) {
+    const dx = p1.x - cpu.x;
+    const dy = p1.y - cpu.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (cpu.windup > 0) {
+      cpu.windup -= dt;
+      // Gently resist the belt while winding up so the telegraph stays readable.
+      cpu.inputX = cpu.x > state.bumperX + 70 ? -0.55 : 0.1;
+      cpu.inputY = clamp(dy / 45, -0.4, 0.4);
+      if (dist > 0.001) {
+        cpu.facingX = dx / dist;
+        cpu.facingY = dy / dist;
+      }
+      if (cpu.windup <= 0) {
+        executeShove(state, cpu, p1, api);
+      }
+      return;
+    }
+
+    // Desired position: step toward P1 and resist the belt moderately so position fights feel fair.
+    const desiredX = clamp(p1.x - 6, state.bumperX + 52, FINISH_X - 150);
+    const errX = desiredX - cpu.x;
+
+    let ix = 0;
+    if (errX < -14) ix = -0.68;
+    else if (errX > 14) ix = 0.80;
+    else ix = -0.45;
+
+    let iy = 0;
+    if (Math.abs(dy) > 10) {
+      iy = clamp(dy / 30, -1, 1);
+    }
+
+    // Resist harder if close to the jaws.
+    if (cpu.x > FINISH_X - 155) {
+      ix = -0.85;
+    }
+
+    cpu.inputX = clamp(ix, -1, 1);
+    cpu.inputY = clamp(iy, -1, 1);
+
+    if (dist > 0.001) {
+      cpu.facingX = dx / dist;
+      cpu.facingY = dy / dist;
+    }
+
+    if (state.elapsed >= 0.45 && cpu.cooldown <= 0 && dist <= SHOVE_RANGE - 4 && cpu.x < FINISH_X - 72) {
+      cpu.windup = cpu.windupMax;
+      api.sound('click');
+    }
+  }
+
+  function updateHumanIntent(runner, other, api, leftCode, rightCode, upCode, downCode, shoveCode, state) {
+    let ix = 0;
+    let iy = 0;
+    if (api.down(leftCode)) ix -= 1;
+    if (api.down(rightCode)) ix += 1;
+    if (api.down(upCode)) iy -= 1;
+    if (api.down(downCode)) iy += 1;
+
+    const len = Math.hypot(ix, iy);
+    if (len > 1) {
+      ix /= len;
+      iy /= len;
+    }
+    runner.inputX = ix;
+    runner.inputY = iy;
+
+    if (len > 0.1) {
+      runner.facingX = ix;
+      runner.facingY = iy;
+    } else {
+      const dx = other.x - runner.x;
+      const dy = other.y - runner.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 0.001) {
+        runner.facingX = dx / d;
+        runner.facingY = dy / d;
+      }
+    }
+
+    if (api.pressed(shoveCode) && runner.cooldown <= 0) {
+      executeShove(state, runner, other, api);
+    }
+  }
+
+  function clampRunnerToArena(state, runner) {
+    const minX = state.bumperX + runner.r;
+    if (runner.x < minX) {
+      runner.x = minX;
+      if (runner.vx < state.bumperSpeed) runner.vx = state.bumperSpeed * 0.4;
+    }
+
+    const bounds = wallBounds(runner.x);
+    const minY = bounds.top + runner.r;
+    const maxY = bounds.bottom - runner.r;
+    if (runner.y < minY) {
+      runner.y = minY;
+      if (runner.vy < 0) runner.vy = -runner.vy * 0.25;
+      // Funnel wall slope nudges slightly inward along the chute.
+      if (bounds.t > 0 && bounds.t < 1) runner.vx += 18;
+    } else if (runner.y > maxY) {
+      runner.y = maxY;
+      if (runner.vy > 0) runner.vy = -runner.vy * 0.25;
+      if (bounds.t > 0 && bounds.t < 1) runner.vx += 18;
+    }
+  }
+
+  function resolveCircleSeparation(a, b) {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const minDist = a.r + b.r;
+    let dist = Math.hypot(dx, dy);
+    let nx = 1;
+    let ny = 0;
+
+    if (dist > 0.0001) {
+      nx = dx / dist;
+      ny = dy / dist;
+    } else {
+      dist = 0;
+    }
+
+    if (dist < minDist) {
+      const overlap = (minDist - dist) * 0.5;
+      a.x -= nx * overlap;
+      a.y -= ny * overlap;
+      b.x += nx * overlap;
+      b.y += ny * overlap;
+
+      const rvx = b.vx - a.vx;
+      const rvy = b.vy - a.vy;
+      const vn = rvx * nx + rvy * ny;
+      if (vn < 0) {
+        const bounce = -vn * 0.62;
+        a.vx -= nx * bounce;
+        a.vy -= ny * bounce;
+        b.vx += nx * bounce;
+        b.vy += ny * bounce;
+      }
+    }
+  }
+
+  function updateParticles(state, dt) {
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const p = state.particles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        state.particles.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= Math.exp(-5 * dt);
+      p.vy *= Math.exp(-5 * dt);
+    }
+
+    for (let i = state.shoveArcs.length - 1; i >= 0; i--) {
+      const arc = state.shoveArcs[i];
+      arc.life -= dt;
+      if (arc.life <= 0) state.shoveArcs.splice(i, 1);
+    }
+
+    for (const shoe of state.shoes) {
+      shoe.x += shoe.vx * dt;
+      shoe.y += shoe.vy * dt;
+      shoe.z += shoe.vz * dt;
+      shoe.vz -= 640 * dt;
+      shoe.rot += shoe.vrot * dt;
+      if (shoe.z <= 0) {
+        shoe.z = 0;
+        if (Math.abs(shoe.vz) > 45) {
+          shoe.vz = -shoe.vz * 0.52;
+          shoe.vx *= 0.72;
+          shoe.vy *= 0.72;
+          shoe.vrot *= 0.68;
+          spawnBurst(state, shoe.x, shoe.y, '#e2e8f0', 4, 30, 90, 2, 4);
+        } else {
+          shoe.vz = 0;
+          shoe.vx *= Math.exp(-8 * dt);
+          shoe.vy *= Math.exp(-8 * dt);
+          shoe.vrot *= Math.exp(-8 * dt);
+        }
+      }
+    }
+  }
+
+  function crossingTime(runner, dt, elapsed) {
+    const prevEdge = runner.prevX + runner.r;
+    const currEdge = runner.x + runner.r;
+    if (currEdge < FINISH_X) return null;
+    const span = currEdge - prevEdge;
+    const frac = span > 0 ? clamp((FINISH_X - prevEdge) / span, 0, 1) : 0;
+    return elapsed - dt + frac * dt;
+  }
+
+  function update(state, dt, api) {
+    if (api.pressed('KeyP')) {
+      gameMode = gameMode === 'solo' ? '2p' : 'solo';
+      state.modeFlash = 1.1;
+      state.runners[1].windup = 0;
+      api.sound('click');
+    }
+
+    if (state.modeFlash > 0) state.modeFlash = Math.max(0, state.modeFlash - dt);
+    if (state.chompFlash > 0) state.chompFlash = Math.max(0, state.chompFlash - dt);
+
+    updateParticles(state, dt);
+
+    if (state.result) {
+      state.jawOpen = lerp(state.jawOpen, 0, clamp(dt * 24, 0, 1));
+      return;
+    }
+
+    state.elapsed += dt;
+    state.beltOffset = (state.beltOffset + BELT_SPEED * dt) % 48;
+    state.bumperSpeed = 32 + state.elapsed * 1.1;
+    state.bumperX = Math.min(FINISH_X - RUNNER_R + 6, state.bumperX + state.bumperSpeed * dt);
+
+    const [p1, p2] = state.runners;
+    for (const r of state.runners) {
+      r.prevX = r.x;
+      if (r.cooldown > 0) r.cooldown = Math.max(0, r.cooldown - dt);
+      if (r.shoveAnim > 0) r.shoveAnim = Math.max(0, r.shoveAnim - dt);
+      if (r.slipTimer > 0) r.slipTimer = Math.max(0, r.slipTimer - dt);
+    }
+
+    updateHumanIntent(p1, p2, api, 'KeyA', 'KeyD', 'KeyW', 'KeyS', 'KeyF', state);
+
+    if (gameMode === 'solo') {
+      updateCpuIntent(state, p2, p1, dt, api);
+    } else {
+      updateHumanIntent(p2, p1, api, 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', state);
+    }
+
+    for (const r of state.runners) {
+      const controlFactor = r.slipTimer > 0 ? 0.25 : 1;
+      const moveVx = r.inputX * MOVE_SPEED * controlFactor;
+      const moveVy = r.inputY * STRAFE_SPEED * controlFactor;
+      const decay = Math.exp(-7.5 * dt);
+      r.vx *= decay;
+      r.vy *= decay;
+
+      r.x += (BELT_SPEED + moveVx + r.vx) * dt;
+      r.y += (moveVy + r.vy) * dt;
+
+      const activity = Math.abs(r.inputX) + Math.abs(r.inputY) + 0.35;
+      r.stride += dt * 11 * activity;
+      r.stepDustTimer -= dt * activity;
+      if (r.stepDustTimer <= 0 && (r.inputX < -0.2 || r.slipTimer > 0)) {
+        r.stepDustTimer = 0.09;
+        spawnBurst(state, r.x - 10, r.y + 12, r.slipTimer > 0 ? '#fde047' : '#94a3b8', 2, 18, 55, 2, 4);
+      }
+    }
+
+    resolveCircleSeparation(p1, p2);
+    clampRunnerToArena(state, p1);
+    clampRunnerToArena(state, p2);
+    resolveCircleSeparation(p1, p2);
+    clampRunnerToArena(state, p1);
+    clampRunnerToArena(state, p2);
+
+    const leadX = Math.max(p1.x, p2.x);
+    const threat = clamp((leadX - 540) / (FINISH_X - 540), 0, 1);
+    const chompPulse = Math.sin(state.elapsed * 9) * 0.06;
+    state.jawOpen = clamp(0.76 + threat * 0.36 + chompPulse, 0.65, 1.12);
+
+    const t1 = crossingTime(p1, dt, state.elapsed);
+    const t2 = crossingTime(p2, dt, state.elapsed);
+
+    if (t1 !== null || t2 !== null) {
+      let winner = 0;
+      let reason = '';
+      if (t1 !== null && t2 !== null) {
+        const diff = Math.abs(t1 - t2);
+        if (diff <= TIE_EPSILON) {
+          winner = 0;
+          reason = 'True simultaneous crossing — double chomp!';
+          p1.alive = false;
+          p2.alive = false;
+          spawnShoes(state, p1);
+          spawnShoes(state, p2);
+        } else if (t1 < t2) {
+          winner = 2;
+          reason = `P1 crossed first by ${(diff * 1000).toFixed(0)} ms!`;
+          p1.alive = false;
+          spawnShoes(state, p1);
+        } else {
+          winner = 1;
+          const p2Name = gameMode === 'solo' ? 'CPU' : 'P2';
+          reason = `${p2Name} crossed first by ${(diff * 1000).toFixed(0)} ms!`;
+          p2.alive = false;
+          spawnShoes(state, p2);
+        }
+      } else if (t1 !== null) {
+        winner = 2;
+        reason = 'P1 crossed the jaws first!';
+        p1.alive = false;
+        spawnShoes(state, p1);
+      } else {
+        winner = 1;
+        const p2Name = gameMode === 'solo' ? 'CPU' : 'P2';
+        reason = `${p2Name} crossed the jaws first!`;
+        p2.alive = false;
+        spawnShoes(state, p2);
+      }
+
+      state.result = {
+        winner,
+        reason,
+        roundTime: Math.min(t1 ?? Infinity, t2 ?? Infinity),
+      };
+      state.chompFlash = 0.45;
+      state.jawOpen = 0;
+      spawnBurst(state, FINISH_X, CENTER_Y, '#ef4444', 24, 100, 340, 4, 9);
+      spawnBurst(state, FINISH_X, CENTER_Y, '#ffffff', 16, 80, 260, 3, 7);
+
+      api.hitstop(0.09);
+      api.shake(11, 0.28);
+      api.sound('hit');
+      api.sound(winner === 1 ? 'score' : 'fail');
+    }
+  }
+
+  function drawArena(state, ctx) {
+    ctx.fillStyle = '#0e1420';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle industrial grid outside the chute.
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
+    ctx.lineWidth = 1;
+    for (let x = 0; x < W; x += 48) {
+      ctx.beginPath();
+      ctx.moveTo(x, BELT_TOP);
+      ctx.lineTo(x, BELT_BOTTOM);
+      ctx.stroke();
+    }
+    for (let y = BELT_TOP; y <= BELT_BOTTOM; y += 48) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+
+    // Clip to funnel conveyor polygon.
+    const tl = wallBounds(BELT_LEFT);
+    const tm = wallBounds(FUNNEL_START_X);
+    const tr = wallBounds(FUNNEL_END_X);
+    const tf = wallBounds(FINISH_X + 20);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(BELT_LEFT, tl.top);
+    ctx.lineTo(FUNNEL_START_X, tm.top);
+    ctx.lineTo(FUNNEL_END_X, tr.top);
+    ctx.lineTo(FINISH_X + 20, tf.top);
+    ctx.lineTo(FINISH_X + 20, tf.bottom);
+    ctx.lineTo(FUNNEL_END_X, tr.bottom);
+    ctx.lineTo(FUNNEL_START_X, tm.bottom);
+    ctx.lineTo(BELT_LEFT, tl.bottom);
+    ctx.closePath();
+
+    ctx.fillStyle = '#1e293b';
+    ctx.fill();
+    ctx.clip();
+
+    // Moving belt ribs and chevrons.
+    for (let x = BELT_LEFT - 48 + state.beltOffset; x < FINISH_X + 48; x += 48) {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+      ctx.fillRect(x, BELT_TOP, 8, BELT_BOTTOM - BELT_TOP);
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+      ctx.lineWidth = 3;
+      for (let cy = CENTER_Y - 120; cy <= CENTER_Y + 120; cy += 60) {
+        ctx.beginPath();
+        ctx.moveTo(x + 14, cy - 11);
+        ctx.lineTo(x + 26, cy);
+        ctx.lineTo(x + 14, cy + 11);
+        ctx.stroke();
+      }
+    }
+
+    // Danger red tint approaching the jaws.
+    const dangerGrad = ctx.createLinearGradient(FINISH_X - 180, 0, FINISH_X, 0);
+    dangerGrad.addColorStop(0, 'rgba(239, 68, 68, 0)');
+    dangerGrad.addColorStop(1, 'rgba(239, 68, 68, 0.34)');
+    ctx.fillStyle = dangerGrad;
+    ctx.fillRect(FINISH_X - 180, BELT_TOP, 180, BELT_BOTTOM - BELT_TOP);
+
+    // Checkered finish stripe right at FINISH_X.
+    const sq = 12;
+    for (let row = 0; row * sq < tf.bottom - tf.top + sq; row++) {
+      for (let col = 0; col < 2; col++) {
+        ctx.fillStyle = (row + col) % 2 === 0 ? '#f8fafc' : '#0f172a';
+        ctx.fillRect(FINISH_X - sq + col * sq, tf.top + row * sq, sq, sq);
+      }
+    }
+
+    // Belt floor label before finish.
+    ctx.save();
+    ctx.translate(FINISH_X - 30, CENTER_Y);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = 'rgba(254, 202, 202, 0.56)';
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('CROSS = CHOMP', 0, 0);
+    ctx.restore();
+
+    ctx.restore();
+
+    // Funnel guide rails.
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(BELT_LEFT, tl.top);
+    ctx.lineTo(FUNNEL_START_X, tm.top);
+    ctx.lineTo(FUNNEL_END_X, tr.top);
+    ctx.lineTo(FINISH_X + 14, tf.top);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(BELT_LEFT, tl.bottom);
+    ctx.lineTo(FUNNEL_START_X, tm.bottom);
+    ctx.lineTo(FUNNEL_END_X, tr.bottom);
+    ctx.lineTo(FINISH_X + 14, tf.bottom);
+    ctx.stroke();
+
+    // Inner rail highlight.
+    ctx.strokeStyle = '#fef3c7';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(BELT_LEFT, tl.top + 1);
+    ctx.lineTo(FUNNEL_START_X, tm.top + 1);
+    ctx.lineTo(FUNNEL_END_X, tr.top + 1);
+    ctx.lineTo(FINISH_X + 14, tf.top + 1);
+    ctx.moveTo(BELT_LEFT, tl.bottom - 1);
+    ctx.lineTo(FUNNEL_START_X, tm.bottom - 1);
+    ctx.lineTo(FUNNEL_END_X, tr.bottom - 1);
+    ctx.lineTo(FINISH_X + 14, tf.bottom - 1);
+    ctx.stroke();
+  }
+
+  function drawBumper(state, ctx) {
+    const bx = state.bumperX;
+    const bTop = wallBounds(bx).top + 2;
+    const bBot = wallBounds(bx).bottom - 2;
+    const barW = 18;
+
+    // Hydraulic pistons behind the bumper.
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(0, CENTER_Y - 46, bx - barW, 14);
+    ctx.fillRect(0, CENTER_Y + 32, bx - barW, 14);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(0, CENTER_Y - 43, bx - barW, 4);
+    ctx.fillRect(0, CENTER_Y + 35, bx - barW, 4);
+
+    // Hazard-striped bumper bar.
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(bx - barW, bTop, barW, bBot - bTop, 5);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fill();
+    ctx.clip();
+
+    ctx.fillStyle = '#18181b';
+    for (let y = bTop - 24; y < bBot + 24; y += 22) {
+      ctx.beginPath();
+      ctx.moveTo(bx - barW - 4, y);
+      ctx.lineTo(bx + 4, y + 14);
+      ctx.lineTo(bx + 4, y + 24);
+      ctx.lineTo(bx - barW - 4, y + 10);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(bx - barW, bTop, barW, bBot - bTop, 5);
+    ctx.stroke();
+
+    // Blinking amber beacon on the bumper.
+    const pulse = 0.55 + 0.45 * Math.sin(state.elapsed * 10);
+    ctx.fillStyle = `rgba(239, 68, 68, ${pulse})`;
+    ctx.beginPath();
+    ctx.arc(bx - barW / 2, CENTER_Y, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawJaws(state, ctx) {
+    const gap = state.jawOpen * 62;
+    const hingeX = 935;
+    const mouthX = FINISH_X + 4;
+    const jawLen = hingeX - mouthX;
+
+    // Dark gullet behind the jaws.
+    ctx.fillStyle = '#09090b';
+    ctx.fillRect(mouthX, CENTER_Y - 96, 145, 192);
+    const gulletGrad = ctx.createRadialGradient(mouthX + 55, CENTER_Y, 10, mouthX + 55, CENTER_Y, 95);
+    gulletGrad.addColorStop(0, '#7f1d1d');
+    gulletGrad.addColorStop(1, '#09090b');
+    ctx.fillStyle = gulletGrad;
+    ctx.fillRect(mouthX, CENTER_Y - 82, 130, 164);
+
+    // Draw upper (-1) and lower (+1) checkered jaws.
+    for (const dir of [-1, 1]) {
+      ctx.save();
+      const yEdge = CENTER_Y + dir * gap;
+      const outerY = CENTER_Y + dir * (gap + 72);
+
+      // Jaw armored casing.
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.moveTo(mouthX - 4, yEdge);
+      ctx.lineTo(mouthX + 18, outerY);
+      ctx.lineTo(hingeX, outerY);
+      ctx.lineTo(hingeX, CENTER_Y + dir * (gap * 0.45));
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = '#fca5a5';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // Checkered jaw face strip.
+      const toothCount = 7;
+      const toothW = jawLen / toothCount;
+      for (let i = 0; i < toothCount; i++) {
+        const tx = mouthX + i * toothW;
+        const tBaseY = lerp(yEdge, CENTER_Y + dir * (gap * 0.45), i / toothCount);
+        const tNextY = lerp(yEdge, CENTER_Y + dir * (gap * 0.45), (i + 1) / toothCount);
+
+        // Checkered square on lip.
+        ctx.fillStyle = (i + (dir > 0 ? 1 : 0)) % 2 === 0 ? '#f8fafc' : '#18181b';
+        ctx.beginPath();
+        ctx.moveTo(tx, tBaseY);
+        ctx.lineTo(tx + toothW, tNextY);
+        ctx.lineTo(tx + toothW, tNextY + dir * 16);
+        ctx.lineTo(tx, tBaseY + dir * 16);
+        ctx.closePath();
+        ctx.fill();
+
+        // Sharp checkered tooth pointing into the mouth.
+        const tipX = tx + toothW * 0.5;
+        const tipY = (tBaseY + tNextY) * 0.5 - dir * 19;
+        ctx.fillStyle = i % 2 === 0 ? '#ffffff' : '#1e293b';
+        ctx.beginPath();
+        ctx.moveTo(tx + 1, tBaseY);
+        ctx.lineTo(tipX, tipY);
+        ctx.lineTo(tx + toothW - 1, tNextY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+
+      // Angry glowing jaw eye.
+      const eyeX = mouthX + 62;
+      const eyeY = CENTER_Y + dir * (gap + 34);
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(eyeX, eyeY, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#991b1b';
+      ctx.beginPath();
+      ctx.arc(eyeX - 3, eyeY - dir * 1, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    // Hinge plate on right edge.
+    ctx.fillStyle = '#334155';
+    ctx.beginPath();
+    ctx.arc(hingeX - 6, CENTER_Y, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+
+  function drawRunner(state, ctx, r) {
+    if (!r.alive) return;
+
+    const p = r.palette;
+    const isP2Cpu = r.id === 2 && gameMode === 'solo';
+    const label = r.id === 1 ? 'P1' : isP2Cpu ? 'CPU' : 'P2';
+
+    // Ground shadow.
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(r.x + 2, r.y + 6, r.r * 0.95, r.r * 0.72, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // CPU windup telegraph ring.
+    if (r.windup > 0) {
+      const progress = 1 - r.windup / r.windupMax;
+      ctx.save();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.r + 12, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.75)';
+      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, SHOVE_RANGE * 0.55, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Animated shoes peeking from beneath runner.
+    const stepA = Math.sin(r.stride) * 7;
+    const stepB = Math.sin(r.stride + Math.PI) * 7;
+    for (const [offsetY, step] of [[-10, stepA], [10, stepB]]) {
+      ctx.fillStyle = p.shoe;
+      ctx.beginPath();
+      ctx.ellipse(r.x + step, r.y + offsetY + 6, 9, 5.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = p.sole;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    // Body circle with slip flash.
+    const slipBlink = r.slipTimer > 0 && Math.floor(r.slipTimer * 24) % 2 === 0;
+    ctx.fillStyle = slipBlink ? '#fde047' : p.body;
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = r.windup > 0 ? '#facc15' : p.trim;
+    ctx.stroke();
+
+    // Shove glove extension or windup pullback.
+    let gloveDist = 14;
+    let gloveAngle = Math.atan2(r.facingY, r.facingX);
+    let gloveRadius = 8;
+    if (r.shoveAnim > 0) {
+      const t = r.shoveAnim / 0.20;
+      gloveDist = 18 + Math.sin(t * Math.PI) * 24;
+      gloveAngle = Math.atan2(r.shoveDirY, r.shoveDirX);
+      gloveRadius = 11 + t * 3;
+    } else if (r.windup > 0) {
+      gloveDist = -8;
+      gloveRadius = 11;
+    }
+    const gx = r.x + Math.cos(gloveAngle) * gloveDist;
+    const gy = r.y + Math.sin(gloveAngle) * gloveDist;
+    ctx.fillStyle = r.windup > 0 ? '#fde047' : p.trim;
+    ctx.beginPath();
+    ctx.arc(gx, gy, gloveRadius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Head / visor pointing toward facing direction.
+    const fx = Math.cos(gloveAngle);
+    const fy = Math.sin(gloveAngle);
+    ctx.fillStyle = p.head;
+    ctx.beginPath();
+    ctx.arc(r.x + fx * 3, r.y + fy * 3, 10, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Eyes.
+    const perpX = -fy;
+    const perpY = fx;
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(r.x + fx * 7 + perpX * 4, r.y + fy * 7 + perpY * 4, 2.2, 0, Math.PI * 2);
+    ctx.arc(r.x + fx * 7 - perpX * 4, r.y + fy * 7 - perpY * 4, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cooldown ring under tag.
+    if (r.cooldown > 0) {
+      const frac = 1 - clamp(r.cooldown / SHOVE_COOLDOWN, 0, 1);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
+      ctx.fillRect(r.x - 16, r.y + r.r + 5, 32, 4);
+      ctx.fillStyle = p.trim;
+      ctx.fillRect(r.x - 16, r.y + r.r + 5, 32 * frac, 4);
+    }
+
+    // Floating player tag or windup alert.
+    ctx.font = '800 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    if (r.windup > 0) {
+      ctx.fillStyle = '#facc15';
+      ctx.fillText('! SHOVE !', r.x, r.y - r.r - 12);
+    } else {
+      ctx.fillStyle = p.trim;
+      ctx.fillText(label, r.x, r.y - r.r - 9);
+    }
+  }
+
+  function drawShoesAndParticles(state, ctx) {
+    for (const arc of state.shoveArcs) {
+      const alpha = arc.life / arc.maxLife;
+      ctx.save();
+      ctx.translate(arc.x, arc.y);
+      ctx.rotate(arc.angle);
+      ctx.strokeStyle = arc.color;
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = 6 * alpha + 1;
+      ctx.beginPath();
+      ctx.arc(0, 0, 24 + (1 - alpha) * 18, -0.85, 0.85);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const p of state.particles) {
+      ctx.save();
+      ctx.globalAlpha = clamp(p.life / p.maxLife, 0, 1);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    for (const s of state.shoes) {
+      // Shadow on belt.
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.beginPath();
+      ctx.ellipse(s.x, s.y + 4, 11, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Bouncing shoe above shadow.
+      ctx.save();
+      ctx.translate(s.x, s.y - s.z);
+      ctx.rotate(s.rot);
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      ctx.roundRect(-11, -6, 22, 11, 4);
+      ctx.fill();
+      ctx.fillStyle = s.sole;
+      ctx.fillRect(-11, 2, 22, 4);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-3, -4, 7, 3);
+      ctx.restore();
+    }
+  }
+
+  function drawHud(state, ctx) {
+    // Top HUD bar.
+    ctx.fillStyle = '#090d16';
+    ctx.fillRect(0, 0, W, BELT_TOP);
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, BELT_TOP);
+    ctx.lineTo(W, BELT_TOP);
+    ctx.stroke();
+
+    // P1 panel.
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = '800 15px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('P1', 20, 26);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '600 13px system-ui, sans-serif';
+    ctx.fillText('WASD move · F shove', 48, 26);
+    ctx.fillStyle = '#64748b';
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.fillText('Hold A to resist belt', 20, 46);
+
+    // Center title, mode, timer.
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '900 18px system-ui, sans-serif';
+    ctx.fillText('FINISH SECOND', W / 2, 24);
+
+    const modeText = gameMode === 'solo' ? 'MODE: SOLO vs CPU  (P for 2P)' : 'MODE: 2P LOCAL  (P for Solo)';
+    ctx.fillStyle = state.modeFlash > 0 ? '#fde047' : '#94a3b8';
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.fillText(`${modeText}  ·  ${state.elapsed.toFixed(1)}s`, W / 2, 46);
+
+    // P2 / CPU panel.
+    ctx.textAlign = 'right';
+    const isSolo = gameMode === 'solo';
+    ctx.fillStyle = '#fb7185';
+    ctx.font = '800 15px system-ui, sans-serif';
+    ctx.fillText(isSolo ? 'CPU' : 'P2', W - 20, 26);
+    ctx.fillStyle = isSolo ? '#94a3b8' : '#cbd5e1';
+    ctx.font = '600 13px system-ui, sans-serif';
+    ctx.fillText(isSolo ? 'Telegraphs shoves (P = 2P)' : 'Arrows move · Enter shove', W - 58, 26);
+    ctx.fillStyle = '#64748b';
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.fillText(isSolo ? 'Press P for human P2' : 'Hold Left to resist belt', W - 20, 46);
+
+    // Bottom footer strip.
+    ctx.fillStyle = '#090d16';
+    ctx.fillRect(0, BELT_BOTTOM, W, H - BELT_BOTTOM);
+    ctx.strokeStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.moveTo(0, BELT_BOTTOM);
+    ctx.lineTo(W, BELT_BOTTOM);
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '600 13px system-ui, sans-serif';
+    ctx.fillText('CROSSING FIRST LOSES — Shove your rival into the checkered jaws!  |  P: Switch Mode  |  R: Restart', W / 2, BELT_BOTTOM + 25);
+  }
+
+  function drawResultOverlay(state, ctx) {
+    if (!state.result) return;
+
+    const { winner, reason, roundTime } = state.result;
+    let headline = 'DRAW!';
+    let accent = '#facc15';
+    if (winner === 1) {
+      headline = 'P1 WINS!';
+      accent = '#38bdf8';
+    } else if (winner === 2) {
+      headline = gameMode === 'solo' ? 'CPU WINS!' : 'P2 WINS!';
+      accent = '#fb7185';
+    }
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(9, 13, 22, 0.80)';
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(W / 2 - 220, CENTER_Y - 82, 440, 152, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = accent;
+    ctx.font = '900 38px system-ui, sans-serif';
+    ctx.fillText(headline, W / 2, CENTER_Y - 28);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '600 16px system-ui, sans-serif';
+    ctx.fillText(reason, W / 2, CENTER_Y + 6);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '600 13px system-ui, sans-serif';
+    ctx.fillText(`Round time: ${roundTime.toFixed(2)}s  ·  Press R to restart · P to switch mode`, W / 2, CENTER_Y + 42);
+    ctx.restore();
+  }
+
+  function draw(state, ctx) {
+    drawArena(state, ctx);
+    drawBumper(state, ctx);
+    drawJaws(state, ctx);
+
+    for (const r of state.runners) {
+      drawRunner(state, ctx, r);
+    }
+    drawShoesAndParticles(state, ctx);
+
+    if (state.chompFlash > 0) {
+      ctx.fillStyle = `rgba(239, 68, 68, ${state.chompFlash * 0.45})`;
+      ctx.fillRect(0, BELT_TOP, W, BELT_BOTTOM - BELT_TOP);
+    }
+
+    drawHud(state, ctx);
+    drawResultOverlay(state, ctx);
+  }
+
+  createGame({
+    canvas: document.querySelector('canvas'),
+    width: W,
+    height: H,
+    start,
+    update,
+    draw,
+  });
+</script>
+</html>

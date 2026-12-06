@@ -1,0 +1,2366 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>House Below the Waterline</title>
+<style>
+  :root {
+    --bg: #081016;
+    --panel: rgba(10, 19, 27, 0.78);
+    --border: rgba(151, 199, 214, 0.24);
+    --text: #e6eff2;
+    --muted: #93aab4;
+    --cyan: #57e6ff;
+    --amber: #f3b155;
+    --emerald: #5ee69c;
+    --danger: #ff6e4d;
+  }
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: crosshair;
+  }
+  #hud {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 16px 20px;
+  }
+  .top-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 14px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(8px);
+    border-radius: 10px;
+    padding: 11px 14px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  }
+  .title {
+    font-size: 13px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--amber);
+    font-weight: 700;
+    margin-bottom: 6px;
+  }
+  .basins {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .basin-pill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 6px;
+    padding: 4px 8px;
+  }
+  .pips {
+    display: inline-flex;
+    gap: 3px;
+  }
+  .pip {
+    width: 9px;
+    height: 12px;
+    border-radius: 2px;
+    border: 1px solid rgba(151, 199, 214, 0.45);
+    background: rgba(15, 28, 38, 0.8);
+    transition: background 0.2s, box-shadow 0.2s;
+  }
+  .pip.filled {
+    background: var(--cyan);
+    border-color: #b7f7ff;
+    box-shadow: 0 0 8px rgba(87, 230, 255, 0.65);
+  }
+  .pip.proj-add {
+    background: rgba(87, 230, 255, 0.35);
+    border-color: var(--cyan);
+  }
+  .pip.proj-sub {
+    background: rgba(243, 177, 85, 0.28);
+    border-color: var(--amber);
+  }
+  .supply-tag {
+    font-size: 11px;
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    padding-left: 4px;
+  }
+  .status-line {
+    margin-top: 7px;
+    font-size: 12px;
+    color: var(--muted);
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .status-line b {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .seals {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+  }
+  .seal-row {
+    display: flex;
+    gap: 7px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .seal {
+    font-size: 11px;
+    padding: 4px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--muted);
+  }
+  .seal.got {
+    border-color: rgba(94, 230, 156, 0.6);
+    background: rgba(94, 230, 156, 0.14);
+    color: var(--emerald);
+  }
+  .objective {
+    font-size: 12px;
+    color: #d6e9ef;
+    max-width: 340px;
+    text-align: right;
+  }
+  #crosshair {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    width: 8px;
+    height: 8px;
+    margin: -4px 0 0 -4px;
+    border-radius: 50%;
+    border: 1.5px solid rgba(230, 239, 242, 0.72);
+    background: rgba(87, 230, 255, 0.18);
+    transition: transform 0.12s, border-color 0.12s, background 0.12s;
+  }
+  #crosshair.active {
+    transform: scale(1.45);
+    border-color: var(--amber);
+    background: rgba(243, 177, 85, 0.45);
+  }
+  #prompt-box {
+    position: fixed;
+    left: 50%;
+    top: calc(50% + 24px);
+    transform: translateX(-50%);
+    min-width: 260px;
+    max-width: 520px;
+    text-align: center;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  #prompt-box.visible {
+    opacity: 1;
+  }
+  .prompt-action {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .key-cap {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid rgba(243, 177, 85, 0.65);
+    background: rgba(243, 177, 85, 0.18);
+    color: var(--amber);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 12px;
+    margin-right: 6px;
+  }
+  .prompt-preview {
+    margin-top: 5px;
+    font-size: 12px;
+    color: var(--cyan);
+    line-height: 1.38;
+  }
+  .prompt-preview .warn {
+    color: var(--danger);
+  }
+  .prompt-preview .good {
+    color: var(--emerald);
+  }
+  .bottom-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 12px;
+  }
+  .controls-hint {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .controls-hint kbd {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11px;
+    padding: 2px 5px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: var(--text);
+  }
+  #lock-banner {
+    font-size: 12px;
+    color: var(--amber);
+    transition: opacity 0.25s;
+  }
+  #lock-banner.hidden {
+    opacity: 0;
+  }
+  #toast {
+    position: fixed;
+    left: 50%;
+    top: 86px;
+    transform: translateX(-50%);
+    padding: 8px 14px;
+    font-size: 13px;
+    color: var(--text);
+    opacity: 0;
+    transition: opacity 0.22s;
+    pointer-events: none;
+  }
+  #toast.visible {
+    opacity: 1;
+  }
+  #end-screen {
+    position: fixed;
+    inset: 0;
+    background: rgba(6, 12, 18, 0.78);
+    backdrop-filter: blur(8px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    z-index: 20;
+  }
+  #end-screen.open {
+    display: flex;
+  }
+  .end-card {
+    max-width: 520px;
+    width: 100%;
+    background: rgba(12, 22, 31, 0.94);
+    border: 1px solid rgba(151, 199, 214, 0.35);
+    border-radius: 14px;
+    padding: 24px 26px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  }
+  .end-card h2 {
+    margin: 0 0 8px;
+    font-size: 20px;
+    color: var(--emerald);
+  }
+  .end-card p {
+    margin: 0 0 14px;
+    font-size: 14px;
+    line-height: 1.5;
+    color: #cfe0e6;
+  }
+  .end-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+  .end-stat {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 8px;
+    padding: 9px 11px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .end-stat b {
+    display: block;
+    margin-top: 2px;
+    font-size: 14px;
+    color: var(--text);
+  }
+  .end-footer {
+    font-size: 13px;
+    color: var(--amber);
+  }
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="House Below the Waterline 3D Floodworks"></canvas>
+
+<div id="hud">
+  <div class="top-row">
+    <div class="card">
+      <div class="title">House Below the Waterline · Floodworks</div>
+      <div class="basins">
+        <div class="basin-pill">
+          <span>West</span>
+          <span class="pips" id="pips-W"></span>
+        </div>
+        <div class="basin-pill">
+          <span>East</span>
+          <span class="pips" id="pips-E"></span>
+        </div>
+        <div class="basin-pill">
+          <span>Gallery</span>
+          <span class="pips" id="pips-G"></span>
+        </div>
+        <span class="supply-tag" id="supply-tag">Supply: 2 / 2</span>
+      </div>
+      <div class="status-line" id="status-line"></div>
+    </div>
+
+    <div class="card seals">
+      <div class="seal-row">
+        <span class="seal" id="seal-gallery">Gallery Seal</span>
+        <span class="seal" id="seal-bell">Bell-Vault Seal</span>
+        <span class="seal" id="seal-archive">Archive Seal</span>
+      </div>
+      <div class="objective" id="objective-text">
+        Operate a sluice wheel [E] to route both units west (Ferry) or east (Footbridge) to reach the Gallery.
+      </div>
+    </div>
+  </div>
+
+  <div class="bottom-row">
+    <div class="card controls-hint">
+      <kbd>WASD / Arrows</kbd> Move · <kbd>Mouse</kbd> Look (Click or Drag) · <kbd>E</kbd> Valve / Pump / Inspect · <kbd>R</kbd> Restart
+    </div>
+    <div class="card" id="lock-banner">Click scene to lock mouse look (or drag)</div>
+  </div>
+</div>
+
+<div id="crosshair"></div>
+<div class="card" id="prompt-box">
+  <div class="prompt-action" id="prompt-action"></div>
+  <div class="prompt-preview" id="prompt-preview"></div>
+</div>
+<div class="card" id="toast"></div>
+
+<div id="end-screen">
+  <div class="end-card">
+    <h2 id="end-title">Floodworks Extraction Complete</h2>
+    <p id="end-summary"></p>
+    <div class="end-grid" id="end-grid"></div>
+    <div class="end-footer">Press <b>R</b> to restart and test the other route or decision.</div>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+
+// ============================================================================
+// CONSTANTS & DISCRETE WATER THRESHOLDS
+// ============================================================================
+const TOTAL_WATER = 2;
+const UPPER_Y = 4.20;
+const EYE_HEIGHT = 1.65;
+const PLAYER_RADIUS = 0.34;
+const WALK_SPEED = 5.4;
+const MAX_STEP_UP = 0.55;
+
+// Discrete water surface elevations (meters) per integer unit {0, 1, 2}
+const WEST_WATER_Y = [-0.08, 1.24, 3.92];
+const EAST_WATER_Y = [-0.08, 1.24, 3.92];
+const GALLERY_WATER_Y = [-0.08, 1.45, 3.35];
+
+// ============================================================================
+// PROCEDURAL WEB AUDIO ENGINE
+// ============================================================================
+class FloodAudio {
+  constructor() {
+    this.ctx = null;
+    this.master = null;
+    this.noiseBuf = null;
+    this.ambientStarted = false;
+    this.stepAccum = 0;
+    this.dripTimer = 2.0;
+  }
+
+  ensure() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      return true;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    try {
+      this.ctx = new AC();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = 0.36;
+      this.master.connect(this.ctx.destination);
+
+      const len = this.ctx.sampleRate * 2;
+      this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = this.noiseBuf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.04 * white) / 1.04;
+        data[i] = last * 2.8;
+      }
+      this.startAmbient();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  startAmbient() {
+    if (!this.ctx || this.ambientStarted) return;
+    this.ambientStarted = true;
+    const now = this.ctx.currentTime;
+
+    const drone = this.ctx.createOscillator();
+    drone.type = 'sine';
+    drone.frequency.value = 54;
+    const droneGain = this.ctx.createGain();
+    droneGain.gain.value = 0.045;
+    drone.connect(droneGain).connect(this.master);
+    drone.start(now);
+
+    const wash = this.ctx.createBufferSource();
+    wash.buffer = this.noiseBuf;
+    wash.loop = true;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 260;
+    const washGain = this.ctx.createGain();
+    washGain.gain.value = 0.07;
+    wash.connect(filter).connect(washGain).connect(this.master);
+    wash.start(now);
+  }
+
+  tickAmbient(dt, moving, surface) {
+    if (!this.ctx) return;
+    this.dripTimer -= dt;
+    if (this.dripTimer <= 0) {
+      this.dripTimer = 2.4 + Math.random() * 4.2;
+      this.playDrip();
+    }
+    if (moving) {
+      this.stepAccum += dt;
+      if (this.stepAccum >= 0.42) {
+        this.stepAccum = 0;
+        this.playStep(surface);
+      }
+    } else {
+      this.stepAccum = 0.3;
+    }
+  }
+
+  playDrip() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    const f = 760 + Math.random() * 680;
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(f, t);
+    osc.frequency.exponentialRampToValueAtTime(f * 1.38, t + 0.07);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.045, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+    osc.connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.18);
+  }
+
+  playStep(surface) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    const pitch = surface === 'bridge' ? 210 : surface === 'ferry' ? 145 : 96;
+    osc.type = surface === 'bridge' ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(pitch + (Math.random() - 0.5) * 14, t);
+    osc.frequency.exponentialRampToValueAtTime(pitch * 0.48, t + 0.07);
+    g.gain.setValueAtTime(0.08, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+    osc.connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.09);
+  }
+
+  playValve(isPump = false) {
+    if (!this.ensure()) return;
+    const t = this.ctx.currentTime;
+    for (let i = 0; i < 4; i++) {
+      const st = t + i * 0.065;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = isPump ? 'sawtooth' : 'triangle';
+      const base = isPump ? 140 : 320 - i * 25;
+      osc.frequency.setValueAtTime(base, st);
+      osc.frequency.exponentialRampToValueAtTime(base * 0.55, st + 0.05);
+      g.gain.setValueAtTime(0.16, st);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.06);
+      osc.connect(g).connect(this.master);
+      osc.start(st);
+      osc.stop(st + 0.07);
+    }
+  }
+
+  playWaterRush(rising) {
+    if (!this.ensure() || !this.noiseBuf) return;
+    const t = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.4;
+    bp.frequency.setValueAtTime(rising ? 220 : 560, t);
+    bp.frequency.exponentialRampToValueAtTime(rising ? 640 : 190, t + 1.25);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.28, t + 0.14);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 1.35);
+    src.connect(bp).connect(g).connect(this.master);
+    src.start(t);
+    src.stop(t + 1.4);
+  }
+
+  playSubmerge() {
+    if (!this.ensure()) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(240, t);
+    osc.frequency.exponentialRampToValueAtTime(72, t + 0.55);
+    g.gain.setValueAtTime(0.22, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.58);
+    osc.connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.6);
+  }
+
+  playMechanism(kind) {
+    if (!this.ensure()) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    if (kind === 'ferry') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(110, t);
+      osc.frequency.linearRampToValueAtTime(155, t + 0.45);
+      g.gain.setValueAtTime(0.18, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.52);
+    } else {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(92, t);
+      osc.frequency.exponentialRampToValueAtTime(48, t + 0.35);
+      g.gain.setValueAtTime(0.14, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+    }
+    osc.connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.55);
+  }
+
+  playChime(tier = 1) {
+    if (!this.ensure()) return;
+    const t = this.ctx.currentTime;
+    const notes = tier >= 2 ? [523.25, 659.25, 783.99, 1046.5] : [440, 554.37, 659.25];
+    notes.forEach((freq, idx) => {
+      const st = t + idx * 0.085;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, st);
+      g.gain.setValueAtTime(0.001, st);
+      g.gain.linearRampToValueAtTime(0.16, st + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0008, st + 0.55);
+      osc.connect(g).connect(this.master);
+      osc.start(st);
+      osc.stop(st + 0.6);
+    });
+  }
+}
+
+const audio = new FloodAudio();
+
+// ============================================================================
+// SIMULATION STATE & CONSERVED TRANSFER LOGIC
+// ============================================================================
+function createInitialState() {
+  return {
+    W: 1,
+    E: 1,
+    G: 0,
+    firstRoute: null, // 'west' | 'east' recorded when reaching the Gallery
+    reclaimedAtGallery: false,
+    gallerySeal: false,
+    bellSeal: false,
+    archiveSeal: false,
+    transfers: 0,
+    completed: null, // { exit: 'shortcut' | 'upper', firstRoute, seals }
+    ferryAtNorth: false,
+    ferryTransit: 0, // 0 = South Dock, 1 = North Dock
+    ferryRiding: false,
+    ferryArmed: true,
+    player: {
+      x: -0.70,
+      y: UPPER_Y,
+      z: 11.15,
+      vy: 0,
+      yaw: 0.08,
+      pitch: -0.15,
+      grounded: true,
+      surface: 'stone',
+    },
+    anim: {
+      westY: WEST_WATER_Y[1],
+      eastY: EAST_WATER_Y[1],
+      galleryY: GALLERY_WATER_Y[0],
+      ferryY: 1.35,
+      bridgeAngle: 0.82, // radians tilted up (~47 deg)
+      counterweightY: 0.65,
+      bellGateLift: 0,
+      upperGateLift: 0,
+      archiveGrilleLift: 0,
+      shortcutBarLift: 0,
+      wheelSpin: {},
+      pipePulse: 0,
+      time: 0,
+    },
+  };
+}
+
+let state = createInitialState();
+
+function assertConservation() {
+  const sum = state.W + state.E + state.G;
+  if (sum !== TOTAL_WATER) {
+    throw new Error(`Water conservation violated: W=${state.W}, E=${state.E}, G=${state.G} (sum=${sum})`);
+  }
+}
+
+function previewTransfer(from, to) {
+  if (state[from] <= 0 || state[to] >= 2) return null;
+  const next = { W: state.W, E: state.E, G: state.G };
+  next[from] -= 1;
+  next[to] += 1;
+  return next;
+}
+
+function describeWaterState(s) {
+  const ferryUp = s.W === 2;
+  const archiveFlooded = s.W === 2;
+  const archiveDeepDry = s.W === 0;
+  const bridgeDown = s.E === 2;
+  const shortcutFlooded = s.E === 2;
+  const shortcutDry = s.E === 0;
+  const splitIdle = s.W < 2 && s.E < 2;
+  return {
+    ferryUp,
+    archiveFlooded,
+    archiveDeepDry,
+    bridgeDown,
+    shortcutFlooded,
+    shortcutDry,
+    splitIdle,
+    bellOpen: s.G >= 1,
+    upperOpen: s.G === 2,
+  };
+}
+
+function applyTransfer(from, to, sourceKind = 'valve') {
+  const next = previewTransfer(from, to);
+  if (!next) {
+    showToast(`${from.toUpperCase()} is empty or ${to.toUpperCase()} is already full.`);
+    return false;
+  }
+  const prevDesc = describeWaterState(state);
+  state.W = next.W;
+  state.E = next.E;
+  state.G = next.G;
+  assertConservation();
+  state.transfers += 1;
+  if (to === 'G' && state.player.z < -6.5 && state.player.y > 3.5) {
+    state.reclaimedAtGallery = true;
+  }
+  const newDesc = describeWaterState(state);
+
+  state.anim.pipePulse = 1.0;
+  audio.playValve(sourceKind === 'pump');
+  audio.playWaterRush(true);
+
+  if ((!prevDesc.archiveFlooded && newDesc.archiveFlooded) || (!prevDesc.shortcutFlooded && newDesc.shortcutFlooded)) {
+    setTimeout(() => audio.playSubmerge(), 320);
+  }
+  if (prevDesc.ferryUp !== newDesc.ferryUp) {
+    setTimeout(() => audio.playMechanism('ferry'), 240);
+  }
+  if (prevDesc.bridgeDown !== newDesc.bridgeDown) {
+    setTimeout(() => audio.playMechanism('bridge'), 320);
+  }
+
+  // Build concise feedback toast
+  if (newDesc.splitIdle && state.W === 1 && state.E === 1) {
+    showToast('Split 1 West / 1 East — neither Ferry nor Footbridge activates.');
+  } else if (newDesc.ferryUp && !prevDesc.ferryUp) {
+    showToast('West at 2/2: Ferry floats to pier · Archive entrance floods.');
+  } else if (newDesc.bridgeDown && !prevDesc.bridgeDown) {
+    showToast('East at 2/2: Counterweight lowers Footbridge · Shortcut Home floods.');
+  } else if (to === 'G') {
+    showToast(`Reclaimed 1 unit into Gallery (${state.W}/${state.E}/${state.G}).`);
+  } else {
+    showToast(`Transferred 1 unit ${from} → ${to} (${state.W}/${state.E}/${state.G}).`);
+  }
+
+  // Defensive safety: ensure player is never stranded underwater if somehow standing inside a newly flooded sill
+  if (state.W === 2 && state.player.x < -1.5 && state.player.z < 5.0 && state.player.y < 3.5) {
+    state.player.x = -4.6;
+    state.player.y = 0.40;
+    state.player.z = 17.5;
+  }
+  if (state.E === 2 && state.player.x > 1.5 && state.player.z < 5.0 && state.player.y < 3.5) {
+    state.player.x = 4.6;
+    state.player.y = 0.40;
+    state.player.z = 17.5;
+  }
+
+  updateHud();
+  return true;
+}
+
+// ============================================================================
+// THREE.JS SCENE SETUP
+// ============================================================================
+const canvas = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#0b141c');
+scene.fog = new THREE.FogExp2('#0b141c', 0.020);
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 120);
+camera.rotation.order = 'YXZ';
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Lighting
+const hemiLight = new THREE.HemisphereLight('#78a8bd', '#1a242b', 0.85);
+scene.add(hemiLight);
+
+const dirLight = new THREE.DirectionalLight('#cbe6f5', 1.35);
+dirLight.position.set(8, 22, 12);
+dirLight.castShadow = true;
+dirLight.shadow.mapSize.set(2048, 2048);
+dirLight.shadow.camera.near = 2;
+dirLight.shadow.camera.far = 55;
+dirLight.shadow.camera.left = -20;
+dirLight.shadow.camera.right = 20;
+dirLight.shadow.camera.top = 24;
+dirLight.shadow.camera.bottom = -22;
+dirLight.shadow.bias = -0.0007;
+scene.add(dirLight);
+
+// Gallery skylight glow
+const gallerySkyLight = new THREE.PointLight('#9fe7ff', 5.5, 22, 1.3);
+gallerySkyLight.position.set(0, 8.2, -10.5);
+scene.add(gallerySkyLight);
+
+// Overlook warm work lamp
+const overlookLight = new THREE.PointLight('#ffd08a', 3.4, 16, 1.4);
+overlookLight.position.set(0, 6.8, 9.5);
+scene.add(overlookLight);
+
+// Lower pump room industrial lamp
+const pumpLight = new THREE.PointLight('#ffb76b', 4.2, 18, 1.4);
+pumpLight.position.set(0, 3.6, 18.2);
+scene.add(pumpLight);
+
+// Maintenance corridor sconce lights
+for (const zPos of [-5.5, 1.5, 8.5, 14.5]) {
+  const ml = new THREE.PointLight('#ffbf78', 1.8, 9.5, 1.6);
+  ml.position.set(13.2, 2.8, zPos);
+  scene.add(ml);
+}
+
+// ============================================================================
+// MATERIALS & BOX HELPERS
+// ============================================================================
+const mats = {
+  stoneDark: new THREE.MeshStandardMaterial({ color: '#243038', roughness: 0.92, metalness: 0.05 }),
+  stoneMid: new THREE.MeshStandardMaterial({ color: '#394752', roughness: 0.86, metalness: 0.06 }),
+  stoneLight: new THREE.MeshStandardMaterial({ color: '#53626d', roughness: 0.78, metalness: 0.08 }),
+  deck: new THREE.MeshStandardMaterial({ color: '#5b6973', roughness: 0.75, metalness: 0.1 }),
+  trimBrass: new THREE.MeshStandardMaterial({ color: '#c89848', roughness: 0.34, metalness: 0.76 }),
+  iron: new THREE.MeshStandardMaterial({ color: '#232a30', roughness: 0.48, metalness: 0.72 }),
+  wood: new THREE.MeshStandardMaterial({ color: '#6b4a31', roughness: 0.82, metalness: 0.06 }),
+  woodDark: new THREE.MeshStandardMaterial({ color: '#473020', roughness: 0.86, metalness: 0.04 }),
+  pipe: new THREE.MeshStandardMaterial({ color: '#384b54', roughness: 0.42, metalness: 0.75 }),
+  archiveGlow: new THREE.MeshStandardMaterial({
+    color: '#ff7038', emissive: '#ff4818', emissiveIntensity: 1.7, roughness: 0.3,
+  }),
+  shortcutGlow: new THREE.MeshStandardMaterial({
+    color: '#6cf0a3', emissive: '#2bd473', emissiveIntensity: 1.6, roughness: 0.3,
+  }),
+  galleryGlow: new THREE.MeshStandardMaterial({
+    color: '#88e8ff', emissive: '#3ac8f0', emissiveIntensity: 1.4, roughness: 0.25,
+  }),
+  goldGlow: new THREE.MeshStandardMaterial({
+    color: '#ffd670', emissive: '#e8a224', emissiveIntensity: 1.4, roughness: 0.25,
+  }),
+};
+
+const worldGroup = new THREE.Group();
+scene.add(worldGroup);
+
+function addBox(w, h, d, x, y, z, mat, parent = worldGroup, cast = true, receive = true) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  m.castShadow = cast;
+  m.receiveShadow = receive;
+  parent.add(m);
+  return m;
+}
+
+function addSign(text, w, h, x, y, z, rotY = 0, accent = '#e8c47a') {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#142029';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 8;
+  ctx.strokeRect(8, 8, c.width - 16, c.height - 16);
+  ctx.fillStyle = '#edf4f7';
+  ctx.font = 'bold 42px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, c.width / 2, c.height / 2 + 2);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const faceMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45, metalness: 0.15 });
+  const signMats = [mats.trimBrass, mats.trimBrass, mats.trimBrass, mats.trimBrass, faceMat, faceMat];
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.08), signMats);
+  m.position.set(x, y, z);
+  m.rotation.y = rotY;
+  worldGroup.add(m);
+  return m;
+}
+
+function addArchDoor(x, yBase, z, width, height, depth, glowMat, lightColor, parent = worldGroup) {
+  const g = new THREE.Group();
+  g.position.set(x, yBase, z);
+  parent.add(g);
+
+  const pillarW = 0.48;
+  // Left & Right arch jambs
+  addBox(pillarW, height, depth, -width / 2 - pillarW / 2, height / 2, 0, mats.stoneLight, g);
+  addBox(pillarW, height, depth, width / 2 + pillarW / 2, height / 2, 0, mats.stoneLight, g);
+  // Heavy keystone lintel
+  addBox(width + pillarW * 2 + 0.3, 0.46, depth + 0.14, 0, height + 0.23, 0, mats.stoneLight, g);
+  addBox(0.55, 0.62, depth + 0.22, 0, height + 0.26, 0, mats.trimBrass, g);
+
+  // Glowing lantern hanging inside top of doorway facing South (+Z)
+  const lantern = addBox(0.46, 0.32, 0.32, 0, height - 0.32, -0.35, glowMat, g, false, false);
+  const pl = new THREE.PointLight(lightColor, 4.8, 11.5, 1.4);
+  pl.position.set(0, height - 0.55, 0.45);
+  g.add(pl);
+
+  // Warm illuminated floor strip inside threshold
+  const sillStrip = addBox(width - 0.2, 0.04, 1.4, 0, 0.02, -0.6, glowMat, g, false, false);
+
+  return { group: g, lantern, light: pl, sillStrip, baseColor: new THREE.Color(lightColor) };
+}
+
+// ============================================================================
+// BUILD ARCHITECTURE
+// ============================================================================
+// Cavern Floor & Outer Containment Walls
+addBox(30, 0.6, 40, 0, -0.65, 2, mats.stoneDark); // Sub-floor bedrock
+addBox(2.0, 12, 39, -12.6, 5.2, 2.5, mats.stoneDark); // Far West wall
+addBox(1.2, 12, 39, 15.0, 5.2, 2.5, mats.stoneDark); // Far East outer wall (outside maintenance corridor)
+addBox(29, 12, 1.6, 1.2, 5.2, -17.0, mats.stoneDark); // Far North wall
+addBox(29, 12, 1.6, 1.2, 5.2, 22.4, mats.stoneDark); // Far South wall
+
+// Overhead ceiling ribs (open clerestory skylight over Gallery & basins)
+for (const zRib of [-13.5, -6.5, 1.0, 8.5, 16.0]) {
+  addBox(27, 0.9, 1.1, 1.2, 10.6, zRib, mats.stoneDark, worldGroup, false, false);
+}
+
+// Central Aqueduct Spine dividing West Basin (x < -1.2) and East Basin (x > +1.2)
+addBox(2.4, 4.7, 15.2, 0, 1.95, 0, mats.stoneMid);
+addBox(2.6, 0.24, 15.4, 0, 4.35, 0, mats.stoneLight); // Spine cap
+
+// Basin Divider Wall between East Basin (x < 11.6) and Dry Maintenance Corridor (x in [12.0, 14.4])
+// Built with 4 open arched observation windows overlooking East Basin!
+addBox(0.6, 1.4, 19.6, 11.8, 0.35, 2.2, mats.stoneMid); // Corridor curb/base
+addBox(0.6, 2.8, 19.6, 11.8, 5.4, 2.2, mats.stoneMid); // Upper wall above windows
+for (const zCol of [-7.5, -3.5, 0.5, 4.5, 8.5, 12.5]) {
+  addBox(0.64, 3.0, 1.1, 11.8, 2.55, zCol, mats.stoneLight);
+}
+
+// ----------------------------------------------------------------------------
+// SOUTH OVERLOOK BALCONY (y = 4.20) & PIERS
+// ----------------------------------------------------------------------------
+// Main Overlook slab (thickness 0.26 -> bottom at 3.94, top at 4.20)
+addBox(23.2, 0.26, 4.4, 0, 4.07, 9.7, mats.deck);
+// Supporting piers under Overlook (flanking the West & East lower passages at x = ±4.6)
+addBox(3.4, 4.0, 4.2, -9.9, 1.95, 9.7, mats.stoneMid);
+addBox(4.0, 4.0, 4.2, 0.0, 1.95, 9.7, mats.stoneMid);
+addBox(3.4, 4.0, 4.2, 9.9, 1.95, 9.7, mats.stoneMid);
+
+// Balustrade railing along North edge of Overlook (z = 7.58), keeping West Pier & East Pier open!
+addBox(15.6, 0.92, 0.22, 0, 4.66, 7.62, mats.stoneMid); // Center solid low parapet (x in [-7.8, 7.8])
+addBox(15.6, 0.14, 0.30, 0, 5.14, 7.62, mats.trimBrass);
+// South Overlook back walls with stair opening at x in [-2.6, 2.6]
+addBox(9.0, 1.0, 0.26, -7.1, 4.70, 11.82, mats.stoneMid);
+addBox(9.0, 1.0, 0.26, 7.1, 4.70, 11.82, mats.stoneMid);
+
+// South West Pier (x in [-11.6, -7.8], z in [4.5, 7.6])
+addBox(3.8, 0.26, 3.2, -9.7, 4.07, 6.05, mats.deck);
+addBox(3.8, 4.0, 2.8, -9.7, 1.95, 6.2, mats.stoneMid);
+addBox(3.8, 0.12, 0.22, -9.7, 4.26, 4.56, mats.trimBrass); // Pier lip edge
+
+// South East Pier (x in [7.8, 11.6], z in [4.5, 7.6])
+addBox(3.8, 0.26, 3.2, 9.7, 4.07, 6.05, mats.deck);
+addBox(3.8, 4.0, 2.8, 9.7, 1.95, 6.2, mats.stoneMid);
+addBox(3.8, 0.12, 0.22, 9.7, 4.26, 4.56, mats.trimBrass); // Pier lip edge
+
+// ----------------------------------------------------------------------------
+// SOUTH DRY STAIRS (Overlook z=11.8, y=4.20 -> Lower Pump Room z=17.0, y=0.40)
+// ----------------------------------------------------------------------------
+const stairCount = 16;
+for (let i = 0; i < stairCount; i++) {
+  const t = (i + 0.5) / stairCount;
+  const sy = THREE.MathUtils.lerp(4.20, 0.40, t);
+  const sz = THREE.MathUtils.lerp(11.8, 17.0, t);
+  addBox(5.2, 0.36, 5.2 / stairCount + 0.08, 0, sy - 0.18, sz, mats.stoneLight);
+}
+// Stair side walls
+addBox(0.4, 4.5, 5.6, -2.8, 2.2, 14.4, mats.stoneMid);
+addBox(0.4, 4.5, 5.6, 2.8, 2.2, 14.4, mats.stoneMid);
+
+// ----------------------------------------------------------------------------
+// LOWER PUMP ROOM (y = 0.40, x in [-7.2, 14.4], z in [16.8, 22.0])
+// ----------------------------------------------------------------------------
+addBox(22.4, 0.5, 5.6, 3.6, 0.15, 19.4, mats.deck);
+
+// ----------------------------------------------------------------------------
+// WEST & EAST LOWER PASSAGES + CAUSEWAYS + ARCHIVE & SHORTCUT ROOMS
+// ----------------------------------------------------------------------------
+function buildLowerWing(side) {
+  const s = side === 'west' ? -1 : 1;
+  const cx = s * 4.6;
+  // Ramp from Pump Room (y=0.40, z=16.8) up to passage level (y=1.45, z=13.8)
+  for (let i = 0; i < 8; i++) {
+    const t = (i + 0.5) / 8;
+    const ry = THREE.MathUtils.lerp(0.40, 1.45, t);
+    const rz = THREE.MathUtils.lerp(16.8, 13.8, t);
+    addBox(3.0, 0.35, 0.45, cx, ry - 0.17, rz, mats.stoneLight);
+  }
+  // Level passage under South Overlook & causeway out to doorway (z = 13.8 -> -3.5, y = 1.45)
+  addBox(3.0, 1.85, 17.6, cx, 0.525, 5.0, mats.deck);
+  // Side curbs along causeway inside basin so water visually hugs the sides
+  addBox(0.24, 0.25, 8.2, cx - 1.4, 1.52, 0.4, mats.stoneLight);
+  addBox(0.24, 0.25, 8.2, cx + 1.4, 1.52, 0.4, mats.stoneLight);
+
+  // Doorway room (z = -3.5 -> -5.5, y = 1.45)
+  addBox(3.2, 1.85, 2.2, cx, 0.525, -4.5, mats.stoneMid);
+  // Side walls framing the vault room
+  addBox(0.4, 2.5, 4.4, cx - 1.65, 2.7, -5.6, mats.stoneMid);
+  addBox(0.4, 2.5, 4.4, cx + 1.65, 2.7, -5.6, mats.stoneMid);
+
+  // Steps down to Deep Floor (z = -5.5 -> -6.1, y = 1.45 -> 0.40)
+  for (let i = 0; i < 4; i++) {
+    const t = (i + 0.5) / 4;
+    const ry = THREE.MathUtils.lerp(1.45, 0.40, t);
+    const rz = THREE.MathUtils.lerp(-5.5, -6.1, t);
+    addBox(2.9, 0.3, 0.22, cx, ry - 0.15, rz, mats.stoneLight);
+  }
+  // Deep Vault / Culvert floor (z = -6.1 -> -7.6, y = 0.40)
+  addBox(3.0, 0.8, 1.7, cx, 0.0, -6.85, mats.deck);
+}
+
+buildLowerWing('west');
+buildLowerWing('east');
+
+// Lit Archive Entrance Doorway (West, x = -4.6, z = -3.5, sill = 1.45, opening height = 2.0m -> top 3.45)
+const archiveDoor = addArchDoor(-4.6, 1.45, -3.5, 2.1, 2.0, 0.55, mats.archiveGlow, '#ff5924');
+addSign('ARCHIVE ENTRANCE', 2.8, 0.65, -4.6, 4.18, -3.15, 0, '#ff7b4a');
+// Lit Shortcut Home Doorway (East, x = +4.6, z = -3.5, sill = 1.45, opening height = 2.0m -> top 3.45)
+const shortcutDoor = addArchDoor(4.6, 1.45, -3.5, 2.1, 2.0, 0.55, mats.shortcutGlow, '#44eb8e');
+addSign('SHORTCUT HOME', 2.8, 0.65, 4.6, 4.18, -3.15, 0, '#5ee69c');
+// Basin & Gallery signs
+addSign('WEST BASIN · FERRY', 3.0, 0.68, -6.5, 5.6, -7.4, 0, '#54e4ff');
+addSign('EAST BASIN · FOOTBRIDGE', 3.2, 0.68, 6.5, 5.6, -7.4, 0, '#f3b155');
+addSign('GALLERY CISTERN', 2.8, 0.65, 0, 5.75, -12.1, 0, '#88e8ff');
+addSign('BELL-VAULT (1/2)', 2.4, 0.58, -5.2, 6.95, -12.15, 0, '#ffd670');
+addSign('UPPER TOWN GATE (2/2)', 2.8, 0.58, 5.2, 6.95, -12.15, 0, '#5ee69c');
+addSign('DRY RETURN ↓ PUMP ROOM', 2.8, 0.62, 13.0, 6.1, -8.4, 0, '#f3b155');
+addSign('LOWER PUMP ROOM', 3.4, 0.72, 0, 3.6, 16.9, Math.PI, '#f3b155');
+
+// Archive Inner Vault Grille (z = -5.2, opens once Gallery Seal is collected)
+const archiveGrille = new THREE.Group();
+archiveGrille.position.set(-4.6, 1.45, -5.2);
+worldGroup.add(archiveGrille);
+for (let i = -3; i <= 3; i++) {
+  addBox(0.08, 2.2, 0.08, i * 0.36, 1.1, 0, mats.iron, archiveGrille);
+}
+addBox(2.6, 0.14, 0.14, 0, 1.2, 0, mats.trimBrass, archiveGrille);
+
+// Shortcut Home Exit Bar (z = -5.2, opens once Gallery Seal is collected)
+const shortcutBar = new THREE.Group();
+shortcutBar.position.set(4.6, 1.45, -5.2);
+worldGroup.add(shortcutBar);
+for (let i = -3; i <= 3; i++) {
+  addBox(0.08, 2.2, 0.08, i * 0.36, 1.1, 0, mats.iron, shortcutBar);
+}
+addBox(2.6, 0.14, 0.14, 0, 1.2, 0, mats.trimBrass, shortcutBar);
+
+// ----------------------------------------------------------------------------
+// NORTH GALLERY (y = 4.20) + GALLERY CISTERN (G) + BELL & UPPER ALCOVES
+// ----------------------------------------------------------------------------
+// Gallery West & East Piers (z in [-7.6, -4.5])
+addBox(3.8, 0.26, 3.2, -9.7, 4.07, -6.05, mats.deck);
+addBox(3.8, 4.0, 2.8, -9.7, 1.95, -6.2, mats.stoneMid);
+addBox(3.8, 0.12, 0.22, -9.7, 4.26, -4.56, mats.trimBrass);
+
+addBox(3.8, 0.26, 3.2, 9.7, 4.07, -6.05, mats.deck);
+addBox(3.8, 4.0, 2.8, 9.7, 1.95, -6.2, mats.stoneMid);
+addBox(3.8, 0.12, 0.22, 9.7, 4.26, -4.56, mats.trimBrass);
+
+// Main Gallery Deck (x in [-11.6, 11.6], z in [-12.2, -7.5], y = 4.20)
+addBox(23.2, 0.26, 4.8, 0, 4.07, -9.85, mats.deck);
+// Gallery South Parapet between piers (x in [-7.8, 7.8], z = -7.55)
+addBox(15.6, 0.92, 0.22, 0, 4.66, -7.55, mats.stoneMid);
+addBox(15.6, 0.14, 0.30, 0, 5.14, -7.55, mats.trimBrass);
+
+// Gallery North Cistern Tank (3rd Rectangular Basin, x in [-3.0, +3.0], z in [-16.2, -12.3])
+addBox(0.5, 8.2, 4.2, -3.15, 3.7, -14.25, mats.stoneMid); // Cistern West wall
+addBox(0.5, 8.2, 4.2, 3.15, 3.7, -14.25, mats.stoneMid); // Cistern East wall
+addBox(6.8, 1.0, 0.24, 0, 4.70, -12.25, mats.stoneMid); // Viewing parapet into Cistern
+addBox(6.8, 0.14, 0.30, 0, 5.22, -12.25, mats.trimBrass);
+
+// Gallery Bell-Vault Alcove (West-North, x in [-7.0, -3.4], z in [-16.0, -12.1], y = 4.20)
+addBox(3.6, 0.35, 4.0, -5.2, 4.025, -14.1, mats.deck);
+addBox(0.4, 3.6, 4.0, -7.0, 5.9, -14.1, mats.stoneMid);
+const bellLight = new THREE.PointLight('#ffd770', 3.4, 9, 1.4);
+bellLight.position.set(-5.2, 6.5, -14.2);
+worldGroup.add(bellLight);
+
+// Bell-Vault Iron Gate (z = -12.25, slides up when G >= 1)
+const bellGate = new THREE.Group();
+bellGate.position.set(-5.2, 4.20, -12.25);
+worldGroup.add(bellGate);
+for (let i = -3; i <= 3; i++) {
+  addBox(0.09, 2.4, 0.09, i * 0.42, 1.2, 0, mats.iron, bellGate);
+}
+addBox(3.0, 0.18, 0.18, 0, 1.2, 0, mats.trimBrass, bellGate);
+
+// Upper Town Lock Alcove (East-North, x in [3.4, 7.0], z in [-16.0, -12.1], y = 4.20)
+addBox(3.6, 0.35, 4.0, 5.2, 4.025, -14.1, mats.deck);
+addBox(0.4, 3.6, 4.0, 7.0, 5.9, -14.1, mats.stoneMid);
+const upperExitLight = new THREE.PointLight('#6ef5aa', 3.6, 10, 1.4);
+upperExitLight.position.set(5.2, 6.5, -14.2);
+worldGroup.add(upperExitLight);
+addArchDoor(5.2, 4.20, -15.4, 2.0, 2.2, 0.5, mats.shortcutGlow, '#6ef5aa');
+
+// Upper Town Iron Floodgate (z = -12.25, slides up when G === 2)
+const upperGate = new THREE.Group();
+upperGate.position.set(5.2, 4.20, -12.25);
+worldGroup.add(upperGate);
+for (let i = -3; i <= 3; i++) {
+  addBox(0.09, 2.4, 0.09, i * 0.42, 1.2, 0, mats.iron, upperGate);
+}
+addBox(3.0, 0.18, 0.18, 0, 1.2, 0, mats.trimBrass, upperGate);
+
+// ----------------------------------------------------------------------------
+// DRY MAINTENANCE CORRIDOR (One-Way Return: Gallery East -> Lower Pump Room)
+// ----------------------------------------------------------------------------
+// Upper gallery east extension (x in [11.3, 14.5], z in [-12.2, -8.5], y = 4.20)
+addBox(3.2, 0.26, 3.8, 12.9, 4.07, -10.35, mats.deck);
+addBox(2.6, 0.16, 0.3, 13.0, 4.28, -8.55, mats.trimBrass); // Drop lip marker ("ONE-WAY RETURN")
+
+// Intermediate Drop Landing (y = 2.40, z in [-8.6, -6.2], x in [11.9, 14.4])
+addBox(2.8, 0.3, 2.6, 13.1, 2.25, -7.3, mats.deck);
+// Gentle stairs down from y = 2.40 (z=-6.2) to Dry Corridor floor y = 0.60 (z=-2.2)
+for (let i = 0; i < 8; i++) {
+  const t = (i + 0.5) / 8;
+  const sy = THREE.MathUtils.lerp(2.40, 0.60, t);
+  const sz = THREE.MathUtils.lerp(-6.2, -2.2, t);
+  addBox(2.6, 0.3, 0.58, 13.1, sy - 0.15, sz, mats.stoneLight);
+}
+// Long Dry Maintenance Corridor floor (y = 0.60, z in [-2.2, 15.2], x in [11.9, 14.4])
+addBox(2.8, 0.4, 17.6, 13.1, 0.40, 6.6, mats.deck);
+// Final step down into Lower Pump Room (z = 15.2..16.8, y = 0.60 -> 0.40)
+addBox(2.8, 0.4, 1.8, 13.1, 0.30, 16.0, mats.stoneLight);
+
+// ============================================================================
+// DYNAMIC MECHANISMS: FERRY, COUNTERWEIGHT + FOOTBRIDGE, PIPES & GAUGES
+// ============================================================================
+// 1. WEST FERRY
+const ferryGroup = new THREE.Group();
+ferryGroup.position.set(-9.7, 1.35, 2.38);
+worldGroup.add(ferryGroup);
+addBox(3.3, 0.45, 4.5, 0, -0.22, 0, mats.woodDark, ferryGroup); // Hull
+addBox(3.1, 0.12, 4.4, 0, 0.02, 0, mats.wood, ferryGroup); // Walkable deck
+// Gunwale side rails
+addBox(0.18, 0.72, 4.3, -1.55, 0.36, 0, mats.trimBrass, ferryGroup);
+addBox(0.18, 0.72, 4.3, 1.55, 0.36, 0, mats.trimBrass, ferryGroup);
+// Bow/stern lantern posts
+addBox(0.18, 1.2, 0.18, -1.45, 0.6, 2.05, mats.iron, ferryGroup);
+addBox(0.18, 1.2, 0.18, 1.45, 0.6, -2.05, mats.iron, ferryGroup);
+const ferryLantern = new THREE.PointLight('#ffd27a', 2.2, 8, 1.5);
+ferryLantern.position.set(0, 1.5, 0);
+ferryGroup.add(ferryLantern);
+
+// 2. EAST COUNTERWEIGHT TOWER + HINGED FOOTBRIDGE
+// Counterweight stone frame standing visibly on East side (x = +11.2, z = 0)
+addBox(0.32, 6.4, 0.32, 11.4, 3.0, -1.2, mats.iron);
+addBox(0.32, 6.4, 0.32, 11.4, 3.0, 1.2, mats.iron);
+addBox(0.5, 0.4, 2.8, 11.4, 6.2, 0, mats.iron);
+
+// Buoyant Counterweight Float inside East Basin (rises with East water, pulling Footbridge down!)
+const counterweightGroup = new THREE.Group();
+counterweightGroup.position.set(11.35, 0.65, 0);
+worldGroup.add(counterweightGroup);
+addBox(1.1, 1.1, 1.7, 0, 0, 0, mats.trimBrass, counterweightGroup);
+addBox(1.25, 0.25, 1.85, 0, 0.6, 0, mats.iron, counterweightGroup);
+
+// Hinged Footbridge (pivot at Gallery East Pier edge: x = 9.7, y = 4.20, z = -4.5)
+// Length 9.0m spanning z = -4.5 to +4.5 when horizontal (angle = 0)!
+const bridgePivot = new THREE.Group();
+bridgePivot.position.set(9.7, 4.20, -4.5);
+worldGroup.add(bridgePivot);
+addBox(2.8, 0.24, 9.1, 0, -0.12, 4.55, mats.iron, bridgePivot); // Steel deck frame
+addBox(2.5, 0.08, 9.0, 0, 0.02, 4.5, mats.wood, bridgePivot); // Plank walkway
+addBox(0.14, 0.85, 9.0, -1.32, 0.42, 4.5, mats.trimBrass, bridgePivot); // West rail
+addBox(0.14, 0.85, 9.0, 1.32, 0.42, 4.5, mats.trimBrass, bridgePivot); // East rail
+// Diagonal counterweight tension rod attached near bridge tip
+addBox(0.16, 0.16, 4.8, 1.32, 1.0, 6.4, mats.trimBrass, bridgePivot);
+
+// 3. CONNECTING CAST-IRON PIPES & DEPTH GAUGE TOWERS
+// Pipe linking West & East along South Overlook front face
+addBox(20.0, 0.28, 0.28, 0, 4.18, 7.38, mats.pipe);
+// Pipe linking South Overlook spine to North Gallery Cistern
+addBox(0.28, 0.28, 19.6, 0, 4.55, -2.3, mats.pipe);
+
+// Vertical Depth Gauge Bars (on central spine facing Overlook, and in Gallery)
+function createGauge(x, y, z) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  worldGroup.add(g);
+  addBox(0.45, 3.2, 0.35, 0, 1.6, 0, mats.iron, g);
+  const pips = [];
+  for (let i = 0; i < 2; i++) {
+    const m = new THREE.MeshStandardMaterial({
+      color: '#1b2b34', emissive: '#0c2a36', emissiveIntensity: 0.4, roughness: 0.3,
+    });
+    const bar = addBox(0.32, 1.1, 0.42, 0, 0.85 + i * 1.3, 0, m, g, false, false);
+    pips.push(bar);
+  }
+  return pips;
+}
+
+const gaugeWest = createGauge(-1.05, 4.35, 6.8);
+const gaugeEast = createGauge(1.05, 4.35, 6.8);
+const gaugeGallery = createGauge(0, 4.35, -12.1);
+
+// ============================================================================
+// TRANSLUCENT ANIMATED WATER PLANES & PROJECTED WATERLINES
+// ============================================================================
+function createWaterVolume(w, d, cx, cz) {
+  const geo = new THREE.PlaneGeometry(w, d, 18, 22);
+  geo.rotateX(-Math.PI / 2);
+  const baseY = new Float32Array(geo.attributes.position.count);
+  for (let i = 0; i < baseY.length; i++) {
+    baseY[i] = geo.attributes.position.getY(i);
+  }
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: '#1a8ca8',
+    emissive: '#093947',
+    emissiveIntensity: 0.55,
+    roughness: 0.16,
+    metalness: 0.08,
+    transparent: true,
+    opacity: 0.64,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(cx, 1.24, cz);
+  mesh.renderOrder = 2;
+  scene.add(mesh);
+
+  // Subtle translucent underwater tint block underneath water surface
+  const tintMat = new THREE.MeshBasicMaterial({
+    color: '#0e4d60',
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const underBox = new THREE.Mesh(new THREE.BoxGeometry(w - 0.06, 4.4, d - 0.06), tintMat);
+  underBox.position.set(cx, -1.0, cz);
+  underBox.renderOrder = 1;
+  scene.add(underBox);
+
+  // Projected target waterline overlay (translucent plane + bright glowing border strips)
+  const projGroup = new THREE.Group();
+  projGroup.position.set(cx, 1.24, cz);
+  projGroup.visible = false;
+  scene.add(projGroup);
+
+  const projPlaneMat = new THREE.MeshBasicMaterial({
+    color: '#52f3ff',
+    transparent: true,
+    opacity: 0.20,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const projPlane = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.08, d - 0.08), projPlaneMat);
+  projPlane.rotation.x = -Math.PI / 2;
+  projPlane.renderOrder = 3;
+  projGroup.add(projPlane);
+
+  const frameMat = new THREE.MeshBasicMaterial({
+    color: '#63f6ff',
+    transparent: true,
+    opacity: 0.92,
+  });
+  const borderN = new THREE.Mesh(new THREE.BoxGeometry(w, 0.09, 0.11), frameMat);
+  borderN.position.set(0, 0.02, -d / 2 + 0.06);
+  const borderS = new THREE.Mesh(new THREE.BoxGeometry(w, 0.09, 0.11), frameMat);
+  borderS.position.set(0, 0.02, d / 2 - 0.06);
+  const borderW = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, d), frameMat);
+  borderW.position.set(-w / 2 + 0.06, 0.02, 0);
+  const borderE = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, d), frameMat);
+  borderE.position.set(w / 2 - 0.06, 0.02, 0);
+  projGroup.add(borderN, borderS, borderW, borderE);
+
+  return { mesh, geo, baseY, underBox, projGroup, projPlaneMat, frameMat };
+}
+
+const waterWest = createWaterVolume(10.3, 15.0, -6.35, 0);
+const waterEast = createWaterVolume(10.3, 15.0, 6.35, 0);
+const waterGallery = createWaterVolume(5.8, 3.8, 0, -14.25);
+
+// ============================================================================
+// INTERACTABLES: VALVES, PUMPS, CAPSTANS, PEDESTALS & EXITS
+// ============================================================================
+const interactables = [];
+
+function createWheelStand(id, label, x, y, z, accentColor, onUse, getPreview, isAvailable = () => true) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  worldGroup.add(g);
+
+  // Pedestal base
+  addBox(0.56, 0.96, 0.56, 0, 0.48, 0, mats.iron, g);
+  addBox(0.68, 0.14, 0.68, 0, 0.98, 0, mats.stoneLight, g);
+
+  // Wheel group (rotates when turned)
+  const wheel = new THREE.Group();
+  wheel.position.set(0, 1.05, 0.22);
+  g.add(wheel);
+
+  const wheelMat = new THREE.MeshStandardMaterial({
+    color: accentColor,
+    emissive: accentColor,
+    emissiveIntensity: 0.22,
+    metalness: 0.78,
+    roughness: 0.28,
+  });
+
+  // Hub + 8 spokes + octagonal rim built strictly from BoxGeometry
+  addBox(0.18, 0.18, 0.18, 0, 0, 0, wheelMat, wheel);
+  for (let i = 0; i < 4; i++) {
+    const spoke = addBox(0.06, 0.76, 0.06, 0, 0, 0, wheelMat, wheel);
+    spoke.rotation.z = (i * Math.PI) / 4;
+  }
+  for (let i = 0; i < 8; i++) {
+    const seg = new THREE.Group();
+    seg.rotation.z = (i * Math.PI) / 4;
+    addBox(0.32, 0.07, 0.07, 0, 0.38, 0, wheelMat, seg);
+    wheel.add(seg);
+  }
+
+  // Status beacon ring on pedestal top
+  const beaconMat = new THREE.MeshBasicMaterial({ color: accentColor });
+  const beacon = addBox(0.24, 0.10, 0.24, 0, 1.12, -0.14, beaconMat, g, false, false);
+
+  const item = {
+    id,
+    label,
+    pos: new THREE.Vector3(x, y + 1.05, z),
+    group: g,
+    wheel,
+    wheelMat,
+    beacon,
+    onUse,
+    getPreview,
+    isAvailable,
+  };
+  interactables.push(item);
+  return item;
+}
+
+function createPedestal(id, label, x, y, z, glowColor, onUse, getPreview, isAvailable = () => true) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  worldGroup.add(g);
+
+  addBox(0.84, 0.92, 0.84, 0, 0.46, 0, mats.stoneLight, g);
+  addBox(0.96, 0.12, 0.96, 0, 0.94, 0, mats.trimBrass, g);
+
+  const gemMat = new THREE.MeshStandardMaterial({
+    color: glowColor,
+    emissive: glowColor,
+    emissiveIntensity: 1.5,
+    metalness: 0.4,
+    roughness: 0.2,
+  });
+  const gem = addBox(0.34, 0.34, 0.34, 0, 1.28, 0, gemMat, g);
+  const pl = new THREE.PointLight(glowColor, 2.2, 6.5, 1.5);
+  pl.position.set(0, 1.5, 0);
+  g.add(pl);
+
+  const item = {
+    id,
+    label,
+    pos: new THREE.Vector3(x, y + 1.15, z),
+    group: g,
+    wheel: gem,
+    wheelMat: gemMat,
+    gem,
+    light: pl,
+    onUse,
+    getPreview,
+    isAvailable,
+  };
+  interactables.push(item);
+  return item;
+}
+
+function formatProjectionText(from, to) {
+  const next = previewTransfer(from, to);
+  if (!next) return { html: `<span class="warn">Cannot transfer (${from.toUpperCase()} empty or ${to.toUpperCase()} full)</span>`, next: null };
+
+  const notes = [];
+  const d = describeWaterState(next);
+  if (to === 'W' || from === 'W') {
+    if (d.ferryUp) notes.push('<span class="good">Ferry FLOATS to pier</span> · <span class="warn">Archive Entrance FLOODS</span>');
+    else if (next.W === 1 && next.E === 1) notes.push('Split 1/1 · Ferry &amp; Footbridge IDLE · Both doors DRY');
+    else if (next.W === 0) notes.push('<span class="good">Deep Archive DRAINS DRY</span>');
+    else if (next.W === 1 && from === 'W') notes.push('<span class="good">Archive Entrance UNFLOODS</span> · Ferry SINKS');
+  }
+  if (to === 'E' || from === 'E') {
+    if (d.bridgeDown) notes.push('<span class="good">Counterweight LOWERS Footbridge</span> · <span class="warn">Shortcut Home FLOODS</span>');
+    else if (next.E === 0 && from === 'E') notes.push('<span class="good">Shortcut Home Culvert DRAINS DRY</span>');
+    else if (next.E === 1 && from === 'E') notes.push('<span class="good">Shortcut Entrance UNFLOODS</span> · Footbridge RAISES');
+  }
+  if (to === 'G') {
+    if (next.G === 1) notes.push('<span class="good">Gallery Bell-Vault OPENS</span>');
+    if (next.G === 2) notes.push('<span class="good">Upper Town Lock OPENS</span>');
+  }
+  const unique = [...new Set(notes)].join(' | ');
+  return {
+    html: `Projected: W ${state.W}→${next.W} · E ${state.E}→${next.E} · G ${state.G}→${next.G}<br>${unique}`,
+    next,
+  };
+}
+
+// 1. Overlook Valves (Boot beside West Valve!)
+createWheelStand(
+  'valve-west',
+  'West Sluice Valve (East → West)',
+  -1.05, UPPER_Y, 9.15,
+  '#54e4ff',
+  () => applyTransfer('E', 'W', 'valve'),
+  () => formatProjectionText('E', 'W'),
+);
+
+createWheelStand(
+  'valve-east',
+  'East Sluice Valve (West → East)',
+  1.05, UPPER_Y, 9.15,
+  '#f3b155',
+  () => applyTransfer('W', 'E', 'valve'),
+  () => formatProjectionText('W', 'E'),
+);
+
+// 2. Ferry Call Capstans
+createWheelStand(
+  'capstan-south',
+  'Summon West Ferry to South Pier',
+  -8.1, UPPER_Y, 5.15,
+  '#d4a24c',
+  () => {
+    if (state.W === 2 && state.ferryAtNorth && !state.ferryRiding) {
+      state.ferryRiding = true;
+      state.ferryAtNorth = false;
+      audio.playMechanism('ferry');
+      showToast('Summoning Ferry to South West Pier.');
+    }
+  },
+  () => ({ html: 'Calls moored Ferry across West Basin', next: null }),
+  () => state.W === 2 && state.ferryAtNorth && !state.ferryRiding,
+);
+
+createWheelStand(
+  'capstan-north',
+  'Summon West Ferry to Gallery Pier',
+  -8.1, UPPER_Y, -5.15,
+  '#d4a24c',
+  () => {
+    if (state.W === 2 && !state.ferryAtNorth && !state.ferryRiding) {
+      state.ferryRiding = true;
+      state.ferryAtNorth = true;
+      audio.playMechanism('ferry');
+      showToast('Summoning Ferry to Gallery Pier.');
+    }
+  },
+  () => ({ html: 'Calls moored Ferry across West Basin', next: null }),
+  () => state.W === 2 && !state.ferryAtNorth && !state.ferryRiding,
+);
+
+// 3. Gallery Pedestal & Reclaim Valves
+createPedestal(
+  'pedestal-gallery',
+  'Inspect Gallery Survey Pedestal',
+  0, UPPER_Y, -9.2,
+  '#63ebff',
+  () => {
+    if (!state.gallerySeal) {
+      state.gallerySeal = true;
+      if (!state.firstRoute) state.firstRoute = state.W === 2 ? 'west' : 'east';
+      audio.playChime(2);
+      showToast('Gallery Seal collected! Reclaim water at the Cistern or inspect the lower wings.');
+      updateHud();
+    }
+  },
+  () => ({ html: '<span class="good">Collects Gallery Seal &amp; unbars Archive Vault + Exits</span>', next: null }),
+  () => !state.gallerySeal,
+);
+
+createWheelStand(
+  'gallery-reclaim-west',
+  'Gallery Intake Valve (West → Gallery)',
+  -2.4, UPPER_Y, -11.5,
+  '#54e4ff',
+  () => applyTransfer('W', 'G', 'valve'),
+  () => formatProjectionText('W', 'G'),
+);
+
+createWheelStand(
+  'gallery-reclaim-east',
+  'Gallery Intake Valve (East → Gallery)',
+  2.4, UPPER_Y, -11.5,
+  '#f3b155',
+  () => applyTransfer('E', 'G', 'valve'),
+  () => formatProjectionText('E', 'G'),
+);
+
+// Bell-Vault Seal (West-North Gallery Alcove, G >= 1)
+createPedestal(
+  'pedestal-bell',
+  'Claim Gallery Bell-Vault Seal',
+  -5.2, UPPER_Y, -14.2,
+  '#ffd66b',
+  () => {
+    if (state.G >= 1 && !state.bellSeal) {
+      state.bellSeal = true;
+      audio.playChime(2);
+      showToast('Bell-Vault Seal collected!');
+      updateHud();
+    }
+  },
+  () => ({ html: '<span class="good">Opened by Gallery Cistern (1/2)</span>', next: null }),
+  () => state.G >= 1 && !state.bellSeal,
+);
+
+// Upper Town Lock Exit (East-North Gallery Alcove, G === 2 && gallerySeal)
+createPedestal(
+  'exit-upper',
+  'Exit via Upper Town Floodgate',
+  5.2, UPPER_Y, -14.4,
+  '#5ee69c',
+  () => {
+    if (state.G === 2 && state.gallerySeal && !state.completed) {
+      completeRun('upper');
+    }
+  },
+  () => ({
+    html: state.gallerySeal
+      ? '<span class="good">Complete expedition via the Upper Town Floodgate</span>'
+      : '<span class="warn">Inspect the Gallery Survey Pedestal first</span>',
+    next: null,
+  }),
+  () => state.G === 2 && !state.completed,
+);
+
+// 4. Lower Pump Room Pumps (Permanent Dry Access!)
+createWheelStand(
+  'pump-east-to-west',
+  'Lower Pump: East → West',
+  -3.6, 0.40, 17.6,
+  '#54e4ff',
+  () => applyTransfer('E', 'W', 'pump'),
+  () => formatProjectionText('E', 'W'),
+);
+
+createWheelStand(
+  'pump-west-to-east',
+  'Lower Pump: West → East',
+  3.6, 0.40, 17.6,
+  '#f3b155',
+  () => applyTransfer('W', 'E', 'pump'),
+  () => formatProjectionText('W', 'E'),
+);
+
+createWheelStand(
+  'pump-gallery-to-west',
+  'Sump Bleed: Gallery → West',
+  -1.2, 0.40, 19.8,
+  '#8beaff',
+  () => applyTransfer('G', 'W', 'pump'),
+  () => formatProjectionText('G', 'W'),
+  () => state.G > 0,
+);
+
+createWheelStand(
+  'pump-gallery-to-east',
+  'Sump Bleed: Gallery → East',
+  1.2, 0.40, 19.8,
+  '#ffd07b',
+  () => applyTransfer('G', 'E', 'pump'),
+  () => formatProjectionText('G', 'E'),
+  () => state.G > 0,
+);
+
+// 5. Archive Seal (West Deep Vault, y = 0.40, dry at W === 0)
+createPedestal(
+  'pedestal-archive',
+  'Claim Town Archive Seal',
+  -4.6, 0.40, -6.9,
+  '#ff8b4a',
+  () => {
+    if (state.W === 0 && state.gallerySeal && !state.archiveSeal) {
+      state.archiveSeal = true;
+      audio.playChime(2);
+      showToast('Town Archive Seal recovered!');
+      updateHud();
+    }
+  },
+  () => ({
+    html: state.gallerySeal
+      ? '<span class="good">Recover the Town Archive Seal</span>'
+      : '<span class="warn">Requires Gallery Survey Seal first</span>',
+    next: null,
+  }),
+  () => state.W === 0 && state.gallerySeal && !state.archiveSeal,
+);
+
+// 6. Shortcut Home Exit (East Lower Culvert, y = 0.40, dry at E === 0)
+createPedestal(
+  'exit-shortcut',
+  'Exit via Shortcut Home',
+  4.6, 0.40, -6.9,
+  '#5ee69c',
+  () => {
+    if (state.E === 0 && state.gallerySeal && !state.completed) {
+      completeRun('shortcut');
+    }
+  },
+  () => ({
+    html: state.gallerySeal
+      ? '<span class="good">Extract straight home through the dry Shortcut Culvert</span>'
+      : '<span class="warn">Inspect the Gallery Survey Pedestal first</span>',
+    next: null,
+  }),
+  () => state.E === 0 && state.gallerySeal && !state.completed,
+);
+
+// ============================================================================
+// WALKABLE VOLUMES & SOLID COLLISION
+// ============================================================================
+// Each volume: { minX, maxX, minZ, maxZ, getY(x, z), surface, active() }
+const walkVolumes = [
+  // South Overlook Balcony & Piers
+  { minX: -11.5, maxX: 11.5, minZ: 7.70, maxZ: 11.85, getY: () => UPPER_Y, surface: 'stone', active: () => true },
+  { minX: -11.5, maxX: -7.9, minZ: 4.42, maxZ: 7.95, getY: () => UPPER_Y, surface: 'stone', active: () => true },
+  { minX: 7.9, maxX: 11.5, minZ: 4.42, maxZ: 7.95, getY: () => UPPER_Y, surface: 'stone', active: () => true },
+
+  // West Ferry Deck (when W === 2 & risen)
+  {
+    minX: -11.2,
+    maxX: -8.2,
+    minZ: -4.65,
+    maxZ: 4.65,
+    getY: () => UPPER_Y,
+    surface: 'ferry',
+    active: () => state.W === 2 && state.anim.ferryY > 3.85,
+    contains(x, z) {
+      const fz = ferryGroup.position.z;
+      return x >= -11.15 && x <= -8.25 && z >= fz - 2.25 && z <= fz + 2.25;
+    },
+  },
+
+  // East Counterweighted Footbridge Deck (when E === 2 & lowered)
+  {
+    minX: 8.5,
+    maxX: 10.9,
+    minZ: -4.65,
+    maxZ: 4.65,
+    getY: () => UPPER_Y,
+    surface: 'bridge',
+    active: () => state.E === 2 && state.anim.bridgeAngle < 0.08,
+  },
+
+  // North Gallery Hall & Piers
+  { minX: -11.5, maxX: -7.9, minZ: -7.85, maxZ: -4.42, getY: () => UPPER_Y, surface: 'stone', active: () => true },
+  { minX: 7.9, maxX: 11.5, minZ: -7.85, maxZ: -4.42, getY: () => UPPER_Y, surface: 'stone', active: () => true },
+  { minX: -11.5, maxX: 12.25, minZ: -12.15, maxZ: -7.60, getY: () => UPPER_Y, surface: 'stone', active: () => true },
+
+  // Gallery Bell-Vault Alcove (West-North, G >= 1)
+  { minX: -6.7, maxX: -3.6, minZ: -15.6, maxZ: -11.9, getY: () => UPPER_Y, surface: 'stone', active: () => state.G >= 1 },
+  // Gallery Upper Town Alcove (East-North, G === 2)
+  { minX: 3.6, maxX: 6.7, minZ: -15.6, maxZ: -11.9, getY: () => UPPER_Y, surface: 'stone', active: () => state.G === 2 },
+
+  // Dry Maintenance Corridor (One-Way Return: Gallery East -> Pump Room)
+  { minX: 11.35, maxX: 14.3, minZ: -12.15, maxZ: -8.40, getY: () => UPPER_Y, surface: 'stone', active: () => true },
+  { minX: 12.0, maxX: 14.3, minZ: -8.60, maxZ: -6.05, getY: () => 2.40, surface: 'stone', active: () => true },
+  {
+    minX: 12.0,
+    maxX: 14.3,
+    minZ: -6.25,
+    maxZ: -2.05,
+    getY: (_x, z) => THREE.MathUtils.lerp(2.40, 0.60, THREE.MathUtils.clamp((z + 6.2) / 4.0, 0, 1)),
+    surface: 'stone',
+    active: () => true,
+  },
+  { minX: 12.0, maxX: 14.3, minZ: -2.25, maxZ: 15.25, getY: () => 0.60, surface: 'stone', active: () => true },
+  {
+    minX: 12.0,
+    maxX: 14.3,
+    minZ: 15.05,
+    maxZ: 17.05,
+    getY: (_x, z) => THREE.MathUtils.lerp(0.60, 0.40, THREE.MathUtils.clamp((z - 15.15) / 1.8, 0, 1)),
+    surface: 'stone',
+    active: () => true,
+  },
+
+  // South Dry Stairs (Overlook <-> Pump Room)
+  {
+    minX: -2.45,
+    maxX: 2.45,
+    minZ: 11.65,
+    maxZ: 17.10,
+    getY: (_x, z) => THREE.MathUtils.lerp(UPPER_Y, 0.40, THREE.MathUtils.clamp((z - 11.8) / 5.2, 0, 1)),
+    surface: 'stone',
+    active: () => true,
+  },
+
+  // Lower Pump Room
+  { minX: -7.1, maxX: 14.3, minZ: 16.75, maxZ: 21.6, getY: () => 0.40, surface: 'stone', active: () => true },
+
+  // West Lower Passage (always dry up to z = 4.2) & Causeway (dry at W <= 1) & Deep Vault (dry at W === 0)
+  {
+    minX: -5.9,
+    maxX: -3.3,
+    minZ: 13.70,
+    maxZ: 17.05,
+    getY: (_x, z) => THREE.MathUtils.lerp(1.45, 0.40, THREE.MathUtils.clamp((z - 13.8) / 3.0, 0, 1)),
+    surface: 'stone',
+    active: () => true,
+  },
+  { minX: -5.9, maxX: -3.3, minZ: 4.3, maxZ: 13.90, getY: () => 1.45, surface: 'stone', active: () => true },
+  { minX: -5.9, maxX: -3.3, minZ: -5.20, maxZ: 4.45, getY: () => 1.45, surface: 'stone', active: () => state.W <= 1 },
+  {
+    minX: -5.9,
+    maxX: -3.3,
+    minZ: -6.20,
+    maxZ: -4.95,
+    getY: (_x, z) => THREE.MathUtils.lerp(0.40, 1.45, THREE.MathUtils.clamp((z + 6.1) / 0.65, 0, 1)),
+    surface: 'stone',
+    active: () => state.W === 0 && state.gallerySeal,
+  },
+  { minX: -5.9, maxX: -3.3, minZ: -7.5, maxZ: -5.95, getY: () => 0.40, surface: 'stone', active: () => state.W === 0 && state.gallerySeal },
+
+  // East Lower Passage (always dry up to z = 4.2) & Causeway (dry at E <= 1) & Culvert (dry at E === 0)
+  {
+    minX: 3.3,
+    maxX: 5.9,
+    minZ: 13.70,
+    maxZ: 17.05,
+    getY: (_x, z) => THREE.MathUtils.lerp(1.45, 0.40, THREE.MathUtils.clamp((z - 13.8) / 3.0, 0, 1)),
+    surface: 'stone',
+    active: () => true,
+  },
+  { minX: 3.3, maxX: 5.9, minZ: 4.3, maxZ: 13.90, getY: () => 1.45, surface: 'stone', active: () => true },
+  { minX: 3.3, maxX: 5.9, minZ: -5.20, maxZ: 4.45, getY: () => 1.45, surface: 'stone', active: () => state.E <= 1 },
+  {
+    minX: 3.3,
+    maxX: 5.9,
+    minZ: -6.20,
+    maxZ: -4.95,
+    getY: (_x, z) => THREE.MathUtils.lerp(0.40, 1.45, THREE.MathUtils.clamp((z + 6.1) / 0.65, 0, 1)),
+    surface: 'stone',
+    active: () => state.E === 0 && state.gallerySeal,
+  },
+  { minX: 3.3, maxX: 5.9, minZ: -7.5, maxZ: -5.95, getY: () => 0.40, surface: 'stone', active: () => state.E === 0 && state.gallerySeal },
+];
+
+function findWalkableSupport(x, z, currentY) {
+  let best = null;
+  for (const v of walkVolumes) {
+    if (!v.active()) continue;
+    const hit = v.contains
+      ? v.contains(x, z)
+      : (x >= v.minX && x <= v.maxX && z >= v.minZ && z <= v.maxZ);
+    if (!hit) continue;
+    const vy = v.getY(x, z);
+    if (vy <= currentY + MAX_STEP_UP) {
+      if (!best || vy > best.y) {
+        best = { y: vy, surface: v.surface, vol: v };
+      }
+    }
+  }
+  return best;
+}
+
+function canOccupy(x, z, currentY) {
+  // Check center + 4 offset points by PLAYER_RADIUS * 0.65 so player stops cleanly before edges
+  const r = PLAYER_RADIUS * 0.65;
+  const center = findWalkableSupport(x, z, currentY);
+  if (!center) return null;
+  const pts = [[x + r, z], [x - r, z], [x, z + r], [x, z - r]];
+  for (const [px, pz] of pts) {
+    if (!findWalkableSupport(px, pz, currentY)) return null;
+  }
+  return center;
+}
+
+// ============================================================================
+// INPUT HANDLING (WASD / ARROWS, MOUSE LOOK + DRAG FALLBACK, E, R)
+// ============================================================================
+const keys = new Set();
+let pointerLocked = false;
+let draggingLook = false;
+let lastMouseX = 0;
+let lastMouseY = 0;
+
+function clearHeldInputs() {
+  keys.clear();
+  draggingLook = false;
+}
+
+document.addEventListener('pointerlockchange', () => {
+  pointerLocked = document.pointerLockElement === canvas;
+  document.getElementById('lock-banner').classList.toggle('hidden', pointerLocked);
+});
+
+document.addEventListener('pointerlockerror', () => {
+  pointerLocked = false;
+  document.getElementById('lock-banner').classList.remove('hidden');
+});
+
+canvas.addEventListener('mousedown', (e) => {
+  audio.ensure();
+  if (!pointerLocked && !state.completed && canvas.requestPointerLock) {
+    try {
+      const lockPromise = canvas.requestPointerLock();
+      if (lockPromise && typeof lockPromise.catch === 'function') {
+        lockPromise.catch(() => {});
+      }
+    } catch {
+      // Mouse-drag look fallback remains active
+    }
+  }
+  draggingLook = true;
+  lastMouseX = e.clientX;
+  lastMouseY = e.clientY;
+});
+
+window.addEventListener('mouseup', () => {
+  draggingLook = false;
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (state.completed) return;
+  let dx = 0;
+  let dy = 0;
+  if (pointerLocked) {
+    dx = e.movementX;
+    dy = e.movementY;
+  } else if (draggingLook) {
+    dx = e.clientX - lastMouseX;
+    dy = e.clientY - lastMouseY;
+    lastMouseX = e.clientX;
+    lastMouseY = e.clientY;
+  } else {
+    return;
+  }
+  state.player.yaw -= dx * 0.0022;
+  state.player.pitch = THREE.MathUtils.clamp(state.player.pitch - dy * 0.0020, -1.38, 1.35);
+});
+
+window.addEventListener('keydown', (e) => {
+  if (
+    e.code === 'ArrowUp' ||
+    e.code === 'ArrowDown' ||
+    e.code === 'ArrowLeft' ||
+    e.code === 'ArrowRight' ||
+    e.code === 'Space'
+  ) {
+    e.preventDefault();
+  }
+  audio.ensure();
+  keys.add(e.code);
+  if (e.code === 'KeyE' && !e.repeat) {
+    triggerInteract();
+  } else if (e.code === 'KeyR' && !e.repeat) {
+    restartGame();
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  keys.delete(e.code);
+});
+
+window.addEventListener('blur', clearHeldInputs);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) clearHeldInputs();
+});
+
+// ============================================================================
+// INTERACTION TARGETING & PROJECTED WATERLINES
+// ============================================================================
+let activeTarget = null;
+
+function findBestTarget() {
+  const eyePos = new THREE.Vector3(state.player.x, state.player.y + EYE_HEIGHT, state.player.z);
+  const lookDir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(state.player.pitch, state.player.yaw, 0, 'YXZ'));
+
+  let best = null;
+  let bestScore = -Infinity;
+
+  for (const item of interactables) {
+    if (!item.isAvailable()) continue;
+    const toItem = item.pos.clone().sub(eyePos);
+    const dist = toItem.length();
+    if (dist > 3.6) continue;
+    const dir = toItem.normalize();
+    const dot = lookDir.dot(dir);
+    if (dot < 0.42 && dist > 2.25) continue;
+    const score = dot * 2.2 - dist * 0.45;
+    if (score > bestScore) {
+      bestScore = score;
+      best = item;
+    }
+  }
+  return best;
+}
+
+function triggerInteract() {
+  if (state.completed) return;
+  const target = findBestTarget();
+  if (!target) {
+    // Give clear contextual hint if looking at a locked door
+    if (state.player.x < -2.0 && state.player.z < -3.0 && state.W > 0) {
+      showToast(state.W === 2 ? 'Archive entrance flooded — drain West first.' : 'Deep Archive Vault still holds 1 unit — drain West to 0.');
+    } else if (state.player.x > 2.0 && state.player.z < -3.0 && state.E > 0) {
+      showToast(state.E === 2 ? 'Shortcut Home flooded — drain East first.' : 'Shortcut Culvert holds 1 unit — drain East to 0.');
+    }
+    return;
+  }
+  state.anim.wheelSpin[target.id] = 1.0;
+  target.onUse();
+}
+
+function updateProjectedWaterlines() {
+  waterWest.projGroup.visible = false;
+  waterEast.projGroup.visible = false;
+  waterGallery.projGroup.visible = false;
+
+  const promptBox = document.getElementById('prompt-box');
+  const promptAction = document.getElementById('prompt-action');
+  const promptPreview = document.getElementById('prompt-preview');
+  const crosshair = document.getElementById('crosshair');
+
+  if (!activeTarget || state.completed) {
+    promptBox.classList.remove('visible');
+    crosshair.classList.remove('active');
+    return;
+  }
+
+  crosshair.classList.add('active');
+  promptBox.classList.add('visible');
+  promptAction.innerHTML = `<span class="key-cap">E</span>${activeTarget.label}`;
+
+  const info = activeTarget.getPreview();
+  promptPreview.innerHTML = info ? info.html : '';
+
+  if (info && info.next) {
+    const { next } = info;
+    const pulse = 0.20 + Math.sin(state.anim.time * 5.2) * 0.06;
+    const applyProj = (vol, currU, nextU, levels) => {
+      if (currU === nextU) return;
+      vol.projGroup.visible = true;
+      vol.projGroup.position.y = levels[nextU];
+      const rising = nextU > currU;
+      const color = rising ? '#52f3ff' : '#f3b155';
+      vol.projPlaneMat.color.set(color);
+      vol.projPlaneMat.opacity = pulse;
+      vol.frameMat.color.set(color);
+    };
+    applyProj(waterWest, state.W, next.W, WEST_WATER_Y);
+    applyProj(waterEast, state.E, next.E, EAST_WATER_Y);
+    applyProj(waterGallery, state.G, next.G, GALLERY_WATER_Y);
+  }
+}
+
+// ============================================================================
+// HUD & COMPLETION / RESTART
+// ============================================================================
+let toastTimer = 0;
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('visible');
+  toastTimer = 3.2;
+}
+
+function renderPips(id, count, projCount) {
+  const el = document.getElementById(id);
+  el.innerHTML = '';
+  for (let i = 0; i < 2; i++) {
+    const pip = document.createElement('span');
+    pip.className = 'pip';
+    const isFilled = i < count;
+    if (isFilled) pip.classList.add('filled');
+    if (projCount !== null && projCount !== undefined) {
+      if (!isFilled && i < projCount) pip.classList.add('proj-add');
+      if (isFilled && i >= projCount) pip.classList.add('proj-sub');
+    }
+    el.appendChild(pip);
+  }
+}
+
+function updateHud() {
+  const info = activeTarget?.getPreview?.();
+  const next = info?.next || null;
+
+  renderPips('pips-W', state.W, next?.W);
+  renderPips('pips-E', state.E, next?.E);
+  renderPips('pips-G', state.G, next?.G);
+
+  const total = state.W + state.E + state.G;
+  document.getElementById('supply-tag').textContent = `Supply: ${total} / ${TOTAL_WATER}`;
+
+  const d = describeWaterState(state);
+  const statusEl = document.getElementById('status-line');
+  const westTxt = d.ferryUp ? '<b>Ferry UP</b> · Archive FLOODED' : state.W === 0 ? 'Ferry down · <b>Deep Archive DRY</b>' : 'Ferry IDLE · Archive sill dry';
+  const eastTxt = d.bridgeDown ? '<b>Footbridge DOWN</b> · Shortcut FLOODED' : state.E === 0 ? 'Bridge up · <b>Shortcut DRY</b>' : 'Bridge IDLE · Shortcut sill dry';
+  statusEl.innerHTML = `<span>West: ${westTxt}</span><span>East: ${eastTxt}</span>`;
+
+  document.getElementById('seal-gallery').classList.toggle('got', state.gallerySeal);
+  document.getElementById('seal-bell').classList.toggle('got', state.bellSeal);
+  document.getElementById('seal-archive').classList.toggle('got', state.archiveSeal);
+
+  const obj = document.getElementById('objective-text');
+  if (state.completed) {
+    obj.textContent = 'Expedition complete. Press R to restart.';
+  } else if (!state.gallerySeal) {
+    obj.textContent = 'Send 2 units West (Ferry) or East (Footbridge) to cross into the Gallery and inspect the Survey Pedestal.';
+  } else if (state.player.z < -6.5 && state.player.y > 3.5) {
+    obj.textContent = state.firstRoute === 'west'
+      ? 'Gallery reached via Ferry. Reclaim water into Gallery [E] to open the Bell-Vault & unflood the Archive, or descend the Dry Corridor to the Pump Room.'
+      : 'Gallery reached via Footbridge. Archive is already dry below! Reclaim 1 unit for Bell-Vault or 2 units for the Upper Town Gate.';
+  } else if (!state.archiveSeal) {
+    obj.textContent = 'Recover the Town Archive Seal (drain West to 0 at Pump Room) or extract through Shortcut Home (drain East to 0).';
+  } else {
+    obj.textContent = 'Archive Seal recovered! Extract via Shortcut Home (East = 0) or Upper Town Floodgate (Gallery = 2).';
+  }
+}
+
+function completeRun(exitKind) {
+  state.completed = {
+    exit: exitKind,
+    firstRoute: state.firstRoute || 'none',
+    seals: [state.gallerySeal, state.bellSeal, state.archiveSeal].filter(Boolean).length,
+    transfers: state.transfers,
+  };
+  audio.playChime(2);
+  if (document.pointerLockElement === canvas && document.exitPointerLock) {
+    try {
+      const exitPromise = document.exitPointerLock();
+      if (exitPromise && typeof exitPromise.catch === 'function') {
+        exitPromise.catch(() => {});
+      }
+    } catch {
+      // Ignore if pointer lock already exited
+    }
+  }
+
+  const endScreen = document.getElementById('end-screen');
+  const titleEl = document.getElementById('end-title');
+  const sumEl = document.getElementById('end-summary');
+  const gridEl = document.getElementById('end-grid');
+
+  const routeLabel = state.firstRoute === 'west' ? 'West Ferry' : state.firstRoute === 'east' ? 'East Counterweight Bridge' : 'Unknown';
+  const exitLabel = exitKind === 'upper' ? 'Upper Town Floodgate (Gallery 2/2)' : 'Shortcut Home (East 0/2)';
+  titleEl.textContent = state.completed.seals === 3
+    ? 'Complete Floodworks Survey & Extraction'
+    : 'Floodworks Extraction Complete';
+
+  sumEl.textContent = `You entered the Gallery via the ${routeLabel}, reclaimed water across the connected basins, and extracted via the ${exitLabel}.`;
+  gridEl.innerHTML = `
+    <div class="end-stat">First Crossing<b>${routeLabel}</b></div>
+    <div class="end-stat">Extraction Route<b>${exitLabel}</b></div>
+    <div class="end-stat">Seals Recovered<b>${state.completed.seals} / 3</b></div>
+    <div class="end-stat">Water Conservation<b>${state.W + state.E + state.G} / ${TOTAL_WATER} (${state.transfers} transfers)</b></div>
+  `;
+  endScreen.classList.add('open');
+  updateHud();
+}
+
+function restartGame() {
+  state = createInitialState();
+  ferryGroup.position.set(-9.7, state.anim.ferryY, 2.38);
+  document.getElementById('end-screen').classList.remove('open');
+  activeTarget = findBestTarget();
+  updateHud();
+  showToast('Floodworks reset · 1 West / 1 East / 0 Gallery.');
+  audio.playValve(false);
+}
+
+// ============================================================================
+// SIMULATION STEP & VISUAL ANIMATION
+// ============================================================================
+let lastTime = performance.now();
+
+function updatePlayer(dt) {
+  if (state.completed) return;
+
+  // Automatic Gallery checkpoint detection if stepping across Gallery center
+  if (!state.firstRoute && state.player.z < -7.8 && state.player.y > 3.5) {
+    state.firstRoute = state.W === 2 ? 'west' : 'east';
+    updateHud();
+  }
+
+  // Ferry auto-transit when stepping firmly onto Ferry deck while W === 2
+  const onFerryDeck = state.W === 2
+    && state.anim.ferryY > 3.85
+    && state.player.y > 3.5
+    && state.player.x >= -11.15 && state.player.x <= -8.25
+    && Math.abs(state.player.z - ferryGroup.position.z) < 1.65;
+
+  const offFerryToPier = state.player.surface === 'stone' && (state.player.z > 4.42 || state.player.z < -4.42);
+  if (offFerryToPier) {
+    state.ferryArmed = true;
+  }
+
+  if (onFerryDeck && state.ferryArmed && !state.ferryRiding) {
+    state.ferryRiding = true;
+    state.ferryAtNorth = !state.ferryAtNorth;
+    audio.playMechanism('ferry');
+  }
+
+  if (state.ferryRiding) {
+    const targetTransit = state.ferryAtNorth ? 1 : 0;
+    const prevZ = THREE.MathUtils.lerp(2.38, -2.38, state.ferryTransit);
+    const step = 0.62 * dt;
+    if (targetTransit > state.ferryTransit) {
+      state.ferryTransit = Math.min(1, state.ferryTransit + step);
+    } else {
+      state.ferryTransit = Math.max(0, state.ferryTransit - step);
+    }
+    const nextZ = THREE.MathUtils.lerp(2.38, -2.38, state.ferryTransit);
+    const dz = nextZ - prevZ;
+    if (onFerryDeck || (Math.abs(state.player.z - prevZ) < 2.35 && state.player.x < -7.8 && state.player.y > 3.5)) {
+      state.player.z += dz;
+    }
+    if (state.ferryTransit === targetTransit) {
+      state.ferryRiding = false;
+      state.ferryArmed = false;
+    }
+  }
+
+  // Movement vector from WASD / Arrow keys
+  let fwd = 0;
+  let right = 0;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) fwd += 1;
+  if (keys.has('KeyS') || keys.has('ArrowDown')) fwd -= 1;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) right += 1;
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) right -= 1;
+
+  const moving = fwd !== 0 || right !== 0;
+  if (moving) {
+    const len = Math.hypot(fwd, right);
+    fwd /= len;
+    right /= len;
+    const sinY = Math.sin(state.player.yaw);
+    const cosY = Math.cos(state.player.yaw);
+    // Forward is (-sinY, -cosY), Right is (cosY, -sinY)
+    const vx = (-sinY * fwd + cosY * right) * WALK_SPEED * dt;
+    const vz = (-cosY * fwd - sinY * right) * WALK_SPEED * dt;
+
+    // Separate axis slide collision against walkable boundaries
+    const nx = state.player.x + vx;
+    if (canOccupy(nx, state.player.z, state.player.y)) {
+      state.player.x = nx;
+    }
+    const nz = state.player.z + vz;
+    if (canOccupy(state.player.x, nz, state.player.y)) {
+      state.player.z = nz;
+    }
+  }
+
+  // Ground vertical snap / one-way drop gravity
+  const support = findWalkableSupport(state.player.x, state.player.z, state.player.y);
+  if (support) {
+    state.player.surface = support.surface;
+    if (state.player.y > support.y + 0.08) {
+      state.player.vy -= 22.0 * dt;
+      state.player.y = Math.max(support.y, state.player.y + state.player.vy * dt);
+      if (state.player.y <= support.y + 0.01) {
+        state.player.y = support.y;
+        state.player.vy = 0;
+      }
+    } else {
+      state.player.y = support.y;
+      state.player.vy = 0;
+    }
+  }
+
+  audio.tickAmbient(dt, moving, state.player.surface);
+
+  const bob = moving ? Math.sin(state.anim.time * 9.5) * 0.032 : 0;
+  camera.position.set(state.player.x, state.player.y + EYE_HEIGHT + bob, state.player.z);
+  camera.rotation.set(state.player.pitch, state.player.yaw, 0, 'YXZ');
+}
+
+function animateScene(dt) {
+  state.anim.time += dt;
+  const t = state.anim.time;
+
+  // Smooth water elevation lerps toward discrete unit targets
+  const lerpToward = (cur, target, speed) => {
+    const d = target - cur;
+    if (Math.abs(d) < 0.001) return target;
+    return cur + Math.sign(d) * Math.min(Math.abs(d), speed * dt);
+  };
+
+  state.anim.westY = lerpToward(state.anim.westY, WEST_WATER_Y[state.W], 1.85);
+  state.anim.eastY = lerpToward(state.anim.eastY, EAST_WATER_Y[state.E], 1.85);
+  state.anim.galleryY = lerpToward(state.anim.galleryY, GALLERY_WATER_Y[state.G], 1.75);
+
+  // Animate water surface planes + vertex waves
+  const animateWater = (vol, yLevel, phaseOffset) => {
+    vol.mesh.position.y = yLevel;
+    vol.underBox.position.y = yLevel - 2.22;
+    vol.underBox.visible = yLevel > 0.1;
+
+    const pos = vol.geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i);
+      const pz = pos.getZ(i);
+      const wave = Math.sin(px * 0.85 + t * 2.1 + phaseOffset) * Math.cos(pz * 0.72 - t * 1.6) * 0.028;
+      pos.setY(i, vol.baseY[i] + wave);
+    }
+    pos.needsUpdate = true;
+    vol.geo.computeVertexNormals();
+  };
+
+  animateWater(waterWest, state.anim.westY, 0);
+  animateWater(waterEast, state.anim.eastY, 1.7);
+  animateWater(waterGallery, state.anim.galleryY, 3.1);
+
+  // West Ferry floats with West water (capped at dock height 4.20 when W === 2)
+  const targetFerryY = state.W === 2 && state.anim.westY > 3.2
+    ? 4.18
+    : Math.max(0.18, state.anim.westY + 0.14);
+  state.anim.ferryY = lerpToward(state.anim.ferryY, targetFerryY, 1.9);
+  const fz = THREE.MathUtils.lerp(2.38, -2.38, state.ferryTransit);
+  const bobFerry = state.W > 0 ? Math.sin(t * 2.3) * 0.025 : 0;
+  ferryGroup.position.set(-9.7, state.anim.ferryY + bobFerry, fz);
+
+  // East Counterweight & Hinged Footbridge (lowers smoothly when East water crosses threshold 2)
+  const targetCWY = state.E === 2 ? 3.55 : state.E === 1 ? 1.25 : 0.45;
+  state.anim.counterweightY = lerpToward(state.anim.counterweightY, targetCWY, 1.9);
+  counterweightGroup.position.y = state.anim.counterweightY;
+
+  const targetBridgeAngle = state.E === 2 && state.anim.eastY > 3.1 ? 0 : 0.82;
+  state.anim.bridgeAngle = lerpToward(state.anim.bridgeAngle, targetBridgeAngle, 1.05);
+  bridgePivot.rotation.x = -state.anim.bridgeAngle;
+
+  // Iron gates & bars (discrete threshold driven)
+  state.anim.bellGateLift = lerpToward(state.anim.bellGateLift, state.G >= 1 ? 2.5 : 0, 2.4);
+  bellGate.position.y = UPPER_Y + state.anim.bellGateLift;
+
+  state.anim.upperGateLift = lerpToward(state.anim.upperGateLift, state.G === 2 ? 2.5 : 0, 2.4);
+  upperGate.position.y = UPPER_Y + state.anim.upperGateLift;
+
+  state.anim.archiveGrilleLift = lerpToward(state.anim.archiveGrilleLift, state.gallerySeal ? 2.2 : 0, 2.4);
+  archiveGrille.position.y = 1.45 + state.anim.archiveGrilleLift;
+
+  state.anim.shortcutBarLift = lerpToward(state.anim.shortcutBarLift, state.gallerySeal ? 2.2 : 0, 2.4);
+  shortcutBar.position.y = 1.45 + state.anim.shortcutBarLift;
+
+  // Submerging Doorway Lights (visibly dim & shift murky underwater as water swallows doorway!)
+  const updateDoorLight = (door, waterLevel) => {
+    const subRatio = THREE.MathUtils.clamp((waterLevel - 1.9) / 1.4, 0, 1);
+    door.light.intensity = THREE.MathUtils.lerp(4.8, 0.75, subRatio);
+    door.light.color.copy(door.baseColor).lerp(new THREE.Color('#1c5d6e'), subRatio * 0.85);
+    door.lantern.material.emissiveIntensity = THREE.MathUtils.lerp(1.7, 0.3, subRatio);
+  };
+  updateDoorLight(archiveDoor, state.anim.westY);
+  updateDoorLight(shortcutDoor, state.anim.eastY);
+
+  // Depth Gauge Bars (lit when filled)
+  const updateGauge = (pips, count, colorHex) => {
+    pips.forEach((bar, i) => {
+      const lit = i < count;
+      bar.material.color.set(lit ? colorHex : '#1b2b34');
+      bar.material.emissive.set(lit ? colorHex : '#0c2a36');
+      bar.material.emissiveIntensity = lit ? 1.5 : 0.35;
+    });
+  };
+  updateGauge(gaugeWest, state.W, '#54e4ff');
+  updateGauge(gaugeEast, state.E, '#f3b155');
+  updateGauge(gaugeGallery, state.G, '#6ef5aa');
+
+  // Pipe pulse when transferring
+  if (state.anim.pipePulse > 0) {
+    state.anim.pipePulse = Math.max(0, state.anim.pipePulse - dt * 0.85);
+    mats.pipe.emissive.set('#1f788f');
+    mats.pipe.emissiveIntensity = state.anim.pipePulse * 1.4;
+  } else {
+    mats.pipe.emissiveIntensity = 0;
+  }
+
+  // Wheel & Pedestal rotations + target glow
+  for (const item of interactables) {
+    const avail = item.isAvailable();
+    const isPedestal = item.id.startsWith('pedestal') || item.id.startsWith('exit');
+    item.group.visible = avail || isPedestal || item.id.startsWith('valve') || item.id.startsWith('gallery-reclaim') || item.id.startsWith('pump');
+    if (item.gem) {
+      const collected = (item.id === 'pedestal-gallery' && state.gallerySeal)
+        || (item.id === 'pedestal-bell' && state.bellSeal)
+        || (item.id === 'pedestal-archive' && state.archiveSeal);
+      item.gem.visible = !collected;
+      if (item.light) item.light.intensity = collected ? 0.4 : 2.2;
+    }
+    const spin = state.anim.wheelSpin[item.id] || 0;
+    if (spin > 0) {
+      item.wheel.rotation.z += dt * 7.5;
+      state.anim.wheelSpin[item.id] = Math.max(0, spin - dt * 1.3);
+    }
+    if (item.gem) {
+      item.gem.rotation.y += dt * 1.2;
+      item.gem.position.y = 1.28 + Math.sin(t * 2.5) * 0.06;
+    }
+    const isFocused = activeTarget && activeTarget.id === item.id;
+    if (item.wheelMat) {
+      item.wheelMat.emissiveIntensity = isFocused ? 1.05 : (item.gem ? 1.4 : 0.22);
+    }
+  }
+
+  if (toastTimer > 0) {
+    toastTimer -= dt;
+    if (toastTimer <= 0) {
+      document.getElementById('toast').classList.remove('visible');
+    }
+  }
+}
+
+function tick(now) {
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+
+  updatePlayer(dt);
+  const prevTarget = activeTarget;
+  activeTarget = findBestTarget();
+  if (prevTarget !== activeTarget) {
+    updateHud();
+  }
+  animateScene(dt);
+  updateProjectedWaterlines();
+
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+
+// ============================================================================
+// VERIFICATION / TELEMETRY HOOK (READ-ONLY INSPECTOR)
+// ============================================================================
+window.__HBW__ = {
+  getState: () => ({
+    W: state.W,
+    E: state.E,
+    G: state.G,
+    total: state.W + state.E + state.G,
+    firstRoute: state.firstRoute,
+    reclaimedAtGallery: state.reclaimedAtGallery,
+    gallerySeal: state.gallerySeal,
+    bellSeal: state.bellSeal,
+    archiveSeal: state.archiveSeal,
+    completed: state.completed,
+    transfers: state.transfers,
+    player: { ...state.player },
+    mechanisms: describeWaterState(state),
+    ferryPos: { x: ferryGroup.position.x, y: ferryGroup.position.y, z: ferryGroup.position.z },
+    bridgeAngle: state.anim.bridgeAngle,
+    activeTargetId: activeTarget ? activeTarget.id : null,
+  }),
+};
+
+// Initial frame prep
+activeTarget = findBestTarget();
+updateHud();
+updateProjectedWaterlines();
+camera.position.set(state.player.x, state.player.y + EYE_HEIGHT, state.player.z);
+camera.rotation.set(state.player.pitch, state.player.yaw, 0, 'YXZ');
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

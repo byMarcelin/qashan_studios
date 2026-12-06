@@ -1,0 +1,1105 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hold the Hole</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #090c12;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    outline: none;
+  }
+</style>
+<canvas aria-label="Hold the Hole"></canvas>
+<script type="module">
+  import { createGame } from '../../base/runtime.js';
+
+  const ROOM = { x: 140, y: 80, w: 680, h: 400 };
+  const VP = { x: ROOM.x + ROOM.w / 2, y: ROOM.y + ROOM.h / 2 };
+  const RUNNER_RADIUS = 18;
+  const DOOR_SPEED = 365;
+  const HUMAN_RUNNER_SPEED = 315;
+  const HELPER_SPEED = 285;
+  const HELPER_LATE_SPEED = 62;
+  const HELPER_LAG_SECONDS = 0.24;
+  const WARNING_Z = 0.22;
+  const WALL_SPEED = 0.215;
+  const NEXT_WALL_SPAWN_Z = 0.12;
+  const MAX_HITS = 1;
+
+  // Five disjoint rail layouts so holding the doorway still at any spot cannot survive the round.
+  const WALL_BLUEPRINTS = [
+    {
+      holeRadius: 74,
+      rail: { x1: 230, y1: 185, x2: 395, y2: 185, halfWidth: 30 },
+      label: 'UPPER-LEFT RAIL',
+    },
+    {
+      holeRadius: 58,
+      rail: { x1: 705, y1: 155, x2: 705, y2: 385, halfWidth: 30 },
+      label: 'RIGHT VERTICAL RAIL',
+    },
+    {
+      holeRadius: 66,
+      rail: { x1: 230, y1: 335, x2: 385, y2: 395, halfWidth: 30 },
+      label: 'LOWER-LEFT DIAGONAL',
+    },
+    {
+      holeRadius: 50,
+      rail: { x1: 505, y1: 390, x2: 635, y2: 390, halfWidth: 30 },
+      label: 'BOTTOM-RIGHT RAIL',
+    },
+    {
+      holeRadius: 44,
+      rail: { x1: 485, y1: 145, x2: 595, y2: 225, halfWidth: 30 },
+      label: 'UPPER-CENTER DIAGONAL',
+    },
+  ];
+
+  // Procedural Web Audio synthesizer for pass whoosh, collision thud, and mode click.
+  function createAudio() {
+    let ctx = null;
+    let noiseBuffer = null;
+
+    function unlock() {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!ctx) {
+        ctx = new AudioCtx();
+        const length = Math.floor(ctx.sampleRate * 0.5);
+        noiseBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < length; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+      }
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+    }
+
+    function ready() {
+      return ctx && ctx.state === 'running';
+    }
+
+    function playWhoosh() {
+      if (!ready()) return;
+      const now = ctx.currentTime;
+
+      const noise = ctx.createBufferSource();
+      noise.buffer = noiseBuffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.setValueAtTime(2.4, now);
+      filter.frequency.setValueAtTime(260, now);
+      filter.frequency.exponentialRampToValueAtTime(1650, now + 0.11);
+      filter.frequency.exponentialRampToValueAtTime(380, now + 0.28);
+
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.001, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.22, now + 0.06);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.29);
+
+      noise.connect(filter).connect(noiseGain).connect(ctx.destination);
+      noise.onended = () => {
+        noise.disconnect();
+        filter.disconnect();
+        noiseGain.disconnect();
+      };
+      noise.start(now);
+      noise.stop(now + 0.3);
+
+      const chime = ctx.createOscillator();
+      const chimeGain = ctx.createGain();
+      chime.type = 'sine';
+      chime.frequency.setValueAtTime(380, now);
+      chime.frequency.exponentialRampToValueAtTime(760, now + 0.18);
+      chimeGain.gain.setValueAtTime(0.001, now);
+      chimeGain.gain.exponentialRampToValueAtTime(0.07, now + 0.02);
+      chimeGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+
+      chime.connect(chimeGain).connect(ctx.destination);
+      chime.onended = () => {
+        chime.disconnect();
+        chimeGain.disconnect();
+      };
+      chime.start(now);
+      chime.stop(now + 0.21);
+    }
+
+    function playThud() {
+      if (!ready()) return;
+      const now = ctx.currentTime;
+
+      const sub = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      sub.type = 'triangle';
+      sub.frequency.setValueAtTime(145, now);
+      sub.frequency.exponentialRampToValueAtTime(36, now + 0.2);
+      subGain.gain.setValueAtTime(0.001, now);
+      subGain.gain.exponentialRampToValueAtTime(0.36, now + 0.008);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+      sub.connect(subGain).connect(ctx.destination);
+      sub.onended = () => {
+        sub.disconnect();
+        subGain.disconnect();
+      };
+      sub.start(now);
+      sub.stop(now + 0.23);
+
+      const burst = ctx.createBufferSource();
+      burst.buffer = noiseBuffer;
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.setValueAtTime(480, now);
+      lowpass.frequency.exponentialRampToValueAtTime(85, now + 0.13);
+
+      const burstGain = ctx.createGain();
+      burstGain.gain.setValueAtTime(0.001, now);
+      burstGain.gain.exponentialRampToValueAtTime(0.24, now + 0.006);
+      burstGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+      burst.connect(lowpass).connect(burstGain).connect(ctx.destination);
+      burst.onended = () => {
+        burst.disconnect();
+        lowpass.disconnect();
+        burstGain.disconnect();
+      };
+      burst.start(now);
+      burst.stop(now + 0.15);
+    }
+
+    function playToggle() {
+      if (!ready()) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(660, now + 0.05);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(0.06, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      osc.connect(gain).connect(ctx.destination);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
+      osc.start(now);
+      osc.stop(now + 0.07);
+    }
+
+    return { unlock, playWhoosh, playThud, playToggle };
+  }
+
+  const sfx = createAudio();
+  window.addEventListener('keydown', () => sfx.unlock(), { passive: true });
+  window.addEventListener('pointerdown', () => sfx.unlock(), { passive: true });
+
+  function clamp(v, min, max) {
+    return Math.max(min, Math.min(max, v));
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function closestPointOnSegment(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq <= 0.0001) return { x: x1, y: y1, dist: Math.hypot(px - x1, py - y1) };
+    const t = clamp(((px - x1) * dx + (py - y1) * dy) / lenSq, 0, 1);
+    const cx = x1 + t * dx;
+    const cy = y1 + t * dy;
+    return { x: cx, y: cy, dist: Math.hypot(px - cx, py - cy) };
+  }
+
+  function isOnRail(x, y, rail) {
+    return closestPointOnSegment(x, y, rail.x1, rail.y1, rail.x2, rail.y2).dist <= rail.halfWidth;
+  }
+
+  function depthScale(z) {
+    return 1 / (1 + Math.max(-0.35, z) * 1.9);
+  }
+
+  function projectPoint(x, y, z) {
+    const s = depthScale(z);
+    return {
+      x: VP.x + (x - VP.x) * s,
+      y: VP.y + (y - VP.y) * s,
+      s,
+    };
+  }
+
+  function makeWall(index, startZ) {
+    const bp = WALL_BLUEPRINTS[index];
+    return {
+      index,
+      holeRadius: bp.holeRadius,
+      rail: { ...bp.rail },
+      label: bp.label,
+      z: startZ,
+      resolved: false,
+      outcome: null, // 'pass' | 'hit'
+      spawnedNext: false,
+      alpha: 1,
+    };
+  }
+
+  function getDelayedSafeTarget(state, targetTime) {
+    const hist = state.safeHistory;
+    if (hist.length === 0) return state.lastSafeDoor;
+    if (targetTime <= hist[0].t) return { x: hist[0].x, y: hist[0].y };
+    const last = hist[hist.length - 1];
+    if (targetTime >= last.t) return { x: last.x, y: last.y };
+    for (let i = hist.length - 1; i > 0; i--) {
+      const b = hist[i];
+      const a = hist[i - 1];
+      if (targetTime >= a.t && targetTime <= b.t) {
+        const span = Math.max(0.0001, b.t - a.t);
+        const u = (targetTime - a.t) / span;
+        return { x: lerp(a.x, b.x, u), y: lerp(a.y, b.y, u) };
+      }
+    }
+    return { x: last.x, y: last.y };
+  }
+
+  function spawnParticles(state, x, y, color, count, speedMin, speedMax) {
+    for (let i = 0; i < count; i++) {
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const speed = speedMin + Math.random() * (speedMax - speedMin);
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 0,
+        maxLife: 0.28 + Math.random() * 0.26,
+        size: 2.5 + Math.random() * 3.5,
+        color,
+      });
+    }
+  }
+
+  createGame({
+    canvas: document.querySelector('canvas'),
+    width: 960,
+    height: 540,
+
+    start() {
+      const firstWall = makeWall(0, 0.58);
+      return {
+        elapsed: 0,
+        status: 'playing', // 'playing' | 'won' | 'lost'
+        humanRunner: false,
+        hits: 0,
+        passed: 0,
+        door: {
+          x: VP.x,
+          y: VP.y,
+          displayRadius: firstWall.holeRadius,
+        },
+        runner: {
+          x: VP.x,
+          y: VP.y,
+          vx: 0,
+          vy: 0,
+          trail: [],
+        },
+        lastSafeDoor: { x: VP.x, y: VP.y },
+        safeHistory: [{ t: 0, x: VP.x, y: VP.y }],
+        walls: [firstWall],
+        wallOutcomes: Array(WALL_BLUEPRINTS.length).fill(null),
+        nextWallIndex: 1,
+        rings: [],
+        particles: [],
+        popups: [],
+        flashAlpha: 0,
+        flashColor: '#ff4d6d',
+      };
+    },
+
+    update(state, dt, api) {
+      if (api.pressed('KeyP')) {
+        state.humanRunner = !state.humanRunner;
+        sfx.unlock();
+        sfx.playToggle();
+        state.popups.push({
+          x: state.runner.x,
+          y: state.runner.y - 30,
+          text: state.humanRunner ? 'HUMAN P2 (ARROWS)' : 'HELPER P2',
+          color: state.humanRunner ? '#ffd166' : '#8ecae6',
+          life: 0,
+          maxLife: 0.9,
+        });
+      }
+
+      // Decay visual effects even after round ends.
+      state.flashAlpha = Math.max(0, state.flashAlpha - dt * 2.6);
+      for (let i = state.rings.length - 1; i >= 0; i--) {
+        const ring = state.rings[i];
+        ring.life += dt;
+        if (ring.life >= ring.maxLife) state.rings.splice(i, 1);
+      }
+      for (let i = state.particles.length - 1; i >= 0; i--) {
+        const p = state.particles[i];
+        p.life += dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vx *= 0.93;
+        p.vy *= 0.93;
+        if (p.life >= p.maxLife) state.particles.splice(i, 1);
+      }
+      for (let i = state.popups.length - 1; i >= 0; i--) {
+        const pop = state.popups[i];
+        pop.life += dt;
+        pop.y -= 28 * dt;
+        if (pop.life >= pop.maxLife) state.popups.splice(i, 1);
+      }
+
+      if (state.status !== 'playing') return;
+
+      state.elapsed += dt;
+
+      const activeWall = state.walls.find((w) => !w.resolved) ?? null;
+      const targetRadius = activeWall ? activeWall.holeRadius : WALL_BLUEPRINTS[WALL_BLUEPRINTS.length - 1].holeRadius;
+      state.door.displayRadius = lerp(state.door.displayRadius, targetRadius, Math.min(1, dt * 16));
+
+      // P1: WASD moves the circular opening.
+      let ddx = 0;
+      let ddy = 0;
+      if (api.down('KeyA')) ddx -= 1;
+      if (api.down('KeyD')) ddx += 1;
+      if (api.down('KeyW')) ddy -= 1;
+      if (api.down('KeyS')) ddy += 1;
+      if (ddx !== 0 || ddy !== 0) {
+        const len = Math.hypot(ddx, ddy);
+        state.door.x += (ddx / len) * DOOR_SPEED * dt;
+        state.door.y += (ddy / len) * DOOR_SPEED * dt;
+      }
+      const doorPad = targetRadius;
+      state.door.x = clamp(state.door.x, ROOM.x + doorPad, ROOM.x + ROOM.w - doorPad);
+      state.door.y = clamp(state.door.y, ROOM.y + doorPad, ROOM.y + ROOM.h - doorPad);
+
+      const doorValid = activeWall ? isOnRail(state.door.x, state.door.y, activeWall.rail) : true;
+      if (doorValid) {
+        state.lastSafeDoor = { x: state.door.x, y: state.door.y };
+        state.safeHistory.push({ t: state.elapsed, x: state.door.x, y: state.door.y });
+        while (state.safeHistory.length > 120 && state.safeHistory[1].t < state.elapsed - 1.5) {
+          state.safeHistory.shift();
+        }
+      }
+
+      // P2: Either human Arrows or Helper AI.
+      const prevRx = state.runner.x;
+      const prevRy = state.runner.y;
+      if (state.humanRunner) {
+        let rdx = 0;
+        let rdy = 0;
+        if (api.down('ArrowLeft')) rdx -= 1;
+        if (api.down('ArrowRight')) rdx += 1;
+        if (api.down('ArrowUp')) rdy -= 1;
+        if (api.down('ArrowDown')) rdy += 1;
+        if (rdx !== 0 || rdy !== 0) {
+          const len = Math.hypot(rdx, rdy);
+          state.runner.x += (rdx / len) * HUMAN_RUNNER_SPEED * dt;
+          state.runner.y += (rdy / len) * HUMAN_RUNNER_SPEED * dt;
+        }
+      } else {
+        const inWarningPulse = activeWall ? activeWall.z <= WARNING_Z : false;
+        const target = getDelayedSafeTarget(state, state.elapsed - HELPER_LAG_SECONDS);
+        const tx = target.x - state.runner.x;
+        const ty = target.y - state.runner.y;
+        const dist = Math.hypot(tx, ty);
+        if (dist > 2) {
+          const speed = inWarningPulse ? HELPER_LATE_SPEED : HELPER_SPEED;
+          const step = Math.min(dist, speed * dt);
+          state.runner.x += (tx / dist) * step;
+          state.runner.y += (ty / dist) * step;
+        }
+      }
+      state.runner.x = clamp(state.runner.x, ROOM.x + RUNNER_RADIUS, ROOM.x + ROOM.w - RUNNER_RADIUS);
+      state.runner.y = clamp(state.runner.y, ROOM.y + RUNNER_RADIUS, ROOM.y + ROOM.h - RUNNER_RADIUS);
+      state.runner.vx = (state.runner.x - prevRx) / Math.max(dt, 0.001);
+      state.runner.vy = (state.runner.y - prevRy) / Math.max(dt, 0.001);
+
+      state.runner.trail.push({ x: state.runner.x, y: state.runner.y });
+      if (state.runner.trail.length > 9) state.runner.trail.shift();
+
+      // Advance walls and spawn next wall slightly before current crosses.
+      for (const wall of state.walls) {
+        wall.z -= WALL_SPEED * dt;
+
+        if (!wall.spawnedNext && wall.z <= NEXT_WALL_SPAWN_Z && state.nextWallIndex < WALL_BLUEPRINTS.length) {
+          wall.spawnedNext = true;
+          state.walls.push(makeWall(state.nextWallIndex, 1.0));
+          state.nextWallIndex += 1;
+        }
+
+        if (!wall.resolved && wall.z <= 0) {
+          wall.resolved = true;
+          const onRail = isOnRail(state.door.x, state.door.y, wall.rail);
+          const runnerDist = Math.hypot(state.runner.x - state.door.x, state.runner.y - state.door.y);
+          const fitsInside = runnerDist + RUNNER_RADIUS <= wall.holeRadius;
+
+          if (onRail && fitsInside) {
+            wall.outcome = 'pass';
+            state.wallOutcomes[wall.index] = 'pass';
+            state.passed += 1;
+            sfx.playWhoosh();
+            state.rings.push({
+              x: state.door.x,
+              y: state.door.y,
+              r: wall.holeRadius,
+              maxR: wall.holeRadius + 90,
+              color: '#36f5d2',
+              life: 0,
+              maxLife: 0.36,
+            });
+            spawnParticles(state, state.door.x, state.door.y, '#7bf1a8', 16, 120, 260);
+            state.popups.push({
+              x: state.door.x,
+              y: state.door.y - wall.holeRadius - 12,
+              text: `WALL ${wall.index + 1} CLEAR`,
+              color: '#36f5d2',
+              life: 0,
+              maxLife: 0.85,
+            });
+          } else {
+            wall.outcome = 'hit';
+            state.wallOutcomes[wall.index] = 'hit';
+            state.hits += 1;
+            sfx.playThud();
+            api.hitstop(0.075);
+            api.shake(9, 0.22);
+            state.flashAlpha = 0.42;
+            state.flashColor = '#ff4d6d';
+
+            const impactX = onRail ? state.runner.x : state.door.x;
+            const impactY = onRail ? state.runner.y : state.door.y;
+            state.rings.push({
+              x: impactX,
+              y: impactY,
+              r: 18,
+              maxR: 110,
+              color: '#ff4d6d',
+              life: 0,
+              maxLife: 0.38,
+            });
+            spawnParticles(state, impactX, impactY, '#ff6b6b', 22, 140, 320);
+            state.popups.push({
+              x: impactX,
+              y: impactY - 34,
+              text: onRail ? 'EDGE HIT!' : 'OFF RAIL!',
+              color: '#ff6b6b',
+              life: 0,
+              maxLife: 0.95,
+            });
+
+            if (state.hits > MAX_HITS) {
+              state.status = 'lost';
+            }
+          }
+
+          if (state.status === 'playing' && wall.index === WALL_BLUEPRINTS.length - 1) {
+            state.status = 'won';
+          }
+        }
+
+        if (wall.resolved) {
+          wall.alpha = Math.max(0, 1 + wall.z * 4.5);
+        }
+      }
+
+      // Clean up walls that have swept past camera.
+      state.walls = state.walls.filter((w) => w.z > -0.24);
+    },
+
+    draw(state, ctx, api) {
+      // Background
+      ctx.fillStyle = '#0d131f';
+      ctx.fillRect(0, 0, api.width, api.height);
+
+      // Room corridor backdrop
+      const far = projectPoint(ROOM.x, ROOM.y, 1.15);
+      const farW = ROOM.w * far.s;
+      const farH = ROOM.h * far.s;
+
+      const roomGrad = ctx.createLinearGradient(0, ROOM.y, 0, ROOM.y + ROOM.h);
+      roomGrad.addColorStop(0, '#131d2e');
+      roomGrad.addColorStop(0.5, '#19263c');
+      roomGrad.addColorStop(1, '#111a29');
+      ctx.fillStyle = roomGrad;
+      ctx.fillRect(ROOM.x, ROOM.y, ROOM.w, ROOM.h);
+
+      // Perspective corridor ribs and diagonal corner lines
+      ctx.strokeStyle = 'rgba(138, 179, 232, 0.14)';
+      ctx.lineWidth = 1.5;
+      const corners = [
+        [ROOM.x, ROOM.y, far.x, far.y],
+        [ROOM.x + ROOM.w, ROOM.y, far.x + farW, far.y],
+        [ROOM.x + ROOM.w, ROOM.y + ROOM.h, far.x + farW, far.y + farH],
+        [ROOM.x, ROOM.y + ROOM.h, far.x, far.y + farH],
+      ];
+      for (const [x0, y0, x1, y1] of corners) {
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+      }
+      for (const zRib of [0.25, 0.55, 0.85, 1.15]) {
+        const p = projectPoint(ROOM.x, ROOM.y, zRib);
+        ctx.strokeRect(p.x, p.y, ROOM.w * p.s, ROOM.h * p.s);
+      }
+
+      // Far end cap
+      ctx.fillStyle = '#0a101a';
+      ctx.fillRect(far.x, far.y, farW, farH);
+
+      // Determine active and next wall
+      const activeWall = state.walls.find((w) => !w.resolved) ?? null;
+      const nextWall = state.walls.find((w) => !w.resolved && w !== activeWall) ?? null;
+      const upcomingBlueprint =
+        !nextWall && activeWall && activeWall.index + 1 < WALL_BLUEPRINTS.length
+          ? WALL_BLUEPRINTS[activeWall.index + 1]
+          : null;
+
+      // Announce upcoming next wall's opening travel range faintly on the frontal plane
+      const previewRail = nextWall ? nextWall.rail : upcomingBlueprint ? upcomingBlueprint.rail : null;
+      if (previewRail && state.status === 'playing') {
+        drawRail(ctx, previewRail, { preview: true, warning: false });
+      }
+
+      // Draw active wall's opening travel range as visible rails on the frontal plane
+      if (activeWall && state.status === 'playing') {
+        const warning = activeWall.z <= WARNING_Z;
+        drawRail(ctx, activeWall.rail, { preview: false, warning });
+      }
+
+      // Draw incoming walls back-to-front (largest z first)
+      const sortedWalls = [...state.walls].sort((a, b) => b.z - a.z);
+      for (const wall of sortedWalls) {
+        drawWall(ctx, wall, state.door, state.elapsed);
+      }
+
+      // Frontal room border frame
+      ctx.strokeStyle = activeWall && activeWall.z <= WARNING_Z ? 'rgba(255, 118, 87, 0.72)' : 'rgba(130, 178, 240, 0.42)';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(ROOM.x, ROOM.y, ROOM.w, ROOM.h);
+
+      // Clip effects, aperture, and runner cleanly inside frontal room
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(ROOM.x, ROOM.y, ROOM.w, ROOM.h);
+      ctx.clip();
+
+      // Expanding rings
+      for (const ring of state.rings) {
+        const t = ring.life / ring.maxLife;
+        const r = lerp(ring.r, ring.maxR, 1 - (1 - t) * (1 - t));
+        ctx.save();
+        ctx.globalAlpha = (1 - t) * 0.85;
+        ctx.strokeStyle = ring.color;
+        ctx.lineWidth = 4 * (1 - t) + 1;
+        ctx.beginPath();
+        ctx.arc(ring.x, ring.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Draw P1 Aperture (circular opening) and P2 Runner on the same frontal plane
+      const doorRadius = state.door.displayRadius;
+      const onRail = activeWall ? isOnRail(state.door.x, state.door.y, activeWall.rail) : true;
+      const runnerDist = Math.hypot(state.runner.x - state.door.x, state.runner.y - state.door.y);
+      const runnerInside = runnerDist + RUNNER_RADIUS <= (activeWall ? activeWall.holeRadius : doorRadius);
+      const isWarning = activeWall ? activeWall.z <= WARNING_Z : false;
+
+      drawAperture(ctx, state.door.x, state.door.y, doorRadius, {
+        onRail,
+        runnerInside,
+        isWarning,
+        activeRail: activeWall ? activeWall.rail : null,
+        elapsed: state.elapsed,
+      });
+
+      drawRunner(ctx, state.runner, {
+        human: state.humanRunner,
+        safe: onRail && runnerInside,
+        isWarning,
+      });
+
+      // Particles & popups
+      for (const p of state.particles) {
+        const alpha = 1 - p.life / p.maxLife;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * alpha, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      for (const pop of state.popups) {
+        const alpha = 1 - pop.life / pop.maxLife;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = '700 15px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = pop.color;
+        ctx.fillText(pop.text, pop.x, pop.y);
+        ctx.restore();
+      }
+
+      if (state.flashAlpha > 0) {
+        ctx.save();
+        ctx.globalAlpha = state.flashAlpha;
+        ctx.fillStyle = state.flashColor;
+        ctx.fillRect(ROOM.x, ROOM.y, ROOM.w, ROOM.h);
+        ctx.restore();
+      }
+
+      ctx.restore();
+
+      // HUD (top & bottom bars)
+      drawHUD(ctx, api, state, activeWall, onRail, runnerInside);
+
+      // End-of-round card
+      if (state.status !== 'playing') {
+        drawOutcomeOverlay(ctx, state);
+      }
+    },
+  });
+
+  function drawRail(ctx, rail, { preview, warning }) {
+    const dx = rail.x2 - rail.x1;
+    const dy = rail.y2 - rail.y1;
+    const len = Math.max(1, Math.hypot(dx, dy));
+    const nx = -dy / len;
+    const ny = dx / len;
+    const hw = rail.halfWidth;
+
+    ctx.save();
+    if (preview) {
+      ctx.strokeStyle = 'rgba(130, 175, 225, 0.28)';
+      ctx.fillStyle = 'rgba(130, 175, 225, 0.05)';
+      ctx.setLineDash([7, 7]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(rail.x1, rail.y1);
+      ctx.lineTo(rail.x2, rail.y2);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(rail.x1, rail.y1, hw, 0, Math.PI * 2);
+      ctx.arc(rail.x2, rail.y2, hw, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.setLineDash([]);
+      ctx.font = '600 11px system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(170, 204, 242, 0.55)';
+      ctx.textAlign = 'center';
+      ctx.fillText('NEXT RAIL', (rail.x1 + rail.x2) / 2, (rail.y1 + rail.y2) / 2 - hw - 7);
+      ctx.restore();
+      return;
+    }
+
+    // Active rail capsule bed
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = warning ? 'rgba(255, 145, 77, 0.16)' : 'rgba(54, 245, 210, 0.12)';
+    ctx.lineWidth = hw * 2;
+    ctx.beginPath();
+    ctx.moveTo(rail.x1, rail.y1);
+    ctx.lineTo(rail.x2, rail.y2);
+    ctx.stroke();
+
+    // Twin metallic rail bars along the allowed travel bounds
+    ctx.strokeStyle = warning ? 'rgba(255, 168, 92, 0.85)' : 'rgba(92, 232, 206, 0.72)';
+    ctx.lineWidth = 3;
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(rail.x1 + nx * hw * side, rail.y1 + ny * hw * side);
+      ctx.lineTo(rail.x2 + nx * hw * side, rail.y2 + ny * hw * side);
+      ctx.stroke();
+    }
+
+    // Center guide rail & tick marks
+    ctx.strokeStyle = 'rgba(210, 245, 255, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.moveTo(rail.x1, rail.y1);
+    ctx.lineTo(rail.x2, rail.y2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // End stops
+    for (const [ex, ey] of [[rail.x1, rail.y1], [rail.x2, rail.y2]]) {
+      ctx.strokeStyle = warning ? '#ff9f43' : '#5ce8ce';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(ex, ey, hw, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#0d131f';
+      ctx.beginPath();
+      ctx.arc(ex, ey, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  function drawWall(ctx, wall, door, elapsed) {
+    const p = projectPoint(ROOM.x, ROOM.y, wall.z);
+    const w = ROOM.w * p.s;
+    const h = ROOM.h * p.s;
+    const isWarning = !wall.resolved && wall.z <= WARNING_Z;
+    const pulse = isWarning ? 0.5 + 0.5 * Math.sin(elapsed * 26) : 0;
+
+    ctx.save();
+    ctx.globalAlpha = wall.alpha * (wall.resolved ? 0.55 : 0.78);
+
+    const doorCenter = projectPoint(door.x, door.y, wall.z);
+    const holeR = wall.holeRadius * p.s;
+    const onRail = isOnRail(door.x, door.y, wall.rail);
+
+    // Draw the incoming wall slab, punching the circular cutout only when P1 is aligned on the rail
+    ctx.beginPath();
+    ctx.rect(p.x, p.y, w, h);
+    if (onRail && !wall.resolved) {
+      ctx.moveTo(doorCenter.x + holeR, doorCenter.y);
+      ctx.arc(doorCenter.x, doorCenter.y, holeR, 0, Math.PI * 2, true);
+    }
+
+    const wallFill = wall.outcome === 'hit'
+      ? '#4d1b28'
+      : isWarning
+        ? `rgb(${Math.round(52 + pulse * 42)}, ${Math.round(44 + pulse * 10)}, ${Math.round(68 - pulse * 12)})`
+        : '#23324a';
+    ctx.fillStyle = wallFill;
+    ctx.fill('evenodd');
+
+    // Panel grid lines on the wall surface
+    ctx.strokeStyle = 'rgba(180, 210, 250, 0.14)';
+    ctx.lineWidth = Math.max(1, 1.5 * p.s);
+    ctx.beginPath();
+    ctx.moveTo(p.x + w * 0.5, p.y);
+    ctx.lineTo(p.x + w * 0.5, p.y + h);
+    ctx.moveTo(p.x, p.y + h * 0.5);
+    ctx.lineTo(p.x + w, p.y + h * 0.5);
+    ctx.stroke();
+
+    // Projected rail track on the wall face itself
+    const r1 = projectPoint(wall.rail.x1, wall.rail.y1, wall.z);
+    const r2 = projectPoint(wall.rail.x2, wall.rail.y2, wall.z);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = isWarning ? 'rgba(255, 166, 92, 0.72)' : 'rgba(92, 232, 206, 0.52)';
+    ctx.lineWidth = Math.max(2, wall.rail.halfWidth * 2 * p.s * 0.35);
+    ctx.beginPath();
+    ctx.moveTo(r1.x, r1.y);
+    ctx.lineTo(r2.x, r2.y);
+    ctx.stroke();
+
+    // Projected doorway cutout edge on the wall
+    if (!wall.resolved) {
+      ctx.strokeStyle = onRail ? '#36f5d2' : '#ff6b6b';
+      ctx.lineWidth = Math.max(1.5, 3 * p.s);
+      if (!onRail) ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(doorCenter.x, doorCenter.y, holeR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Growing outer wall outline
+    ctx.globalAlpha = wall.alpha;
+    ctx.strokeStyle = wall.outcome === 'hit'
+      ? '#ff4d6d'
+      : isWarning
+        ? `rgba(255, ${Math.round(130 + pulse * 80)}, 80, 0.95)`
+        : 'rgba(130, 194, 255, 0.85)';
+    ctx.lineWidth = isWarning ? 3.5 + pulse * 2 : Math.max(1.5, 3.2 * p.s + 0.8);
+    ctx.strokeRect(p.x, p.y, w, h);
+
+    ctx.restore();
+  }
+
+  function drawAperture(ctx, x, y, r, { onRail, runnerInside, isWarning, activeRail, elapsed }) {
+    ctx.save();
+
+    // Soft interior tint so the opening reads clearly against the corridor
+    ctx.fillStyle = onRail
+      ? (runnerInside ? 'rgba(54, 245, 210, 0.08)' : 'rgba(255, 190, 59, 0.1)')
+      : 'rgba(255, 77, 109, 0.16)';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // If off-rail, show blocked hatch & guide arrow toward nearest point on the active rail
+    if (!onRail && activeRail) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(255, 95, 109, 0.35)';
+      ctx.lineWidth = 2;
+      for (let offset = -r * 2; offset <= r * 2; offset += 16) {
+        ctx.beginPath();
+        ctx.moveTo(x + offset - r, y - r);
+        ctx.lineTo(x + offset + r, y + r);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      const nearest = closestPointOnSegment(x, y, activeRail.x1, activeRail.y1, activeRail.x2, activeRail.y2);
+      const ang = Math.atan2(nearest.y - y, nearest.x - x);
+      ctx.strokeStyle = '#ff758f';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(x + Math.cos(ang) * (r + 6), y + Math.sin(ang) * (r + 6));
+      ctx.lineTo(nearest.x, nearest.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Exact inner clearance circle (matches collision radius r)
+    const rimColor = !onRail
+      ? '#ff5c77'
+      : !runnerInside && isWarning
+        ? '#ff9f1c'
+        : '#36f5d2';
+
+    ctx.strokeStyle = rimColor;
+    ctx.lineWidth = 3.5;
+    if (!onRail) ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Outer mechanical bezel ticks (kept outside r so the inner hole edge stays razor crisp)
+    ctx.strokeStyle = onRail ? 'rgba(54, 245, 210, 0.7)' : 'rgba(255, 92, 119, 0.7)';
+    ctx.lineWidth = 2.5;
+    const rot = elapsed * (onRail ? 0.5 : 0);
+    for (let i = 0; i < 4; i++) {
+      const a = rot + (i * Math.PI) / 2;
+      ctx.beginPath();
+      ctx.arc(x, y, r + 6, a - 0.18, a + 0.18);
+      ctx.stroke();
+    }
+
+    // Small P1 tag
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = rimColor;
+    ctx.fillText(onRail ? 'P1 DOOR' : 'OFF RAIL', x, y - r - 11);
+
+    ctx.restore();
+  }
+
+  function drawRunner(ctx, runner, { human, safe, isWarning }) {
+    ctx.save();
+
+    // Motion trail
+    for (let i = 0; i < runner.trail.length; i++) {
+      const pt = runner.trail[i];
+      const u = (i + 1) / runner.trail.length;
+      ctx.fillStyle = human ? 'rgba(255, 209, 102, 0.18)' : 'rgba(255, 168, 76, 0.15)';
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, RUNNER_RADIUS * 0.55 * u, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Runner body (solid warm gold/amber — starkly distinct from hollow cyan doorway edge)
+    const bodyGrad = ctx.createRadialGradient(
+      runner.x - 5, runner.y - 5, 3,
+      runner.x, runner.y, RUNNER_RADIUS,
+    );
+    if (!safe && isWarning) {
+      bodyGrad.addColorStop(0, '#ffd6e0');
+      bodyGrad.addColorStop(0.55, '#ff4d6d');
+      bodyGrad.addColorStop(1, '#b5173d');
+    } else if (human) {
+      bodyGrad.addColorStop(0, '#fff7cc');
+      bodyGrad.addColorStop(0.55, '#ffd166');
+      bodyGrad.addColorStop(1, '#f48c06');
+    } else {
+      bodyGrad.addColorStop(0, '#fff3d1');
+      bodyGrad.addColorStop(0.55, '#ff9f1c');
+      bodyGrad.addColorStop(1, '#d96b00');
+    }
+
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.arc(runner.x, runner.y, RUNNER_RADIUS, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp outer silhouette border matching exact collision radius
+    ctx.strokeStyle = '#0b101a';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Inner core diamond / visor for readability
+    const speed = Math.hypot(runner.vx, runner.vy);
+    const lookX = speed > 15 ? (runner.vx / speed) * 4 : 0;
+    const lookY = speed > 15 ? (runner.vy / speed) * 4 : 0;
+
+    ctx.fillStyle = '#111827';
+    ctx.beginPath();
+    ctx.arc(runner.x + lookX, runner.y + lookY, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#fff9db';
+    ctx.beginPath();
+    ctx.arc(runner.x + lookX - 1.5, runner.y + lookY - 1.5, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.font = '700 10px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = safe ? '#ffe8a3' : '#ff8fa3';
+    ctx.fillText(human ? 'P2' : 'BOT', runner.x, runner.y + RUNNER_RADIUS + 13);
+
+    ctx.restore();
+  }
+
+  function drawHUD(ctx, api, state, activeWall, onRail, runnerInside) {
+    ctx.save();
+
+    // Top bar
+    ctx.fillStyle = 'rgba(13, 19, 31, 0.9)';
+    ctx.fillRect(0, 0, api.width, 64);
+
+    // Wall pips (5 walls)
+    ctx.font = '700 13px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#9db4d4';
+    ctx.fillText('WALLS', 28, 25);
+
+    for (let i = 0; i < WALL_BLUEPRINTS.length; i++) {
+      const x = 28 + i * 38;
+      const y = 34;
+      const outcome = state.wallOutcomes[i];
+      let color = '#24324a';
+      let stroke = '#3e5478';
+      if (outcome === 'pass') {
+        color = '#2ec4b6';
+        stroke = '#7bf1a8';
+      } else if (outcome === 'hit') {
+        color = '#e63946';
+        stroke = '#ff8fa3';
+      } else if (activeWall && activeWall.index === i) {
+        color = '#1e3a5f';
+        stroke = '#36f5d2';
+      }
+      ctx.fillStyle = color;
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 2;
+      ctx.fillRect(x, y, 30, 14);
+      ctx.strokeRect(x, y, 30, 14);
+    }
+
+    // Center timer and hits
+    ctx.textAlign = 'center';
+    ctx.font = '700 24px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillStyle = '#e8f1ff';
+    ctx.fillText(`${state.elapsed.toFixed(1)}s`, api.width / 2, 31);
+
+    ctx.font = '600 13px system-ui, sans-serif';
+    ctx.fillStyle = state.hits === 0 ? '#7bf1a8' : '#ff8fa3';
+    ctx.fillText(`HITS: ${state.hits} / ${MAX_HITS} ALLOWED`, api.width / 2, 52);
+
+    // Right status: aperture radius & P2 mode
+    ctx.textAlign = 'right';
+    const rText = activeWall ? `RADIUS ${activeWall.holeRadius}px` : 'ALL WALLS DONE';
+    ctx.font = '700 14px system-ui, sans-serif';
+    ctx.fillStyle = '#36f5d2';
+    ctx.fillText(rText, api.width - 28, 26);
+
+    ctx.font = '700 13px system-ui, sans-serif';
+    ctx.fillStyle = state.humanRunner ? '#ffd166' : '#8ecae6';
+    ctx.fillText(state.humanRunner ? 'P2: HUMAN (ARROWS) · [P] HELPER' : 'P2: HELPER BOT · [P] HUMAN', api.width - 28, 49);
+
+    // Bottom bar
+    ctx.fillStyle = 'rgba(13, 19, 31, 0.9)';
+    ctx.fillRect(0, 494, api.width, 46);
+
+    ctx.textAlign = 'left';
+    ctx.font = '500 13px system-ui, sans-serif';
+    ctx.fillStyle = '#9cb3d1';
+    ctx.fillText('P1: WASD (Doorway)  ·  P2: Arrows (Runner)  ·  P: Toggle P2  ·  R: Reset', 28, 522);
+
+    // Alignment readout pill
+    let statusText = 'CLEAR';
+    let statusColor = '#36f5d2';
+    if (state.status === 'playing') {
+      if (!onRail) {
+        statusText = 'MOVE ONTO RAIL';
+        statusColor = '#ff5c77';
+      } else if (!runnerInside) {
+        statusText = 'CENTER RUNNER';
+        statusColor = '#ffb703';
+      } else {
+        statusText = 'ALIGNED · SAFE';
+        statusColor = '#36f5d2';
+      }
+    }
+    ctx.textAlign = 'right';
+    ctx.font = '700 13px system-ui, sans-serif';
+    ctx.fillStyle = statusColor;
+    ctx.fillText(statusText, api.width - 28, 522);
+
+    ctx.restore();
+  }
+
+  function drawOutcomeOverlay(ctx, state) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(8, 12, 20, 0.72)';
+    ctx.fillRect(ROOM.x, ROOM.y, ROOM.w, ROOM.h);
+
+    const cardW = 420;
+    const cardH = 196;
+    const cx = VP.x - cardW / 2;
+    const cy = VP.y - cardH / 2;
+    const won = state.status === 'won';
+
+    ctx.fillStyle = '#121c2d';
+    ctx.strokeStyle = won ? '#36f5d2' : '#ff4d6d';
+    ctx.lineWidth = 3;
+    ctx.fillRect(cx, cy, cardW, cardH);
+    ctx.strokeRect(cx, cy, cardW, cardH);
+
+    ctx.textAlign = 'center';
+    ctx.font = '800 32px system-ui, sans-serif';
+    ctx.fillStyle = won ? '#36f5d2' : '#ff6b6b';
+    ctx.fillText(won ? 'SURVIVED 5 WALLS!' : 'CRUSHED!', VP.x, cy + 56);
+
+    ctx.font = '600 16px system-ui, sans-serif';
+    ctx.fillStyle = '#dce8fa';
+    ctx.fillText(
+      `Cleared ${state.passed} / 5 walls  ·  Hits: ${state.hits}  ·  Time: ${state.elapsed.toFixed(1)}s`,
+      VP.x,
+      cy + 102,
+    );
+
+    ctx.font = '700 15px system-ui, sans-serif';
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText('Press R to reset walls and hits', VP.x, cy + 148);
+    ctx.restore();
+  }
+</script>
+</html>

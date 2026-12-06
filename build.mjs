@@ -4,9 +4,14 @@ import { fileURLToPath } from 'node:url';
 
 const workspace = await realpath(dirname(fileURLToPath(import.meta.url)));
 const dist = join(workspace, 'dist');
-const lineup = 'solo-prototypes';
-const catalog = JSON.parse(await readFile(join(workspace, lineup, 'catalog.json'), 'utf8'));
-const games = catalog.games;
+const lineups = [
+  { directory: 'next-prototypes', menu: true },
+  { directory: 'solo-prototypes', batch: 'previous', menu: false },
+];
+const games = (await Promise.all(lineups.map(async ({directory, batch, menu}) => {
+  const catalog = JSON.parse(await readFile(join(workspace, directory, 'catalog.json'), 'utf8'));
+  return catalog.games.map(game => ({ ...game, batch: batch ?? game.batch, menu, directory }));
+}))).flat();
 const ids = new Set(games.map(game => game.id));
 if (ids.size !== games.length || games.some(game => !/^[a-z0-9-]+$/.test(game.id))) {
   throw new Error('Game IDs must be unique lowercase slugs.');
@@ -43,11 +48,13 @@ await Promise.all([
   copy('base/launcher/launcher.js'),
   copy('base/launcher/launcher.css'),
   copy('base/playtest-frame.js'),
+  copy('base/arcade-kit.js'),
+  copy('base/arcade-kit.css'),
 ]);
 
-const available = await Promise.all(games.map(async game => {
+const available = await Promise.all(games.map(async ({directory, ...game}) => {
   const path = `games/${game.id}/index.html`;
-  const source = join(workspace, lineup, game.id, 'index.html');
+  const source = join(workspace, directory, game.id, 'index.html');
   const ready = (await entry(source))?.isFile() ?? false;
   if (ready) {
     const html = await readFile(source, 'utf8');

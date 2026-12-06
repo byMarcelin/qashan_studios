@@ -1,0 +1,2301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pressure Debt · Steam Cooling Network</title>
+<style>
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #0b0f16;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: default;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Pressure Debt"></canvas>
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+
+  // Logical design space
+  const W = 1280;
+  const H = 720;
+
+  // Deterministic routing cycle for non-vented packets arriving at the Junction.
+  // Prefix 5 -> 4 Clinic, 1 Annex (W2 after Plan A)
+  // Prefix 6 -> 4 Clinic, 2 Annex (W1 Plan A, W2 after Plan B)
+  // Prefix 7 -> 5 Clinic, 2 Annex (W2 overload if Relief closed)
+  const ROUTE_PATTERN = ['annex', 'clinic', 'clinic', 'clinic', 'clinic', 'annex', 'clinic'];
+
+  const WAVES = {
+    1: {
+      title: 'WINDOW 1 · MORNING HEATWAVE',
+      subtitle: '6 integer steam packets incoming · Keep Clinic cool (4) without overloading pipes',
+      packets: 6,
+      clinicTarget: 4,
+      clinicPayout: 20,
+      annexTarget: 0,
+      annexFee: 10,
+      interval: 1.65,
+    },
+    2: {
+      title: 'WINDOW 2 · MIDDAY PEAK SURGE',
+      subtitle: '7 packets incoming · Inherited wear, fuel & damage decide your route',
+      packets: 7,
+      clinicTarget: 4,
+      clinicPayout: 25,
+      annexTarget: 1,
+      annexFee: 20,
+      interval: 1.55,
+    },
+  };
+
+  // Fixed node coordinates in logical 1280x720 space
+  const NODES = {
+    plant:    { x: 145, y: 390, name: 'STEAM PLANT',  sub: 'BOILER HEADER' },
+    junction: { x: 500, y: 390, name: 'JUNCTION',     sub: 'MAIN MANIFOLD' },
+    clinic:   { x: 1030, y: 215, name: 'CITY CLINIC', sub: 'CRITICAL COOLING' },
+    annex:    { x: 1030, y: 555, name: 'CIVIC ANNEX', sub: 'AUXILIARY WING' },
+  };
+
+  // Interactive control positions
+  const CONTROLS = {
+    relief:       { x: 500, y: 228, r: 54 },
+    clinicValve:  { x: 642, y: 274, r: 44 },
+    annexValve:   { x: 642, y: 500, r: 44 },
+    speedBtn:     { x: 966, y: 20, w: 76, h: 34 },
+    muteBtn:      { x: 1052, y: 20, w: 84, h: 34 },
+    resetBtn:     { x: 1146, y: 20, w: 110, h: 34 },
+  };
+
+  // Pipe splines (each pipe has control points from node A to node B)
+  const PIPES = {
+    main: [
+      { x: NODES.plant.x + 62, y: NODES.plant.y },
+      { x: 320, y: 390 },
+      { x: NODES.junction.x - 54, y: NODES.junction.y },
+    ],
+    clinic: [
+      { x: NODES.junction.x + 48, y: NODES.junction.y - 26 },
+      { x: 605, y: 295 },
+      { x: 740, y: 215 },
+      { x: NODES.clinic.x - 95, y: NODES.clinic.y },
+    ],
+    annex: [
+      { x: NODES.junction.x + 48, y: NODES.junction.y + 26 },
+      { x: 605, y: 480 },
+      { x: 740, y: 555 },
+      { x: NODES.annex.x - 95, y: NODES.annex.y },
+    ],
+    relief: [
+      { x: NODES.junction.x, y: NODES.junction.y - 52 },
+      { x: NODES.junction.x, y: 148 },
+    ],
+  };
+
+  // Precompute cumulative polyline lengths for smooth constant-speed travel
+  function buildPolyline(pts) {
+    const segs = [];
+    let total = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const dx = pts[i + 1].x - pts[i].x;
+      const dy = pts[i + 1].y - pts[i].y;
+      const len = Math.hypot(dx, dy);
+      segs.push({ x0: pts[i].x, y0: pts[i].y, x1: pts[i + 1].x, y1: pts[i + 1].y, len, start: total });
+      total += len;
+    }
+    return { pts, segs, total };
+  }
+
+  const POLY = {
+    main:   buildPolyline(PIPES.main),
+    clinic: buildPolyline(PIPES.clinic),
+    annex:  buildPolyline(PIPES.annex),
+    relief: buildPolyline(PIPES.relief),
+  };
+
+  function samplePolyline(poly, t) {
+    const clamped = Math.max(0, Math.min(1, t));
+    const target = clamped * poly.total;
+    for (let i = 0; i < poly.segs.length; i++) {
+      const s = poly.segs[i];
+      if (target <= s.start + s.len || i === poly.segs.length - 1) {
+        const local = s.len > 0 ? (target - s.start) / s.len : 0;
+        return {
+          x: s.x0 + (s.x1 - s.x0) * local,
+          y: s.y0 + (s.y1 - s.y0) * local,
+          angle: Math.atan2(s.y1 - s.y0, s.x1 - s.x0),
+        };
+      }
+    }
+    return { x: poly.pts[0].x, y: poly.pts[0].y, angle: 0 };
+  }
+
+  // Procedural Web Audio Synthesizer
+  const AudioEngine = {
+    ctx: null,
+    muted: false,
+    noiseBuffer: null,
+
+    ensure() {
+      if (this.muted) return null;
+      if (!this.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        try {
+          this.ctx = new AC();
+        } catch (_) {
+          return null;
+        }
+      }
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      if (!this.noiseBuffer && this.ctx) {
+        const len = this.ctx.sampleRate * 1.5;
+        const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        this.noiseBuffer = buf;
+      }
+      return this.ctx;
+    },
+
+    playValve(open) {
+      const ac = this.ensure();
+      if (!ac) return;
+      const now = ac.currentTime;
+
+      // Cast-iron mechanical click / clank
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = open ? 'triangle' : 'square';
+      osc.frequency.setValueAtTime(open ? 210 : 165, now);
+      osc.frequency.exponentialRampToValueAtTime(open ? 380 : 72, now + 0.08);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      osc.connect(gain).connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.12);
+
+      // Pneumatic puff
+      if (this.noiseBuffer) {
+        const src = ac.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const filter = ac.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(open ? 1800 : 1100, now);
+        filter.Q.value = 2.4;
+        const ng = ac.createGain();
+        ng.gain.setValueAtTime(open ? 0.09 : 0.06, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        src.connect(filter).connect(ng).connect(ac.destination);
+        src.start(now);
+        src.stop(now + 0.13);
+      }
+    },
+
+    playVentBurst() {
+      const ac = this.ensure();
+      if (!ac || !this.noiseBuffer) return;
+      const now = ac.currentTime;
+
+      const src = ac.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = ac.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(2500, now);
+      filter.frequency.exponentialRampToValueAtTime(680, now + 0.42);
+      filter.Q.value = 1.6;
+      const ng = ac.createGain();
+      ng.gain.setValueAtTime(0.18, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      src.connect(filter).connect(ng).connect(ac.destination);
+      src.start(now);
+      src.stop(now + 0.46);
+
+      // Soft pressure drop whistle
+      const osc = ac.createOscillator();
+      const og = ac.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(920, now);
+      osc.frequency.exponentialRampToValueAtTime(340, now + 0.28);
+      og.gain.setValueAtTime(0.05, now);
+      og.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
+      osc.connect(og).connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.31);
+    },
+
+    playDispatch() {
+      const ac = this.ensure();
+      if (!ac) return;
+      const now = ac.currentTime;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(110, now);
+      osc.frequency.exponentialRampToValueAtTime(52, now + 0.14);
+      gain.gain.setValueAtTime(0.11, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      osc.connect(gain).connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.16);
+    },
+
+    playRedirect() {
+      const ac = this.ensure();
+      if (!ac) return;
+      const now = ac.currentTime;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(280, now);
+      osc.frequency.exponentialRampToValueAtTime(560, now + 0.12);
+      const filter = ac.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 1400;
+      gain.gain.setValueAtTime(0.10, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.connect(filter).connect(gain).connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.17);
+    },
+
+    playDeliver(kind) {
+      const ac = this.ensure();
+      if (!ac) return;
+      const now = ac.currentTime;
+      const freqs = kind === 'clinic' ? [440, 660] : [523.25, 783.99];
+      freqs.forEach((f, idx) => {
+        const osc = ac.createOscillator();
+        const g = ac.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f, now + idx * 0.045);
+        g.gain.setValueAtTime(0.07, now + idx * 0.045);
+        g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.045 + 0.18);
+        osc.connect(g).connect(ac.destination);
+        osc.start(now + idx * 0.045);
+        osc.stop(now + idx * 0.045 + 0.2);
+      });
+    },
+
+    playOverload() {
+      const ac = this.ensure();
+      if (!ac) return;
+      const now = ac.currentTime;
+      [145, 152].forEach((f) => {
+        const osc = ac.createOscillator();
+        const g = ac.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(f, now);
+        osc.frequency.linearRampToValueAtTime(f * 0.78, now + 0.34);
+        const filt = ac.createBiquadFilter();
+        filt.type = 'lowpass';
+        filt.frequency.value = 720;
+        g.gain.setValueAtTime(0.11, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+        osc.connect(filt).connect(g).connect(ac.destination);
+        osc.start(now);
+        osc.stop(now + 0.38);
+      });
+    },
+
+    playPhaseClear(good) {
+      const ac = this.ensure();
+      if (!ac) return;
+      const now = ac.currentTime;
+      const notes = good ? [392, 493.88, 587.33] : [261.63, 246.94, 196];
+      notes.forEach((f, i) => {
+        const osc = ac.createOscillator();
+        const g = ac.createGain();
+        osc.type = good ? 'triangle' : 'sawtooth';
+        osc.frequency.setValueAtTime(f, now + i * 0.08);
+        g.gain.setValueAtTime(0.08, now + i * 0.08);
+        g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.35);
+        osc.connect(g).connect(ac.destination);
+        osc.start(now + i * 0.08);
+        osc.stop(now + i * 0.08 + 0.36);
+      });
+    },
+
+    playRepair() {
+      const ac = this.ensure();
+      if (!ac) return;
+      const now = ac.currentTime;
+      [320, 480, 640].forEach((f, i) => {
+        const osc = ac.createOscillator();
+        const g = ac.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(f, now + i * 0.05);
+        g.gain.setValueAtTime(0.09, now + i * 0.05);
+        g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.05 + 0.14);
+        osc.connect(g).connect(ac.destination);
+        osc.start(now + i * 0.05);
+        osc.stop(now + i * 0.05 + 0.15);
+      });
+    },
+  };
+
+  // Game state
+  let state = null;
+  let hoverControl = null;
+  let pointerPos = { x: 0, y: 0 };
+  let focusId = 'clinic';
+  let keyboardActive = true;
+
+  // Spatial navigation graph for running phase controls
+  const RUNNING_NAV = {
+    clinic:   { left: 'relief', up: 'relief', down: 'annex', right: 'speedBtn' },
+    annex:    { left: 'relief', up: 'clinic', right: 'speedBtn' },
+    relief:   { right: 'clinic', down: 'annex', up: 'speedBtn' },
+    speedBtn: { left: 'clinic', right: 'muteBtn', down: 'clinic' },
+    muteBtn:  { left: 'speedBtn', right: 'resetBtn', down: 'clinic' },
+    resetBtn: { left: 'muteBtn', down: 'clinic' },
+  };
+  const RUNNING_TAB_ORDER = ['relief', 'clinic', 'annex', 'speedBtn', 'muteBtn', 'resetBtn'];
+
+  function createInitialState() {
+    const s = {
+      time: 0,
+      speed: 1,
+      wave: 1,
+      phase: 'running', // 'running' | 'intermission' | 'summary'
+      settleTimer: 0,
+      cash: 30,
+      fuel: 3,
+      valves: {
+        clinic: true,
+        annex: true,
+        relief: false,
+      },
+      valveAnim: {
+        clinic: 1,
+        annex: 1,
+        relief: 0,
+      },
+      pipes: {
+        clinic: {
+          cap: 4,
+          maxCap: 4,
+          load: 0,
+          overload: 0,
+          damagedEvents: 0,
+          swell: 0,
+          shake: 0,
+          bulgeProg: -1,
+          bulgeStrength: 0,
+        },
+        annex: {
+          cap: 2,
+          maxCap: 2,
+          load: 0,
+          wear: 0,
+          overload: 0,
+          damagedEvents: 0,
+          swell: 0,
+          shake: 0,
+          bulgeProg: -1,
+          bulgeStrength: 0,
+        },
+        relief: {
+          maxPerWindow: 2,
+          used: 0,
+          swell: 0,
+        },
+      },
+      buildings: {
+        clinic: { received: 0, coolPulse: 0, heatWarn: 0 },
+        annex:  { received: 0, coolPulse: 0, feeEarned: 0 },
+      },
+      dispatchQueue: 6,
+      dispatchTimer: 0,
+      nextPacketId: 1,
+      nonVentedCount: 0,
+      packets: [],
+      particles: [],
+      floaters: [],
+      waveLogs: [],
+      intermissionNotes: [],
+      clinicFailed: false,
+      annexFailed: false,
+      totalDelivered: 0,
+      totalVented: 0,
+    };
+
+    // Start with the network already running: first two packets already in the main line!
+    spawnPacket(s, 0.56);
+    spawnPacket(s, 0.08);
+    s.dispatchTimer = WAVES[1].interval;
+    return s;
+  }
+
+  function spawnPacket(s, initialProg = 0) {
+    if (s.dispatchQueue <= 0) return;
+    s.dispatchQueue--;
+    const id = s.nextPacketId++;
+    s.packets.push({
+      id,
+      value: 1,
+      segment: 'main',
+      progress: initialProg,
+      redirected: false,
+      forcedBlowout: false,
+      overloaded: false,
+      swellTrail: 0,
+      pulse: Math.random() * Math.PI * 2,
+    });
+    if (initialProg === 0) {
+      AudioEngine.playDispatch();
+      emitSteamBurst(s, NODES.plant.x + 62, NODES.plant.y, 6, '#bae6fd', 0.4);
+    }
+  }
+
+  function emitSteamBurst(s, x, y, count, color, speedScale = 1) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = (26 + Math.random() * 68) * speedScale;
+      s.particles.push({
+        x, y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 14,
+        r: 4 + Math.random() * 7,
+        life: 0.45 + Math.random() * 0.45,
+        maxLife: 0.9,
+        color,
+      });
+    }
+  }
+
+  function emitVentPlume(s) {
+    const top = samplePolyline(POLY.relief, 1);
+    for (let i = 0; i < 18; i++) {
+      s.particles.push({
+        x: top.x + (Math.random() - 0.5) * 16,
+        y: top.y,
+        vx: (Math.random() - 0.5) * 48,
+        vy: -95 - Math.random() * 115,
+        r: 9 + Math.random() * 14,
+        life: 0.65 + Math.random() * 0.55,
+        maxLife: 1.2,
+        color: '#e0f2fe',
+      });
+    }
+  }
+
+  function addFloater(s, x, y, text, color) {
+    s.floaters.push({ x, y, vy: -34, text, color, life: 1.45, maxLife: 1.45 });
+  }
+
+  function getPredictedNextBranch(s) {
+    if (s.valves.relief && s.pipes.relief.used < s.pipes.relief.maxPerWindow && s.fuel > 0) {
+      return 'relief';
+    }
+    const pat = ROUTE_PATTERN[s.nonVentedCount % ROUTE_PATTERN.length];
+    if (s.valves.clinic && s.valves.annex) return pat;
+    if (s.valves.clinic) return 'clinic';
+    if (s.valves.annex) return 'annex';
+    return 'blowout';
+  }
+
+  function routeAtJunction(s, pkt) {
+    // 1. Relief vent sheds incoming steam while open, under cap, and fueled
+    if (s.valves.relief && s.pipes.relief.used < s.pipes.relief.maxPerWindow && s.fuel > 0) {
+      s.pipes.relief.used++;
+      s.fuel--;
+      s.pipes.relief.swell = 0.85;
+      pkt.segment = 'relief';
+      pkt.progress = 0;
+      AudioEngine.playVentBurst();
+      emitVentPlume(s);
+      addFloater(s, NODES.junction.x + 56, 170, 'VENTED -1 FUEL', '#38bdf8');
+      if (s.fuel === 0) {
+        addFloater(s, NODES.junction.x, 145, 'FUEL EMPTY!', '#f59e0b');
+      }
+      return;
+    }
+
+    // 2. Otherwise assign via discrete branch pattern + valve closure redirection
+    const natural = ROUTE_PATTERN[s.nonVentedCount % ROUTE_PATTERN.length];
+    s.nonVentedCount++;
+
+    let target = natural;
+    let redirected = false;
+    let forcedBlowout = false;
+
+    if (s.valves.clinic && s.valves.annex) {
+      target = natural;
+    } else if (s.valves.clinic && !s.valves.annex) {
+      target = 'clinic';
+      if (natural === 'annex') redirected = true;
+    } else if (!s.valves.clinic && s.valves.annex) {
+      target = 'annex';
+      if (natural === 'clinic') redirected = true;
+    } else {
+      // Both building outlets closed and no relief available -> seals blow into Clinic line!
+      target = 'clinic';
+      redirected = true;
+      forcedBlowout = true;
+    }
+
+    pkt.segment = target;
+    pkt.progress = 0;
+    pkt.redirected = redirected;
+    pkt.forcedBlowout = forcedBlowout;
+
+    const pipe = s.pipes[target];
+    pipe.load += pkt.value;
+
+    if (redirected) {
+      pipe.bulgeProg = 0;
+      pipe.bulgeStrength = Math.max(pipe.bulgeStrength, 1.0);
+      pipe.swell = Math.max(pipe.swell, 0.52);
+      AudioEngine.playRedirect();
+      const gatePos = target === 'clinic' ? CONTROLS.annexValve : CONTROLS.clinicValve;
+      emitSteamBurst(s, gatePos.x, gatePos.y, 12, '#fbbf24', 1.2);
+      addFloater(
+        s,
+        705,
+        388,
+        forcedBlowout ? 'SEAL BLOWOUT -> CLINIC!' : `REDIRECTED -> ${target.toUpperCase()}!`,
+        '#fbbf24'
+      );
+    }
+
+    // Capacity check!
+    if (pipe.load > pipe.cap) {
+      const over = pipe.load - pipe.cap;
+      pipe.overload = over;
+      pipe.damagedEvents++;
+      pipe.swell = 1.0;
+      pipe.shake = 0.55;
+      pkt.overloaded = true;
+      AudioEngine.playOverload();
+      const mid = samplePolyline(POLY[target], 0.55);
+      emitSteamBurst(s, mid.x, mid.y, 18, '#fb7185', 1.5);
+      addFloater(
+        s,
+        mid.x,
+        target === 'clinic' ? mid.y + 46 : mid.y - 46,
+        `OVERLOAD ${pipe.load}/${pipe.cap}!`,
+        '#f87171'
+      );
+    }
+  }
+
+  function deliverPacket(s, pkt) {
+    if (pkt.segment === 'relief') {
+      s.totalVented += pkt.value;
+      emitVentPlume(s);
+      return;
+    }
+    s.totalDelivered += pkt.value;
+    const waveCfg = WAVES[s.wave];
+    if (pkt.segment === 'clinic') {
+      s.buildings.clinic.received += pkt.value;
+      s.buildings.clinic.coolPulse = 1.0;
+      AudioEngine.playDeliver('clinic');
+      emitSteamBurst(s, NODES.clinic.x - 80, NODES.clinic.y, 10, pkt.overloaded ? '#fb7185' : '#67e8f9', 0.9);
+    } else if (pkt.segment === 'annex') {
+      s.buildings.annex.received += pkt.value;
+      s.buildings.annex.coolPulse = 1.0;
+      s.cash += waveCfg.annexFee;
+      s.buildings.annex.feeEarned += waveCfg.annexFee;
+      s.pipes.annex.wear += pkt.value;
+      AudioEngine.playDeliver('annex');
+      emitSteamBurst(s, NODES.annex.x - 80, NODES.annex.y, 10, '#fcd34d', 0.9);
+      addFloater(s, NODES.annex.x - 20, NODES.annex.y - 72, `+$${waveCfg.annexFee} FEE`, '#34d399');
+    }
+  }
+
+  function finishWave(s) {
+    const waveCfg = WAVES[s.wave];
+    const notes = [];
+    const clinicPipe = s.pipes.clinic;
+    const annexPipe = s.pipes.annex;
+    const clinicGot = s.buildings.clinic.received;
+    const annexGot = s.buildings.annex.received;
+
+    // Evaluate Clinic cooling service
+    let clinicPayout = 0;
+    if (clinicGot >= waveCfg.clinicTarget && clinicPipe.overload === 0) {
+      clinicPayout = waveCfg.clinicPayout;
+      s.cash += clinicPayout;
+      notes.push({ text: `Clinic cooled (${clinicGot}/${waveCfg.clinicTarget}) · +$${clinicPayout} service bonus`, color: '#34d399' });
+    } else if (clinicPipe.overload > 0) {
+      notes.push({ text: `Clinic overloaded (${clinicPipe.load}/${clinicPipe.cap}) · $0 service bonus`, color: '#f87171' });
+    } else {
+      notes.push({ text: `Clinic undercooled (${clinicGot}/${waveCfg.clinicTarget}) · Heat stress penalty`, color: '#fbbf24' });
+    }
+
+    // Apply persistent Clinic damage from overload
+    if (clinicPipe.overload > 0) {
+      const prevCap = clinicPipe.cap;
+      clinicPipe.cap = Math.max(1, clinicPipe.cap - clinicPipe.overload);
+      if (clinicPipe.cap <= 1 && s.wave === 2) s.clinicFailed = true;
+      notes.push({ text: `PERSISTENT DAMAGE: Clinic CAP dropped ${prevCap} → ${clinicPipe.cap}`, color: '#fb7185' });
+    }
+
+    // Apply persistent Annex wear / overload
+    if (annexPipe.overload > 0) {
+      const prevCap = annexPipe.cap;
+      annexPipe.cap = Math.max(0, annexPipe.cap - annexPipe.overload);
+      if (annexPipe.cap === 0) s.annexFailed = true;
+      notes.push({ text: `ANNEX OVERLOAD: Pipe damaged (${prevCap} → ${annexPipe.cap})`, color: '#fb7185' });
+    } else if (annexPipe.wear >= 2 && annexPipe.cap > 1) {
+      annexPipe.cap = 1;
+      notes.push({ text: `PERSISTENT WEAR: Annex (${annexPipe.wear} wear) → W2 CAP 2 → 1`, color: '#fbbf24' });
+    } else if (annexGot === 0) {
+      notes.push({ text: `Annex kept closed · 0 wear (CAP remains ${annexPipe.cap})`, color: '#7dd3fc' });
+    } else {
+      notes.push({ text: `Annex absorbed ${annexGot} (+$${s.buildings.annex.feeEarned})`, color: '#fcd34d' });
+    }
+
+    if (s.pipes.relief.used > 0) {
+      notes.push({ text: `Relief shed ${s.pipes.relief.used} packets · ${s.fuel} fuel remaining`, color: '#38bdf8' });
+    }
+
+    s.waveLogs.push({
+      wave: s.wave,
+      clinicGot,
+      clinicLoad: clinicPipe.load,
+      clinicCap: clinicPipe.cap,
+      annexGot,
+      annexCap: annexPipe.cap,
+      vented: s.pipes.relief.used,
+      cashAfter: s.cash,
+      fuelAfter: s.fuel,
+      overloaded: clinicPipe.overload > 0 || annexPipe.overload > 0,
+    });
+
+    s.intermissionNotes = notes;
+    const anyBad = clinicPipe.overload > 0 || annexPipe.overload > 0 || clinicGot < waveCfg.clinicTarget;
+    AudioEngine.playPhaseClear(!anyBad);
+
+    if (s.wave === 1) {
+      s.phase = 'intermission';
+      focusId = 'ui:startW2';
+    } else {
+      s.phase = 'summary';
+      focusId = 'ui:replay';
+    }
+  }
+
+  function startWindow2(s) {
+    if (s.phase !== 'intermission') return;
+    s.wave = 2;
+    s.phase = 'running';
+    s.settleTimer = 0;
+    focusId = 'clinic';
+
+    // Reset per-window transient load counters while preserving persistent cap, wear, fuel, cash!
+    s.pipes.clinic.load = 0;
+    s.pipes.clinic.overload = 0;
+    s.pipes.clinic.swell = 0;
+    s.pipes.clinic.bulgeProg = -1;
+    s.pipes.annex.load = 0;
+    s.pipes.annex.overload = 0;
+    s.pipes.annex.swell = 0;
+    s.pipes.annex.bulgeProg = -1;
+    s.pipes.relief.used = 0;
+    s.pipes.relief.swell = 0;
+
+    s.buildings.clinic.received = 0;
+    s.buildings.annex.received = 0;
+    s.buildings.annex.feeEarned = 0;
+
+    s.nonVentedCount = 0;
+    s.dispatchQueue = WAVES[2].packets;
+    spawnPacket(s, 0.55);
+    spawnPacket(s, 0.08);
+    s.dispatchTimer = WAVES[2].interval;
+    AudioEngine.playDispatch();
+  }
+
+  function toggleValve(key) {
+    if (!state || state.phase !== 'running') return;
+    if (key === 'relief' && state.fuel <= 0 && !state.valves.relief) {
+      addFloater(state, CONTROLS.relief.x, CONTROLS.relief.y - 30, 'NO FUEL LEFT!', '#f87171');
+      AudioEngine.playOverload();
+      return;
+    }
+    state.valves[key] = !state.valves[key];
+    AudioEngine.playValve(state.valves[key]);
+
+    const c = key === 'relief' ? CONTROLS.relief : (key === 'clinic' ? CONTROLS.clinicValve : CONTROLS.annexValve);
+    emitSteamBurst(state, c.x, c.y, 7, state.valves[key] ? '#67e8f9' : '#fb923c', 0.6);
+  }
+
+  function patchClinic() {
+    if (!state || state.phase !== 'intermission') return;
+    if (state.pipes.clinic.cap < 4 && state.cash >= 15) {
+      state.cash -= 15;
+      state.pipes.clinic.cap++;
+      AudioEngine.playRepair();
+      addFloater(state, 760, 200, 'PATCHED +1 CAP (-$15)', '#34d399');
+      ensureValidFocus();
+    }
+  }
+
+  function buyFuel() {
+    if (!state || state.phase !== 'intermission') return;
+    if (state.cash >= 15) {
+      state.cash -= 15;
+      state.fuel++;
+      AudioEngine.playRepair();
+      addFloater(state, NODES.junction.x, 195, '+1 FUEL (-$15)', '#38bdf8');
+      ensureValidFocus();
+    }
+  }
+
+  function patchAnnex() {
+    if (!state || state.phase !== 'intermission') return;
+    if (state.pipes.annex.cap < 2 && state.cash >= 20) {
+      state.cash -= 20;
+      state.pipes.annex.cap++;
+      state.pipes.annex.wear = 0;
+      AudioEngine.playRepair();
+      addFloater(state, 760, 540, 'REFURBISHED +1 CAP (-$20)', '#34d399');
+      ensureValidFocus();
+    }
+  }
+
+  function resetScenario() {
+    state = createInitialState();
+    focusId = 'clinic';
+    AudioEngine.playValve(true);
+  }
+
+  function getIntermissionButtons(s) {
+    const px = 30;
+    const py = 96;
+    const pw = 544;
+    const ph = 420;
+    const btnY = py + 142 + s.intermissionNotes.length * 24;
+    const canPatchClinic = s.pipes.clinic.cap < 4 && s.cash >= 15;
+    const canBuyFuel = s.cash >= 15;
+    const canPatchAnnex = s.pipes.annex.cap < 2 && s.cash >= 20;
+
+    return [
+      { id: 'patchClinic', title: 'PATCH CLINIC', sub: '+1 CAP · $15', x: px + 22,  y: btnY, w: 158, h: 48, enabled: canPatchClinic, action: () => patchClinic() },
+      { id: 'buyFuel',     title: 'BUY FUEL',     sub: '+1 FUEL · $15', x: px + 193, y: btnY, w: 158, h: 48, enabled: canBuyFuel,     action: () => buyFuel() },
+      { id: 'patchAnnex',  title: 'REFURB ANNEX', sub: '+1 CAP · $20', x: px + 364, y: btnY, w: 158, h: 48, enabled: canPatchAnnex,  action: () => patchAnnex() },
+      { id: 'startW2',     title: 'DISPATCH WINDOW 2 (ENTER / SPACE)', sub: '7 STEAM PACKETS INCOMING', primary: true, x: px + 22, y: py + ph - 66, w: pw - 44, h: 46, enabled: true, action: () => startWindow2(s) },
+    ];
+  }
+
+  function getSummaryButtons(s) {
+    const px = W / 2 - 325;
+    const py = 118;
+    const pw = 650;
+    const ph = 470;
+    return [
+      {
+        id: 'replay',
+        title: 'RESET & TRY ALTERNATE PLAN (R / ENTER)',
+        sub: 'COMPARE ANNEX WEAR vs FUEL VENTING vs OVERLOAD',
+        primary: true,
+        x: px + 40,
+        y: py + ph - 68,
+        w: pw - 80,
+        h: 48,
+        enabled: true,
+        action: () => resetScenario(),
+      },
+    ];
+  }
+
+  function getActiveUiButtons(s) {
+    if (!s) return [];
+    if (s.phase === 'intermission') return getIntermissionButtons(s);
+    if (s.phase === 'summary') return getSummaryButtons(s);
+    return [];
+  }
+
+  function getTopBarFocusItems() {
+    return [
+      { id: 'speedBtn', x: CONTROLS.speedBtn.x + CONTROLS.speedBtn.w / 2, y: CONTROLS.speedBtn.y + CONTROLS.speedBtn.h / 2 },
+      { id: 'muteBtn',  x: CONTROLS.muteBtn.x + CONTROLS.muteBtn.w / 2,   y: CONTROLS.muteBtn.y + CONTROLS.muteBtn.h / 2 },
+      { id: 'resetBtn', x: CONTROLS.resetBtn.x + CONTROLS.resetBtn.w / 2, y: CONTROLS.resetBtn.y + CONTROLS.resetBtn.h / 2 },
+    ];
+  }
+
+  function getFocusableItems(s) {
+    if (!s) return [];
+    if (s.phase === 'running') {
+      return [
+        { id: 'relief', x: CONTROLS.relief.x, y: CONTROLS.relief.y },
+        { id: 'clinic', x: CONTROLS.clinicValve.x, y: CONTROLS.clinicValve.y },
+        { id: 'annex',  x: CONTROLS.annexValve.x,  y: CONTROLS.annexValve.y },
+        ...getTopBarFocusItems(),
+      ];
+    }
+    const ui = getActiveUiButtons(s)
+      .filter((b) => b.enabled)
+      .map((b) => ({ id: `ui:${b.id}`, x: b.x + b.w / 2, y: b.y + b.h / 2 }));
+    return [...ui, ...getTopBarFocusItems()];
+  }
+
+  function defaultFocusForPhase(s) {
+    if (!s) return 'clinic';
+    if (s.phase === 'intermission') return 'ui:startW2';
+    if (s.phase === 'summary') return 'ui:replay';
+    return 'clinic';
+  }
+
+  function ensureValidFocus() {
+    if (!state) return;
+    const items = getFocusableItems(state);
+    if (!items.some((item) => item.id === focusId)) {
+      focusId = defaultFocusForPhase(state);
+    }
+  }
+
+  function moveFocus(dir) {
+    if (!state) return;
+    ensureValidFocus();
+    if (state.phase === 'running') {
+      const next = RUNNING_NAV[focusId] && RUNNING_NAV[focusId][dir];
+      if (next) focusId = next;
+      return;
+    }
+
+    const items = getFocusableItems(state);
+    const cur = items.find((item) => item.id === focusId);
+    if (!cur) {
+      focusId = defaultFocusForPhase(state);
+      return;
+    }
+
+    const vec = {
+      left:  { dx: -1, dy: 0 },
+      right: { dx: 1,  dy: 0 },
+      up:    { dx: 0,  dy: -1 },
+      down:  { dx: 0,  dy: 1 },
+    }[dir];
+    if (!vec) return;
+
+    let bestStrict = null;
+    let bestStrictScore = Infinity;
+    let bestLoose = null;
+    let bestLooseScore = Infinity;
+
+    for (const cand of items) {
+      if (cand.id === cur.id) continue;
+      const vx = cand.x - cur.x;
+      const vy = cand.y - cur.y;
+      const along = vx * vec.dx + vy * vec.dy;
+      if (along <= 8) continue;
+      const perp = Math.abs(vx * vec.dy - vy * vec.dx);
+      const score = along + perp * 2.4;
+      if (along >= perp * 0.35 && score < bestStrictScore) {
+        bestStrictScore = score;
+        bestStrict = cand;
+      }
+      if (score < bestLooseScore) {
+        bestLooseScore = score;
+        bestLoose = cand;
+      }
+    }
+
+    const chosen = bestStrict || bestLoose;
+    if (chosen) focusId = chosen.id;
+  }
+
+  function cycleFocus(reverse = false) {
+    if (!state) return;
+    ensureValidFocus();
+    if (state.phase === 'running') {
+      const idx = RUNNING_TAB_ORDER.indexOf(focusId);
+      const nextIdx = (idx + (reverse ? -1 : 1) + RUNNING_TAB_ORDER.length) % RUNNING_TAB_ORDER.length;
+      focusId = RUNNING_TAB_ORDER[nextIdx];
+      return;
+    }
+    const items = getFocusableItems(state);
+    if (items.length === 0) return;
+    const idx = Math.max(0, items.findIndex((i) => i.id === focusId));
+    const nextIdx = (idx + (reverse ? -1 : 1) + items.length) % items.length;
+    focusId = items[nextIdx].id;
+  }
+
+  function activateControlById(id) {
+    if (!state || !id) return false;
+    if (id === 'speedBtn') {
+      state.speed = state.speed === 1 ? 2 : 1;
+      AudioEngine.playValve(true);
+      return true;
+    }
+    if (id === 'muteBtn') {
+      AudioEngine.muted = !AudioEngine.muted;
+      return true;
+    }
+    if (id === 'resetBtn') {
+      resetScenario();
+      return true;
+    }
+    if (id.startsWith('ui:')) {
+      const btnId = id.slice(3);
+      const btn = getActiveUiButtons(state).find((b) => b.id === btnId);
+      if (btn && btn.enabled) {
+        btn.action();
+        return true;
+      }
+      return false;
+    }
+    if ((id === 'relief' || id === 'clinic' || id === 'annex') && state.phase === 'running') {
+      toggleValve(id);
+      return true;
+    }
+    return false;
+  }
+
+  // Main simulation step
+  function update(dt) {
+    const s = state;
+    if (!s) return;
+    const simDt = dt * (s.phase === 'running' ? s.speed : 1);
+    s.time += dt;
+
+    // Smooth valve animations
+    ['clinic', 'annex', 'relief'].forEach((k) => {
+      const target = s.valves[k] ? 1 : 0;
+      s.valveAnim[k] += (target - s.valveAnim[k]) * Math.min(1, dt * 14);
+    });
+
+    // Update particles & floaters in all phases
+    for (let i = s.particles.length - 1; i >= 0; i--) {
+      const p = s.particles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= 0.96;
+      p.vy *= 0.96;
+      p.r += 9 * dt;
+      p.life -= dt;
+      if (p.life <= 0) s.particles.splice(i, 1);
+    }
+    for (let i = s.floaters.length - 1; i >= 0; i--) {
+      const f = s.floaters[i];
+      f.y += f.vy * dt;
+      f.life -= dt;
+      if (f.life <= 0) s.floaters.splice(i, 1);
+    }
+
+    // Decay transient pipe visual states
+    ['clinic', 'annex'].forEach((k) => {
+      const p = s.pipes[k];
+      const baseSwell = p.overload > 0 ? Math.min(1, 0.55 + p.overload * 0.25) : 0;
+      p.swell += (baseSwell - p.swell) * Math.min(1, dt * 3.8);
+      if (p.shake > 0) p.shake = Math.max(0, p.shake - dt);
+      if (p.bulgeProg >= 0) {
+        p.bulgeProg += simDt * 0.52;
+        if (p.bulgeProg > 1.15) {
+          p.bulgeProg = -1;
+          p.bulgeStrength = 0;
+        }
+      }
+    });
+    s.pipes.relief.swell = Math.max(0, s.pipes.relief.swell - dt * 1.6);
+    s.buildings.clinic.coolPulse = Math.max(0, s.buildings.clinic.coolPulse - dt * 1.4);
+    s.buildings.annex.coolPulse = Math.max(0, s.buildings.annex.coolPulse - dt * 1.4);
+
+    if (s.phase !== 'running') return;
+
+    const waveCfg = WAVES[s.wave];
+    if (s.dispatchQueue > 0) {
+      s.dispatchTimer -= simDt;
+      if (s.dispatchTimer <= 0) {
+        spawnPacket(s, 0);
+        s.dispatchTimer = waveCfg.interval;
+      }
+    }
+
+    // Move packets through segments
+    const speedMain = 0.50;
+    const speedBranch = 0.42;
+    const speedRelief = 0.72;
+
+    for (let i = s.packets.length - 1; i >= 0; i--) {
+      const pkt = s.packets[i];
+      pkt.pulse += dt * 7;
+      const spd = pkt.segment === 'main' ? speedMain : (pkt.segment === 'relief' ? speedRelief : speedBranch);
+      pkt.progress += spd * simDt;
+
+      // Sync pipe bulge wave with redirected packet
+      if (pkt.redirected && (pkt.segment === 'clinic' || pkt.segment === 'annex')) {
+        s.pipes[pkt.segment].bulgeProg = pkt.progress;
+        s.pipes[pkt.segment].bulgeStrength = Math.max(s.pipes[pkt.segment].bulgeStrength, 0.9);
+      }
+
+      if (pkt.progress >= 1) {
+        if (pkt.segment === 'main') {
+          routeAtJunction(s, pkt);
+        } else {
+          deliverPacket(s, pkt);
+          s.packets.splice(i, 1);
+        }
+      }
+    }
+
+    // End of wave check
+    if (s.dispatchQueue === 0 && s.packets.length === 0) {
+      s.settleTimer += dt;
+      if (s.settleTimer >= 0.7) {
+        finishWave(s);
+      }
+    }
+  }
+
+  // Rendering helpers
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+
+  function drawBackground(s) {
+    // Deep warm-slate control room backdrop with subtle heat gradient on right
+    const bg = ctx.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, '#0b1018');
+    bg.addColorStop(0.65, '#101622');
+    bg.addColorStop(1, '#1a1418');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle engineering grid
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.055)';
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= W; x += 40) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    }
+    for (let y = 0; y <= H; y += 40) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    }
+
+    // Heatwave shimmer aura behind buildings
+    const shimmer = 0.07 + 0.03 * Math.sin(s.time * 2.4);
+    const heatGrad = ctx.createRadialGradient(1080, 380, 40, 1080, 380, 460);
+    heatGrad.addColorStop(0, `rgba(251, 146, 60, ${shimmer})`);
+    heatGrad.addColorStop(1, 'rgba(251, 146, 60, 0)');
+    ctx.fillStyle = heatGrad;
+    ctx.fillRect(620, 40, 660, 660);
+  }
+
+  function drawPipeSegment(poly, baseWidth, swell, bulgeProg, bulgeStrength, opts) {
+    const {
+      isOpen = true,
+      overloaded = false,
+      damaged = false,
+      worn = false,
+      shake = 0,
+      flowActive = false,
+      time = 0,
+    } = opts;
+
+    const jx = shake > 0 ? (Math.random() - 0.5) * 6 * (shake / 0.55) : 0;
+    const jy = shake > 0 ? (Math.random() - 0.5) * 6 * (shake / 0.55) : 0;
+
+    ctx.save();
+    ctx.translate(jx, jy);
+
+    // Sample dense points along pipe so we can render dynamic swelling & traveling bulge!
+    const samples = 42;
+    const leftPts = [];
+    const rightPts = [];
+    const centerPts = [];
+
+    for (let i = 0; i <= samples; i++) {
+      const t = i / samples;
+      const p = samplePolyline(poly, t);
+      const nx = -Math.sin(p.angle);
+      const ny = Math.cos(p.angle);
+
+      let radius = baseWidth * 0.5;
+      // Global swell when pipe is loaded/overloaded
+      const pulse = overloaded ? Math.sin(time * 16 + t * 10) * 2.5 : 0;
+      radius += swell * 12 + pulse;
+
+      // Local traveling bulge from redirected packet
+      if (bulgeProg >= 0 && bulgeStrength > 0) {
+        const d = t - bulgeProg;
+        const bell = Math.exp(-(d * d) / 0.014);
+        radius += bell * 13 * bulgeStrength;
+      }
+
+      centerPts.push(p);
+      leftPts.push({ x: p.x + nx * radius, y: p.y + ny * radius });
+      rightPts.push({ x: p.x - nx * radius, y: p.y - ny * radius });
+    }
+
+    // Build closed polygon for pipe outer shell
+    ctx.beginPath();
+    ctx.moveTo(leftPts[0].x, leftPts[0].y);
+    for (let i = 1; i < leftPts.length; i++) ctx.lineTo(leftPts[i].x, leftPts[i].y);
+    for (let i = rightPts.length - 1; i >= 0; i--) ctx.lineTo(rightPts[i].x, rightPts[i].y);
+    ctx.closePath();
+
+    // Outer casing color
+    let casing = '#334155';
+    let inner = '#16202c';
+    let glow = null;
+    if (!isOpen) {
+      casing = '#2a2429';
+      inner = '#141115';
+    } else if (overloaded || swell > 0.65) {
+      casing = '#991b1b';
+      inner = '#451218';
+      glow = 'rgba(239, 68, 68, 0.48)';
+    } else if (swell > 0.25 || bulgeStrength > 0.35) {
+      casing = '#b45309';
+      inner = '#3b2109';
+      glow = 'rgba(251, 191, 36, 0.30)';
+    } else if (damaged) {
+      casing = '#7f1d1d';
+      inner = '#1f1620';
+    } else if (worn) {
+      casing = '#78350f';
+      inner = '#1e1b18';
+    }
+
+    if (glow) {
+      ctx.shadowColor = glow;
+      ctx.shadowBlur = 22;
+    }
+    ctx.fillStyle = casing;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = overloaded ? '#fca5a5' : (worn ? '#f59e0b' : (damaged ? '#f87171' : '#64748b'));
+    ctx.stroke();
+
+    // Inner bore
+    ctx.beginPath();
+    ctx.moveTo(centerPts[0].x, centerPts[0].y);
+    for (let i = 1; i < centerPts.length; i++) ctx.lineTo(centerPts[i].x, centerPts[i].y);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(12, baseWidth * 0.56 + swell * 12);
+    ctx.strokeStyle = inner;
+    ctx.stroke();
+
+    // Animated flow chevrons inside open pipes
+    if (isOpen && flowActive) {
+      const chevCount = 5;
+      for (let i = 0; i < chevCount; i++) {
+        const t = ((i / chevCount) + time * 0.22) % 1;
+        const p = samplePolyline(poly, t);
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.angle);
+        ctx.strokeStyle = overloaded ? 'rgba(252,165,165,0.45)' : 'rgba(103,232,249,0.28)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(-6, -6);
+        ctx.lineTo(4, 0);
+        ctx.lineTo(-6, 6);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Persistent damage scars / hazard patches on damaged pipes
+    if (damaged) {
+      [0.35, 0.72].forEach((t) => {
+        const p = samplePolyline(poly, t);
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.angle);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(-10, -baseWidth * 0.54, 20, baseWidth * 1.08);
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-6, -10); ctx.lineTo(5, -2); ctx.lineTo(-4, 6); ctx.lineTo(6, 12);
+        ctx.stroke();
+        ctx.restore();
+      });
+    }
+
+    // Flanges at pipe ends
+    [0.06, 0.94].forEach((t) => {
+      const p = samplePolyline(poly, t);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.angle);
+      ctx.fillStyle = '#475569';
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 2;
+      roundRect(-6, -baseWidth * 0.56 - swell * 8, 12, baseWidth * 1.12 + swell * 16, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    });
+
+    ctx.restore();
+  }
+
+  function drawPlantNode(s) {
+    const { x, y } = NODES.plant;
+    ctx.save();
+
+    // Boiler chassis
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 3;
+    roundRect(x - 76, y - 82, 146, 164, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing furnace core
+    const pulse = 0.75 + 0.25 * Math.sin(s.time * 5);
+    const fire = ctx.createRadialGradient(x - 5, y + 12, 6, x - 5, y + 12, 46);
+    fire.addColorStop(0, `rgba(254, 240, 138, ${pulse})`);
+    fire.addColorStop(0.5, 'rgba(249, 115, 22, 0.85)');
+    fire.addColorStop(1, 'rgba(154, 52, 18, 0.1)');
+    ctx.fillStyle = fire;
+    ctx.beginPath();
+    ctx.arc(x - 5, y + 12, 44, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Furnace grate
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 4;
+    for (let gx = -26; gx <= 16; gx += 14) {
+      ctx.beginPath();
+      ctx.moveTo(x + gx, y - 14);
+      ctx.lineTo(x + gx, y + 36);
+      ctx.stroke();
+    }
+
+    // Queue sight-glass showing remaining discrete packets
+    const maxQ = WAVES[s.wave].packets;
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 2;
+    roundRect(x - 62, y - 66, 118, 30, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    for (let i = 0; i < maxQ; i++) {
+      const px = x - 48 + i * 15;
+      const py = y - 51;
+      const filled = i < s.dispatchQueue;
+      ctx.beginPath();
+      ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = filled ? '#38bdf8' : '#1e293b';
+      ctx.fill();
+      if (filled) {
+        ctx.strokeStyle = '#e0f2fe';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+
+    // Labels
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 14px "Segoe UI", sans-serif';
+    ctx.fillText('1 · STEAM PLANT', x - 3, y + 70);
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 13px monospace';
+    ctx.fillText(`QUEUE: ${s.dispatchQueue}/${maxQ}`, x - 3, y + 106);
+
+    ctx.restore();
+  }
+
+  function drawJunctionNode(s) {
+    const { x, y } = NODES.junction;
+    const nextBranch = getPredictedNextBranch(s);
+
+    ctx.save();
+    // Octagonal manifold hub
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = nextBranch === 'blowout' ? '#ef4444' : '#94a3b8';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    const rad = 58;
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4 + Math.PI / 8;
+      const px = x + Math.cos(a) * rad;
+      const py = y + Math.sin(a) * rad;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner pressure chamber
+    ctx.beginPath();
+    ctx.arc(x, y, 34, 0, Math.PI * 2);
+    ctx.fillStyle = '#0f172a';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#38bdf8';
+    ctx.stroke();
+
+    // Directional indicator inside hub pointing to next active branch
+    let dirAngle = 0;
+    let dirColor = '#38bdf8';
+    let dirLabel = 'NEXT -> CLINIC';
+    if (nextBranch === 'clinic') { dirAngle = -0.45; dirColor = '#67e8f9'; dirLabel = 'NEXT → CLINIC'; }
+    else if (nextBranch === 'annex') { dirAngle = 0.45; dirColor = '#fcd34d'; dirLabel = 'NEXT → ANNEX'; }
+    else if (nextBranch === 'relief') { dirAngle = -Math.PI / 2; dirColor = '#38bdf8'; dirLabel = 'NEXT → VENT'; }
+    else { dirAngle = -0.45; dirColor = '#f87171'; dirLabel = 'BLOCKED!'; }
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(dirAngle);
+    ctx.fillStyle = dirColor;
+    ctx.beginPath();
+    ctx.moveTo(20, 0);
+    ctx.lineTo(-8, -11);
+    ctx.lineTo(-3, 0);
+    ctx.lineTo(-8, 11);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 14px "Segoe UI", sans-serif';
+    ctx.fillText('2 · JUNCTION', x, y + 84);
+    ctx.fillStyle = dirColor;
+    ctx.font = 'bold 12px monospace';
+    ctx.fillText(dirLabel, x, y + 104);
+
+    ctx.restore();
+  }
+
+  function drawBuildingNode(s, key) {
+    const node = NODES[key];
+    const b = s.buildings[key];
+    const waveCfg = WAVES[s.wave];
+    const isClinic = key === 'clinic';
+    const target = isClinic ? waveCfg.clinicTarget : waveCfg.annexTarget;
+    const pipe = s.pipes[key];
+
+    ctx.save();
+    const x = node.x;
+    const y = node.y;
+    const bw = 188;
+    const bh = 148;
+
+    // Cooling glow when receiving steam safely
+    const coolAlpha = b.coolPulse * 0.35 + (b.received >= target && target > 0 ? 0.14 : 0);
+    if (coolAlpha > 0) {
+      ctx.shadowColor = isClinic ? `rgba(56, 189, 248, ${coolAlpha})` : `rgba(251, 191, 36, ${coolAlpha})`;
+      ctx.shadowBlur = 28;
+    }
+
+    ctx.fillStyle = '#182232';
+    ctx.strokeStyle = pipe.overload > 0 ? '#ef4444' : (b.received >= target && target > 0 ? '#38bdf8' : '#475569');
+    ctx.lineWidth = 3;
+    roundRect(x - bw / 2, y - bh / 2, bw, bh, 14);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.stroke();
+
+    // Building emblem
+    if (isClinic) {
+      // Medical cross
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(x - 6, y - 56, 12, 30);
+      ctx.fillRect(x - 15, y - 47, 30, 12);
+    } else {
+      // Industrial annex cog / bay bars
+      ctx.fillStyle = '#f59e0b';
+      roundRect(x - 18, y - 52, 36, 22, 4);
+      ctx.fill();
+      ctx.fillStyle = '#182232';
+      ctx.fillRect(x - 10, y - 47, 6, 12);
+      ctx.fillRect(x + 4, y - 47, 6, 12);
+    }
+
+    // Title
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 15px "Segoe UI", sans-serif';
+    ctx.fillText(isClinic ? '3 · CITY CLINIC' : '4 · CIVIC ANNEX', x, y - 4);
+
+    // Received / Target cooling bar
+    const barW = 148;
+    const barH = 18;
+    const bx = x - barW / 2;
+    const by = y + 10;
+    ctx.fillStyle = '#0f172a';
+    roundRect(bx, by, barW, barH, 6);
+    ctx.fill();
+
+    const denom = Math.max(target || 2, b.received || 1);
+    const fillFrac = Math.min(1, b.received / (target || 2));
+    ctx.fillStyle = pipe.overload > 0 ? '#f87171' : (isClinic ? '#38bdf8' : '#fbbf24');
+    if (b.received > 0) {
+      roundRect(bx + 2, by + 2, Math.max(8, (barW - 4) * fillFrac), barH - 4, 4);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = 'bold 12px monospace';
+    const needStr = isClinic
+      ? `COOLED: ${b.received}/${target}`
+      : (s.wave === 1 ? `ABSORBED: ${b.received}/2 (+$${waveCfg.annexFee})` : `DEMAND: ${b.received}/${target}+ (+$${waveCfg.annexFee})`);
+    ctx.fillText(needStr, x, y + 48);
+
+    // Sub-status: Clinic Cap or Annex Wear
+    if (isClinic) {
+      ctx.fillStyle = pipe.cap < 4 ? '#f87171' : '#7dd3fc';
+      ctx.font = 'bold 12px monospace';
+      ctx.fillText(
+        pipe.cap < 4 ? `PIPE DAMAGED · CAP ${pipe.cap}/4` : `PIPE RATING: CAP ${pipe.cap}`,
+        x, y + 66
+      );
+    } else {
+      ctx.fillStyle = pipe.cap < 2 ? '#fbbf24' : '#94a3b8';
+      ctx.font = 'bold 12px monospace';
+      ctx.fillText(
+        pipe.wear >= 2 ? `WORN (${pipe.wear} WEAR) · CAP ${pipe.cap}` : `WEAR: ${pipe.wear}/2 · CAP ${pipe.cap}`,
+        x, y + 66
+      );
+    }
+
+    ctx.restore();
+  }
+
+  function drawValveControl(s, key) {
+    const c = key === 'relief' ? CONTROLS.relief : (key === 'clinic' ? CONTROLS.clinicValve : CONTROLS.annexValve);
+    const open = s.valves[key];
+    const anim = s.valveAnim[key];
+    const isHovered = hoverControl === key;
+    const isFocused = keyboardActive && focusId === key && s.phase === 'running';
+
+    ctx.save();
+    ctx.translate(c.x, c.y);
+
+    // Hover highlight tightly fitted to each valve housing
+    if (isHovered && s.phase === 'running') {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+      ctx.lineWidth = 2.5;
+      if (key === 'relief') {
+        roundRect(-43, -31, 86, 62, 15);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(0, 0, 35, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // Crisp keyboard focus ring + subtle indicator tag
+    if (isFocused) {
+      const pulse = 1 + 0.04 * Math.sin(s.time * 6);
+      ctx.save();
+      ctx.shadowColor = 'rgba(253, 224, 71, 0.75)';
+      ctx.shadowBlur = 16;
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 5]);
+      ctx.lineDashOffset = -s.time * 24;
+      if (key === 'relief') {
+        const rw = 94 * pulse;
+        const rh = 70 * pulse;
+        roundRect(-rw / 2, -rh / 2, rw, rh, 18);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(0, 0, 40 * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.shadowBlur = 0;
+
+      // Compact diegetic keycap tag clear of pipes and valve labels
+      const tagY = key === 'relief' ? 45 : -49;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.96)';
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 1.5;
+      roundRect(-38, tagY - 9, 76, 18, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fef08a';
+      ctx.font = 'bold 10px monospace';
+      ctx.fillText('SPACE/ENT', 0, tagY + 1);
+      ctx.restore();
+    }
+
+    if (key === 'relief') {
+      // Relief stack gate + lever
+      ctx.fillStyle = open ? '#0369a1' : '#334155';
+      ctx.strokeStyle = open ? '#38bdf8' : '#94a3b8';
+      ctx.lineWidth = 3;
+      roundRect(-36, -24, 72, 48, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      // Rotating damper vane
+      ctx.save();
+      ctx.rotate((1 - anim) * (Math.PI / 2));
+      ctx.strokeStyle = open ? '#bae6fd' : '#f87171';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(0, -16);
+      ctx.lineTo(0, 16);
+      ctx.stroke();
+      ctx.restore();
+
+      // Lever handle on side
+      ctx.save();
+      ctx.translate(36, 0);
+      ctx.rotate(open ? -0.55 : 0.55);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(24, 0); ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(24, 0, 7, 0, Math.PI * 2);
+      ctx.fillStyle = open ? '#38bdf8' : '#ef4444';
+      ctx.fill();
+      ctx.restore();
+
+      // Badge label to the left of the stack so upward vent plume stays unobstructed
+      ctx.strokeStyle = open ? '#38bdf8' : '#64748b';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-36, 0); ctx.lineTo(-54, 0); ctx.stroke();
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+      roundRect(-218, -24, 164, 48, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = open ? '#38bdf8' : '#cbd5e1';
+      ctx.font = 'bold 12px monospace';
+      ctx.fillText(`RELIEF VENT: ${open ? 'OPEN' : 'CLOSED'}`, -136, -4);
+      ctx.fillStyle = s.fuel > 0 ? '#7dd3fc' : '#f87171';
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText(`SHED ${s.pipes.relief.used}/2 · -1 FUEL`, -136, 13);
+    } else {
+      // Handwheel valve for Clinic / Annex
+      const radius = 26;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius + 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#0f172a';
+      ctx.fill();
+
+      ctx.save();
+      ctx.rotate(anim * Math.PI * 0.75);
+      ctx.strokeStyle = open ? (key === 'clinic' ? '#38bdf8' : '#fbbf24') : '#ef4444';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius - 2, 0, Math.PI * 2);
+      ctx.stroke();
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * (radius - 2), Math.sin(a) * (radius - 2));
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, 8, 0, Math.PI * 2);
+      ctx.fillStyle = open ? '#e2e8f0' : '#fca5a5';
+      ctx.fill();
+
+      // Label pill cleanly placed below-right of Clinic wheel or below Annex wheel
+      const lx = key === 'clinic' ? -58 : -78;
+      const ly = 42;
+      const pw = 156;
+      const cx = lx + pw / 2;
+
+      ctx.strokeStyle = open ? (key === 'clinic' ? '#38bdf8' : '#fbbf24') : '#ef4444';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(0, 30); ctx.lineTo(cx * 0.35, ly); ctx.stroke();
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+      roundRect(lx, ly, pw, 36, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = open ? '#f8fafc' : '#fca5a5';
+      ctx.font = 'bold 12px monospace';
+      ctx.fillText(`${key.toUpperCase()} VALVE: ${open ? 'OPEN' : 'SHUT'}`, cx, ly + 15);
+      ctx.fillStyle = key === 'clinic' ? '#7dd3fc' : '#fcd34d';
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText(key === 'clinic' ? 'CRITICAL LINE' : `WEARS PIPE · +$${WAVES[s.wave].annexFee}`, cx, ly + 30);
+    }
+
+    ctx.restore();
+  }
+
+  function drawPipeLoadBadges(s) {
+    // Clinic load badge
+    drawLoadBadge(795, 152, 'CLINIC LINE', s.pipes.clinic.load, s.pipes.clinic.cap, '#38bdf8');
+    // Annex load badge
+    drawLoadBadge(795, 616, 'ANNEX LINE', s.pipes.annex.load, s.pipes.annex.cap, '#fbbf24');
+  }
+
+  function drawLoadBadge(x, y, title, load, cap, accent) {
+    const over = load > cap;
+    const full = load === cap && cap > 0;
+    ctx.save();
+    ctx.fillStyle = over ? 'rgba(127, 29, 29, 0.94)' : 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeStyle = over ? '#f87171' : (full ? '#fbbf24' : accent);
+    ctx.lineWidth = 2.5;
+    roundRect(x - 86, y - 24, 172, 48, 9);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(title, x, y - 6);
+
+    ctx.fillStyle = over ? '#fecaca' : (full ? '#fde68a' : '#f8fafc');
+    ctx.font = 'bold 16px monospace';
+    ctx.fillText(`LOAD ${load} / CAP ${cap}`, x, y + 15);
+    ctx.restore();
+  }
+
+  function drawPackets(s) {
+    for (const pkt of s.packets) {
+      const poly = POLY[pkt.segment];
+      const pos = samplePolyline(poly, pkt.progress);
+      const isRedir = pkt.redirected;
+      const isOver = pkt.overloaded;
+
+      const baseR = isRedir ? 25 : 19;
+      const r = baseR + Math.sin(pkt.pulse) * (isRedir ? 2.8 : 1.4);
+
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+
+      // Outer pressure halo (especially huge & unmistakable on redirected packets!)
+      const haloR = isRedir ? r * 1.9 : r * 1.45;
+      const halo = ctx.createRadialGradient(0, 0, r * 0.3, 0, 0, haloR);
+      if (isOver) {
+        halo.addColorStop(0, 'rgba(254, 202, 202, 0.95)');
+        halo.addColorStop(0.5, 'rgba(239, 68, 68, 0.65)');
+        halo.addColorStop(1, 'rgba(239, 68, 68, 0)');
+      } else if (isRedir) {
+        halo.addColorStop(0, 'rgba(254, 249, 195, 0.98)');
+        halo.addColorStop(0.5, 'rgba(245, 158, 11, 0.72)');
+        halo.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      } else {
+        halo.addColorStop(0, 'rgba(224, 242, 254, 0.95)');
+        halo.addColorStop(0.55, 'rgba(56, 189, 248, 0.55)');
+        halo.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      }
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, 0, haloR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Core pressurized slug body
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fillStyle = isOver ? '#ef4444' : (isRedir ? '#f59e0b' : '#0ea5e9');
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = isOver ? '#fef2f2' : (isRedir ? '#fef08a' : '#e0f2fe');
+      ctx.stroke();
+
+      // Integer packet weight inside packet
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `bold ${isRedir ? 18 : 15}px monospace`;
+      ctx.fillText(`${pkt.value}`, 0, 1);
+
+      if (isRedir) {
+        ctx.fillStyle = '#fef08a';
+        ctx.font = 'bold 10px monospace';
+        ctx.fillText('SURGE', 0, -r - 10);
+      }
+
+      ctx.restore();
+    }
+  }
+
+  function drawParticlesAndFloaters(s) {
+    for (const p of s.particles) {
+      const alpha = Math.max(0, p.life / p.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.72;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    for (const f of s.floaters) {
+      const alpha = Math.min(1, (f.life / f.maxLife) * 1.4);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 14px monospace';
+      ctx.fillStyle = '#090d14';
+      ctx.fillText(f.text, f.x + 1, f.y + 1);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, f.x, f.y);
+      ctx.restore();
+    }
+  }
+
+  function drawTopBar(s) {
+    const waveCfg = WAVES[s.wave];
+    ctx.save();
+    ctx.fillStyle = 'rgba(11, 15, 22, 0.9)';
+    ctx.fillRect(0, 0, W, 74);
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, 74); ctx.lineTo(W, 74); ctx.stroke();
+
+    // Title & wave info
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 18px "Segoe UI", sans-serif';
+    ctx.fillText(`PRESSURE DEBT · ${waveCfg.title}`, 24, 30);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '13px "Segoe UI", sans-serif';
+    ctx.fillText(waveCfg.subtitle, 24, 54);
+
+    // Cash Pill
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 2;
+    roundRect(620, 17, 150, 40, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#6ee7b7';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText('TREASURY', 695, 31);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 17px monospace';
+    ctx.fillText(`$${s.cash}`, 695, 50);
+
+    // Fuel Pill
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = s.fuel > 0 ? '#38bdf8' : '#ef4444';
+    roundRect(784, 17, 162, 40, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText('VENT FUEL', 865, 31);
+    // Fuel pips
+    for (let i = 0; i < Math.max(3, s.fuel); i++) {
+      const fx = 824 + i * 22;
+      ctx.fillStyle = i < s.fuel ? '#38bdf8' : '#1e293b';
+      roundRect(fx, 38, 16, 12, 3);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 15px monospace';
+    ctx.fillText(`${s.fuel}`, 924, 49);
+
+    // Speed, Mute, Reset buttons
+    drawSmallBtn(CONTROLS.speedBtn, `${s.speed}× SPD`, s.speed > 1 ? '#38bdf8' : '#64748b', hoverControl === 'speedBtn', keyboardActive && focusId === 'speedBtn');
+    drawSmallBtn(CONTROLS.muteBtn, AudioEngine.muted ? 'MUTED' : 'AUDIO', AudioEngine.muted ? '#ef4444' : '#64748b', hoverControl === 'muteBtn', keyboardActive && focusId === 'muteBtn');
+    drawSmallBtn(CONTROLS.resetBtn, 'RESET (R)', '#94a3b8', hoverControl === 'resetBtn', keyboardActive && focusId === 'resetBtn');
+
+    ctx.restore();
+  }
+
+  function drawSmallBtn(box, label, strokeCol, hovered, focused = false) {
+    ctx.save();
+    if (focused) {
+      ctx.shadowColor = 'rgba(253, 224, 71, 0.7)';
+      ctx.shadowBlur = 12;
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.5;
+      roundRect(box.x - 4, box.y - 4, box.w + 8, box.h + 8, 10);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+    ctx.fillStyle = hovered ? '#1e293b' : '#0f172a';
+    ctx.strokeStyle = focused ? '#fde047' : (hovered ? '#f8fafc' : strokeCol);
+    ctx.lineWidth = 2;
+    roundRect(box.x, box.y, box.w, box.h, 7);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 12px monospace';
+    ctx.fillText(label, box.x + box.w / 2, box.y + box.h / 2 + 1);
+    ctx.restore();
+  }
+
+  function drawFooterHint() {
+    ctx.save();
+    ctx.fillStyle = 'rgba(11, 15, 22, 0.85)';
+    ctx.fillRect(0, H - 34, W, 34);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '13px monospace';
+    ctx.fillText(
+      'Arrows: Select Valve/Vent · Enter/Space: Toggle · Click or 1/2/3 also work · R: Reset',
+      W / 2,
+      H - 12
+    );
+    ctx.restore();
+  }
+
+  function drawIntermissionCard(s) {
+    ctx.save();
+    // Compact panel on the left-bottom so damaged/worn pipes on the right stay fully visible!
+    const px = 30;
+    const py = 96;
+    const pw = 544;
+    const ph = 420;
+
+    ctx.fillStyle = 'rgba(12, 18, 29, 0.94)';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.5;
+    roundRect(px, py, pw, ph, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 17px "Segoe UI", sans-serif';
+    ctx.fillText('WINDOW 1 COMPLETE · INHERITED STATE', px + 22, py + 34);
+
+    // Notes from Window 1
+    let ny = py + 64;
+    for (const n of s.intermissionNotes) {
+      ctx.fillStyle = n.color;
+      ctx.font = '13px monospace';
+      ctx.fillText(`• ${n.text}`, px + 22, ny);
+      ny += 24;
+    }
+
+    // Divider & Window 2 Preview
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(px + 20, ny + 6); ctx.lineTo(px + pw - 20, ny + 6); ctx.stroke();
+
+    ny += 30;
+    ctx.fillStyle = '#fcd34d';
+    ctx.font = 'bold 14px "Segoe UI", sans-serif';
+    ctx.fillText('NEXT: WINDOW 2 — MIDDAY PEAK (7 PACKETS)', px + 22, ny);
+    ny += 22;
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '12px monospace';
+    ctx.fillText(`Clinic needs 4 (CAP ${s.pipes.clinic.cap}) · Annex pays $20/pkt (CAP ${s.pipes.annex.cap}) · Fuel: ${s.fuel}`, px + 22, ny);
+
+    const buttons = getIntermissionButtons(s);
+    for (const btn of buttons) {
+      const focused = keyboardActive && focusId === `ui:${btn.id}`;
+      drawActionCardBtn(btn, btn.title, btn.sub, Boolean(btn.primary), focused);
+    }
+
+    ctx.restore();
+  }
+
+  function drawSummaryCard(s) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(7, 10, 16, 0.72)';
+    ctx.fillRect(0, 74, W, H - 108);
+
+    const px = W / 2 - 325;
+    const py = 118;
+    const pw = 650;
+    const ph = 470;
+
+    const cleanSuccess =
+      !s.clinicFailed &&
+      !s.annexFailed &&
+      s.waveLogs.every((w) => !w.overloaded && w.clinicGot >= 4);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = cleanSuccess ? '#34d399' : '#f87171';
+    ctx.lineWidth = 3;
+    roundRect(px, py, pw, ph, 16);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = cleanSuccess ? '#34d399' : '#f87171';
+    ctx.font = 'bold 24px "Segoe UI", sans-serif';
+    ctx.fillText(
+      cleanSuccess ? 'SHIFT COMPLETE · NETWORK STABILIZED' : 'SHIFT COMPLETE · PRESSURE DEBT INCURRED',
+      W / 2,
+      py + 46
+    );
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '13px monospace';
+    ctx.fillText(
+      `FINAL TREASURY: $${s.cash} · FUEL LEFT: ${s.fuel} · CLINIC CAP: ${s.pipes.clinic.cap}/4 · ANNEX CAP: ${s.pipes.annex.cap}/2`,
+      W / 2,
+      py + 80
+    );
+
+    // Wave-by-wave log
+    let ly = py + 124;
+    for (const log of s.waveLogs) {
+      ctx.fillStyle = '#1e293b';
+      roundRect(px + 28, ly - 24, pw - 56, 78, 10);
+      ctx.fill();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = log.overloaded ? '#fca5a5' : '#7dd3fc';
+      ctx.font = 'bold 14px monospace';
+      ctx.fillText(`WINDOW ${log.wave} ${log.overloaded ? '— OVERLOADED' : '— SAFE'}`, px + 46, ly);
+
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = '13px monospace';
+      ctx.fillText(
+        `Clinic: ${log.clinicGot} cooled (load ${log.clinicLoad})   Annex: ${log.annexGot}   Relief: ${log.vented} vented`,
+        px + 46,
+        ly + 24
+      );
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(
+        `End state → Cash: $${log.cashAfter} · Fuel: ${log.fuelAfter} · Clinic CAP ${log.clinicCap} · Annex CAP ${log.annexCap}`,
+        px + 46,
+        ly + 44
+      );
+      ly += 94;
+    }
+
+    // Window 2 notes
+    let ny = ly + 6;
+    for (const n of s.intermissionNotes.slice(0, 3)) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = n.color;
+      ctx.font = '12px monospace';
+      ctx.fillText(`• ${n.text}`, px + 36, ny);
+      ny += 20;
+    }
+
+    const buttons = getSummaryButtons(s);
+    for (const btn of buttons) {
+      const focused = keyboardActive && focusId === `ui:${btn.id}`;
+      drawActionCardBtn(btn, btn.title, btn.sub, Boolean(btn.primary), focused);
+    }
+
+    ctx.restore();
+  }
+
+  function drawActionCardBtn(btn, title, sub, primary = false, focused = false) {
+    const hovered =
+      pointerPos.x >= btn.x && pointerPos.x <= btn.x + btn.w &&
+      pointerPos.y >= btn.y && pointerPos.y <= btn.y + btn.h;
+
+    ctx.save();
+    if (focused && btn.enabled) {
+      ctx.shadowColor = 'rgba(253, 224, 71, 0.75)';
+      ctx.shadowBlur = 14;
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 3;
+      roundRect(btn.x - 4, btn.y - 4, btn.w + 8, btn.h + 8, 11);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+    if (!btn.enabled) {
+      ctx.fillStyle = '#0b111b';
+      ctx.strokeStyle = '#1e293b';
+    } else if (primary) {
+      ctx.fillStyle = hovered ? '#0284c7' : '#0369a1';
+      ctx.strokeStyle = focused ? '#fde047' : '#7dd3fc';
+    } else {
+      ctx.fillStyle = hovered ? '#1e293b' : '#0f172a';
+      ctx.strokeStyle = focused ? '#fde047' : (hovered ? '#f8fafc' : '#475569');
+    }
+    ctx.lineWidth = 2;
+    roundRect(btn.x, btn.y, btn.w, btn.h, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = btn.enabled ? '#f8fafc' : '#475569';
+    ctx.font = `bold ${primary ? 14 : 12}px monospace`;
+    ctx.fillText(title, btn.x + btn.w / 2, btn.y + 19);
+
+    ctx.fillStyle = btn.enabled ? (primary ? '#bae6fd' : '#94a3b8') : '#334155';
+    ctx.font = '11px monospace';
+    ctx.fillText(sub, btn.x + btn.w / 2, btn.y + 37);
+    ctx.restore();
+  }
+
+  function render() {
+    const s = state;
+    if (!s) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = canvas.getBoundingClientRect();
+    const targetW = Math.max(1, Math.round(rect.width * dpr));
+    const targetH = Math.max(1, Math.round(rect.height * dpr));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    ctx.save();
+    ctx.fillStyle = '#0b0f16';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Aspect-fit 1280x720 centered inside viewport
+    const scale = Math.min(canvas.width / W, canvas.height / H);
+    const ox = (canvas.width - W * scale) * 0.5;
+    const oy = (canvas.height - H * scale) * 0.5;
+    ctx.translate(ox, oy);
+    ctx.scale(scale, scale);
+
+    drawBackground(s);
+
+    // Draw pipes underneath nodes
+    drawPipeSegment(POLY.main, 48, 0, -1, 0, {
+      isOpen: true,
+      flowActive: s.phase === 'running',
+      time: s.time,
+    });
+    drawPipeSegment(POLY.relief, 36, s.pipes.relief.swell * 0.65, -1, 0, {
+      isOpen: s.valves.relief,
+      flowActive: s.valves.relief && s.phase === 'running',
+      time: s.time,
+    });
+    drawPipeSegment(POLY.clinic, 46, s.pipes.clinic.swell, s.pipes.clinic.bulgeProg, s.pipes.clinic.bulgeStrength, {
+      isOpen: s.valves.clinic,
+      overloaded: s.pipes.clinic.overload > 0,
+      damaged: s.pipes.clinic.cap < 4,
+      shake: s.pipes.clinic.shake,
+      flowActive: s.valves.clinic && s.phase === 'running',
+      time: s.time,
+    });
+    drawPipeSegment(POLY.annex, 40, s.pipes.annex.swell, s.pipes.annex.bulgeProg, s.pipes.annex.bulgeStrength, {
+      isOpen: s.valves.annex,
+      overloaded: s.pipes.annex.overload > 0,
+      damaged: s.pipes.annex.cap < 1,
+      worn: s.pipes.annex.wear >= 2 || s.pipes.annex.cap < 2,
+      shake: s.pipes.annex.shake,
+      flowActive: s.valves.annex && s.phase === 'running',
+      time: s.time,
+    });
+
+    // Moving steam packets inside pipes
+    drawPackets(s);
+
+    // Four Nodes
+    drawPlantNode(s);
+    drawJunctionNode(s);
+    drawBuildingNode(s, 'clinic');
+    drawBuildingNode(s, 'annex');
+
+    // Interactive Valves & Vent + Load Badges
+    drawValveControl(s, 'relief');
+    drawValveControl(s, 'clinic');
+    drawValveControl(s, 'annex');
+    drawPipeLoadBadges(s);
+
+    // Steam particles & floating labels
+    drawParticlesAndFloaters(s);
+
+    // Top HUD & Footer
+    drawTopBar(s);
+    drawFooterHint();
+
+    // Intermission / Summary panels
+    if (s.phase === 'intermission') {
+      drawIntermissionCard(s);
+    } else if (s.phase === 'summary') {
+      drawSummaryCard(s);
+    }
+
+    ctx.restore();
+  }
+
+  // Coordinate mapping from client event to logical 1280x720
+  function toLogical(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cw = rect.width * dpr;
+    const ch = rect.height * dpr;
+    const scale = Math.min(cw / W, ch / H);
+    const ox = (cw - W * scale) * 0.5;
+    const oy = (ch - H * scale) * 0.5;
+    const px = (clientX - rect.left) * dpr;
+    const py = (clientY - rect.top) * dpr;
+    return {
+      x: (px - ox) / scale,
+      y: (py - oy) / scale,
+    };
+  }
+
+  function hitTest(x, y) {
+    // Top buttons
+    if (x >= CONTROLS.speedBtn.x && x <= CONTROLS.speedBtn.x + CONTROLS.speedBtn.w &&
+        y >= CONTROLS.speedBtn.y && y <= CONTROLS.speedBtn.y + CONTROLS.speedBtn.h) return 'speedBtn';
+    if (x >= CONTROLS.muteBtn.x && x <= CONTROLS.muteBtn.x + CONTROLS.muteBtn.w &&
+        y >= CONTROLS.muteBtn.y && y <= CONTROLS.muteBtn.y + CONTROLS.muteBtn.h) return 'muteBtn';
+    if (x >= CONTROLS.resetBtn.x && x <= CONTROLS.resetBtn.x + CONTROLS.resetBtn.w &&
+        y >= CONTROLS.resetBtn.y && y <= CONTROLS.resetBtn.y + CONTROLS.resetBtn.h) return 'resetBtn';
+
+    // Modal / intermission buttons
+    for (const btn of getActiveUiButtons(state)) {
+      if (btn.enabled && x >= btn.x && x <= btn.x + btn.w && y >= btn.y && y <= btn.y + btn.h) {
+        return `ui:${btn.id}`;
+      }
+    }
+
+    if (state && state.phase === 'running') {
+      // Relief stack + left label pill area
+      if (Math.hypot(x - CONTROLS.relief.x, y - CONTROLS.relief.y) <= CONTROLS.relief.r ||
+          (x >= CONTROLS.relief.x - 220 && x <= CONTROLS.relief.x + 56 &&
+           y >= CONTROLS.relief.y - 32 && y <= CONTROLS.relief.y + 32)) {
+        return 'relief';
+      }
+      // Clinic valve + below-right label pill
+      if (Math.hypot(x - CONTROLS.clinicValve.x, y - CONTROLS.clinicValve.y) <= CONTROLS.clinicValve.r ||
+          (x >= CONTROLS.clinicValve.x - 58 && x <= CONTROLS.clinicValve.x + 98 &&
+           y >= CONTROLS.clinicValve.y + 42 && y <= CONTROLS.clinicValve.y + 78)) {
+        return 'clinic';
+      }
+      // Annex valve + label pill
+      if (Math.hypot(x - CONTROLS.annexValve.x, y - CONTROLS.annexValve.y) <= CONTROLS.annexValve.r ||
+          (Math.abs(x - CONTROLS.annexValve.x) <= 80 && Math.abs(y - (CONTROLS.annexValve.y + 60)) <= 24)) {
+        return 'annex';
+      }
+    }
+
+    return null;
+  }
+
+  canvas.addEventListener('pointermove', (e) => {
+    pointerPos = toLogical(e.clientX, e.clientY);
+    hoverControl = hitTest(pointerPos.x, pointerPos.y);
+    canvas.style.cursor = hoverControl ? 'pointer' : 'default';
+  });
+
+  canvas.addEventListener('pointerdown', (e) => {
+    pointerPos = toLogical(e.clientX, e.clientY);
+    const hit = hitTest(pointerPos.x, pointerPos.y);
+    if (!hit) return;
+
+    AudioEngine.ensure();
+    keyboardActive = false;
+    if (hit !== 'resetBtn' && !hit.startsWith('ui:')) {
+      focusId = hit;
+    }
+    activateControlById(hit);
+  });
+
+  window.addEventListener('keydown', (e) => {
+    const raw = e.key;
+    const k = raw.toLowerCase();
+
+    if (raw === 'ArrowLeft') {
+      e.preventDefault();
+      AudioEngine.ensure();
+      keyboardActive = true;
+      moveFocus('left');
+    } else if (raw === 'ArrowRight') {
+      e.preventDefault();
+      AudioEngine.ensure();
+      keyboardActive = true;
+      moveFocus('right');
+    } else if (raw === 'ArrowUp') {
+      e.preventDefault();
+      AudioEngine.ensure();
+      keyboardActive = true;
+      moveFocus('up');
+    } else if (raw === 'ArrowDown') {
+      e.preventDefault();
+      AudioEngine.ensure();
+      keyboardActive = true;
+      moveFocus('down');
+    } else if (raw === 'Tab') {
+      e.preventDefault();
+      AudioEngine.ensure();
+      keyboardActive = true;
+      cycleFocus(e.shiftKey);
+    } else if (raw === ' ' || raw === 'Enter') {
+      e.preventDefault();
+      AudioEngine.ensure();
+      keyboardActive = true;
+      ensureValidFocus();
+      activateControlById(focusId);
+    } else if (k === 'r') {
+      e.preventDefault();
+      AudioEngine.ensure();
+      resetScenario();
+    } else if (k === '1') {
+      AudioEngine.ensure();
+      keyboardActive = true;
+      focusId = 'clinic';
+      toggleValve('clinic');
+    } else if (k === '2') {
+      AudioEngine.ensure();
+      keyboardActive = true;
+      focusId = 'annex';
+      toggleValve('annex');
+    } else if (k === '3') {
+      AudioEngine.ensure();
+      keyboardActive = true;
+      focusId = 'relief';
+      toggleValve('relief');
+    } else if (k === 'm') {
+      AudioEngine.muted = !AudioEngine.muted;
+    }
+  });
+
+  // Expose deterministic test / inspection API without cluttering UI
+  window.__PRESSURE_DEBT__ = {
+    getState: () => state,
+    getFocus: () => ({ focusId, keyboardActive }),
+    toggleValve: (k) => toggleValve(k),
+    step: (dt) => update(dt),
+    startWindow2: () => startWindow2(state),
+    patchClinic: () => patchClinic(),
+    buyFuel: () => buyFuel(),
+    patchAnnex: () => patchAnnex(),
+    reset: () => resetScenario(),
+  };
+
+  // Boot directly into the live running network
+  state = createInitialState();
+
+  let lastTs = performance.now();
+  function loop(ts) {
+    const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+    lastTs = ts;
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

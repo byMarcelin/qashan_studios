@@ -1,0 +1,2583 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heart for Hire — Submerged Mechanical Whale</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #040911;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    image-rendering: auto;
+    outline: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Heart for Hire"></canvas>
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+
+  // Logical canvas resolution (16:9)
+  const W = 1280;
+  const H = 720;
+
+  // Physics constants
+  const PLAYER_W = 22;
+  const PLAYER_H_STAND = 34;
+  const PLAYER_H_CROUCH = 20;
+
+  const WALK_SPEED = 232;
+  const CROUCH_SPEED = 165;
+  const SWIM_SPEED = 152;
+  const GRAVITY_AIR = 980;
+  const GRAVITY_WATER_HEAVY = 460;
+  const JUMP_VEL_AIR = -386;      // Max jump height ~ 76 px
+  const JUMP_VEL_WATER = -290;    // Max water-floor hop ~ 91 px
+  const CURRENT_PUSH_X = -335;    // East Current pushes back West
+  const JET_DASH_SPEED = 590;     // Gill dash pushes cleanly through East Current
+  const JET_DASH_DURATION = 0.38;
+  const JET_COOLDOWN = 0.44;
+  const BLADDER_FLOAT_VY = -148;  // Passive buoyancy in water
+  const BLADDER_SURGE_VY = -445;  // Space surge in water
+  const BLADDER_DIVE_VY = 165;    // S/Down in water with bladder
+  const BLADDER_SURGE_CD = 0.36;
+
+  // Key vertical landmarks
+  const Y_CEIL = 50;
+  const Y_BALCONY = 125;          // East Ascent arrival catwalk (100px drop to Destination)
+  const Y_DEST = 225;             // Crown Heart Destination floor
+  const Y_LIFT_DROP = 385;        // West Lift & East Conveyor drop-off height (110px above Hub)
+  const Y_HUB_BULKHEAD = 415;     // Bottom of center Hub ceiling wall (80px doorway)
+  const Y_HUB = 495;              // Main Hub floor (West Dock & East Dock)
+  const Y_SUMP = 540;             // Bottom of West Sump
+  const Y_EAST_TUNNEL_FLOOR = 510; // Smooth 15px recessed floor for East Current tunnel
+  const Y_CRAWL_TOP = 598;        // Ceiling of Dry Maintenance Crawlway
+  const Y_CRAWL_BOT = 636;        // Floor of Dry Maintenance Crawlway (38px tall)
+
+  // Palette
+  const COL = {
+    abyssTop: '#040b14',
+    abyssBot: '#091a2a',
+    hullOuter: '#0e1d2c',
+    hullPlate: '#142738',
+    ribDark: '#17293a',
+    ribMid: '#233b50',
+    ribLight: '#33536d',
+    brassDark: '#5b4528',
+    brassMid: '#8c6b3d',
+    brassLight: '#cca261',
+    roomBgDry: '#101b27',
+    roomBgCrawl: '#181e24',
+    waterFill: 'rgba(18, 108, 128, 0.38)',
+    waterDeep: 'rgba(10, 62, 82, 0.56)',
+    waterTop: '#5ad8dc',
+    gill: '#2ef5d0',
+    gillGlow: 'rgba(46, 245, 208, 0.35)',
+    gillDark: '#114d46',
+    bladder: '#ffb838',
+    bladderGlow: 'rgba(255, 184, 56, 0.35)',
+    bladderDark: '#593d12',
+    pipeOff: '#1f2e3b',
+    suitBrass: '#d8ab64',
+    suitDark: '#4f3b22',
+    textMain: '#e8f1f5',
+    textMuted: '#8ba4b5',
+  };
+
+  // =========================================================================
+  // PROCEDURAL WEB AUDIO ENGINE
+  // =========================================================================
+  class SoundEngine {
+    constructor() {
+      this.ctx = null;
+      this.muted = false;
+      this.ambientStarted = false;
+      this.ambientGain = null;
+      this.noiseBuf = null;
+    }
+
+    unlock() {
+      if (!this.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        this.ctx = new AC();
+        this.noiseBuf = this._createNoiseBuffer(1.2);
+      }
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      if (!this.ambientStarted && this.ctx) {
+        this._startAmbient();
+      }
+    }
+
+    toggleMute() {
+      this.muted = !this.muted;
+      if (this.ambientGain && this.ctx) {
+        this.ambientGain.gain.setTargetAtTime(this.muted ? 0 : 0.032, this.ctx.currentTime, 0.08);
+      }
+      return this.muted;
+    }
+
+    _createNoiseBuffer(seconds) {
+      const len = Math.floor(this.ctx.sampleRate * seconds);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      return buf;
+    }
+
+    _startAmbient() {
+      this.ambientStarted = true;
+      const now = this.ctx.currentTime;
+      const osc1 = this.ctx.createOscillator();
+      const osc2 = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(52, now);
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(78, now);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(140, now);
+      gain.gain.setValueAtTime(this.muted ? 0 : 0.032, now);
+      osc1.connect(filter);
+      osc2.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc1.start();
+      osc2.start();
+      this.ambientGain = gain;
+    }
+
+    _tone(freqStart, freqEnd, dur, type = 'sine', vol = 0.12, delay = 0) {
+      if (!this.ctx || this.muted) return;
+      const t = this.ctx.currentTime + delay;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, t);
+      if (freqEnd !== freqStart) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t + dur);
+      }
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vol, t + Math.min(0.02, dur * 0.2));
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    }
+
+    _noise(freq, q, dur, vol = 0.12, filterType = 'bandpass', delay = 0) {
+      if (!this.ctx || this.muted || !this.noiseBuf) return;
+      const t = this.ctx.currentTime + delay;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const f = this.ctx.createBiquadFilter();
+      f.type = filterType;
+      f.frequency.setValueAtTime(freq, t);
+      f.Q.setValueAtTime(q, t);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(f);
+      f.connect(g);
+      g.connect(this.ctx.destination);
+      src.start(t);
+      src.stop(t + dur + 0.02);
+    }
+
+    playBorrow(kind) {
+      this._noise(1200, 2.2, 0.22, 0.10, 'bandpass');
+      if (kind === 'gill') {
+        this._tone(420, 175, 0.22, 'triangle', 0.14);
+        this._tone(640, 280, 0.18, 'sine', 0.09, 0.04);
+      } else {
+        this._tone(310, 130, 0.25, 'triangle', 0.14);
+        this._tone(465, 220, 0.20, 'sine', 0.09, 0.04);
+      }
+    }
+
+    playReturn(kind) {
+      const base = kind === 'gill' ? 293.66 : 246.94;
+      this._tone(base, base * 1.5, 0.25, 'triangle', 0.13);
+      this._tone(base * 1.5, base * 2, 0.30, 'sine', 0.11, 0.07);
+      this._noise(650, 1.5, 0.15, 0.07, 'lowpass');
+    }
+
+    playGrateDrop() {
+      this._tone(110, 42, 0.28, 'sawtooth', 0.15, 0.08);
+      this._noise(420, 1.2, 0.18, 0.12, 'lowpass', 0.08);
+    }
+
+    playGrateLift() {
+      this._noise(900, 1.6, 0.28, 0.08, 'bandpass');
+      this._tone(130, 240, 0.26, 'sine', 0.08);
+    }
+
+    playPontoonSink() {
+      this._noise(1500, 3.0, 0.28, 0.09, 'highpass');
+      this._tone(210, 95, 0.26, 'sine', 0.09, 0.05);
+    }
+
+    playPontoonRise() {
+      this._tone(140, 290, 0.28, 'sine', 0.09);
+      this._noise(520, 2.5, 0.20, 0.06, 'bandpass');
+    }
+
+    playJetDash() {
+      this._noise(1150, 1.1, 0.30, 0.16, 'bandpass');
+      this._tone(240, 560, 0.18, 'triangle', 0.09);
+      this._tone(160, 90, 0.24, 'sine', 0.08, 0.06);
+    }
+
+    playBuoyantSurge() {
+      this._tone(175, 480, 0.26, 'sine', 0.13);
+      this._tone(262, 660, 0.24, 'triangle', 0.08, 0.03);
+      this._noise(650, 3.0, 0.18, 0.06, 'bandpass');
+    }
+
+    playJump(inWater) {
+      if (inWater) {
+        this._tone(160, 280, 0.12, 'sine', 0.08);
+        this._noise(500, 2.4, 0.09, 0.04, 'bandpass');
+      } else {
+        this._tone(185, 320, 0.10, 'triangle', 0.07);
+      }
+    }
+
+    playLand(inWater) {
+      if (inWater) {
+        this._noise(700, 1.8, 0.14, 0.07, 'bandpass');
+        this._tone(150, 85, 0.10, 'sine', 0.06);
+      } else {
+        this._tone(95, 55, 0.07, 'triangle', 0.06);
+      }
+    }
+
+    playEmptyClick() {
+      this._tone(220, 140, 0.07, 'square', 0.05);
+    }
+
+    playCrawlway() {
+      this._noise(540, 1.5, 0.14, 0.06, 'bandpass');
+      this._tone(260, 190, 0.12, 'triangle', 0.06);
+    }
+
+    playValveSync() {
+      const notes = [293.66, 369.99, 440, 587.33];
+      notes.forEach((n, idx) => {
+        this._tone(n, n, 0.45, 'sine', 0.10, idx * 0.06);
+        this._tone(n * 0.5, n * 0.5, 0.55, 'triangle', 0.07, idx * 0.06);
+      });
+    }
+
+    playVictory() {
+      const notes = [220, 277.18, 329.63, 440, 554.37, 659.25];
+      notes.forEach((n, idx) => {
+        this._tone(n, n * 1.005, 0.85, 'sine', 0.09, idx * 0.08);
+      });
+    }
+  }
+
+  const audio = new SoundEngine();
+
+  // =========================================================================
+  // LEVEL GEOMETRY & INTERACTIVE OBJECTS
+  // =========================================================================
+  // Static solid blocks: { x, y, w, h, kind }
+  // kind: 'hull' | 'rib' | 'brass' | 'bulkhead'
+  const STATIC_SOLIDS = [
+    // Outer whale boundary walls
+    { x: 0, y: 0, w: W, h: Y_CEIL, kind: 'hull' },               // Top dorsal hull
+    { x: 0, y: Y_CRAWL_BOT, w: W, h: H - Y_CRAWL_BOT, kind: 'hull' }, // Bottom ventral hull
+    { x: 0, y: 0, w: 100, h: H, kind: 'hull' },                  // Left prow hull
+    { x: 1180, y: 0, w: 100, h: H, kind: 'hull' },               // Right tail hull
+
+    // Destination Floor (y = 225, thickness 24 -> y = 225..249)
+    // Open at: West Shaft (100..175), West Lift (275..345), Crawl Chute (480..530, hinged)
+    { x: 175, y: Y_DEST, w: 100, h: 24, kind: 'rib' },           // West Terrace (175..275)
+    { x: 345, y: Y_DEST, w: 135, h: 24, kind: 'rib' },           // West-Center Dest (345..480)
+    { x: 530, y: Y_DEST, w: 430, h: 24, kind: 'rib' },           // Crown Heart & East Dest (530..960)
+    // Dest right wall closing East Return Conveyor bay (960..1030)
+    { x: 960, y: Y_DEST - 90, w: 70, h: 195, kind: 'bulkhead' }, // Solid bulkhead between Return Conveyor & East Ascent
+
+    // East Ascent Upper Arrival Balcony (y = 125..145, 100px above Dest floor -> one-way drop!)
+    { x: 840, y: Y_BALCONY, w: 195, h: 20, kind: 'brass' },
+
+    // Mid-level dividing walls separating Destination / Approaches / Hub
+    // West Shaft right wall below Dest down to lift drop shelf:
+    { x: 175, y: Y_DEST + 24, w: 22, h: 170, kind: 'rib' },      // West shaft guide wall (175..197, y=249..419)
+    // Bulkhead between West Salvage Lift and Center Hub ceiling:
+    { x: 345, y: Y_DEST + 24, w: 215, h: Y_HUB_BULKHEAD - (Y_DEST + 24), kind: 'rib' }, // Ceiling above West-Center Hub
+    // Center Hub bulkhead directly above Grate (560..595):
+    { x: 560, y: Y_DEST + 24, w: 35, h: 110, kind: 'bulkhead' }, // Pocket housing for raised grate (y=249..359)
+    { x: 545, y: 355, w: 15, h: 60, kind: 'bulkhead' },          // Left guide of grate slot
+    { x: 595, y: 355, w: 15, h: 60, kind: 'bulkhead' },          // Right guide of grate slot
+    // Ceiling above East Hub (610..830):
+    { x: 610, y: Y_DEST + 24, w: 220, h: Y_HUB_BULKHEAD - (Y_DEST + 24), kind: 'rib' },
+    // East Current Tunnel ceiling (830..1030, y = 249..415):
+    { x: 830, y: Y_DEST + 24, w: 200, h: Y_HUB_BULKHEAD - (Y_DEST + 24), kind: 'bulkhead' },
+
+    // West Salvage Lift Drop-off Step Lip (251..275, y = 385) — 110px above Hub floor (one-way drop!)
+    { x: 251, y: Y_LIFT_DROP, w: 24, h: 14, kind: 'brass' },
+
+    // Hub Main Floor & Crawlway Ceiling Slab (y = 495..598)
+    // Divided around: West Shaft (100..175), West Crawl Hatch (228..264), West Sump (275..395),
+    // Center Crawl Hatch (445..481), East Crawl Hatch (665..701), East Current (830..1025)
+    { x: 175, y: Y_HUB, w: 53, h: Y_CRAWL_TOP - Y_HUB, kind: 'rib' },     // West Dock pedestal (175..228)
+    { x: 264, y: Y_HUB, w: 11, h: Y_CRAWL_TOP - Y_HUB, kind: 'rib' },     // Sump west edge (264..275)
+    { x: 275, y: Y_SUMP, w: 120, h: Y_CRAWL_TOP - Y_SUMP, kind: 'rib' },  // West Sump floor (275..395, y=540)
+    { x: 395, y: Y_HUB, w: 50, h: Y_CRAWL_TOP - Y_HUB, kind: 'rib' },     // Center-West floor (395..445)
+    { x: 481, y: Y_HUB, w: 184, h: Y_CRAWL_TOP - Y_HUB, kind: 'rib' },    // Center floor under Grate (481..665)
+    { x: 701, y: Y_HUB, w: 129, h: Y_CRAWL_TOP - Y_HUB, kind: 'rib' },    // East Dock floor (701..830)
+    { x: 830, y: Y_EAST_TUNNEL_FLOOR, w: 195, h: Y_CRAWL_TOP - Y_EAST_TUNNEL_FLOOR, kind: 'rib' }, // East Current tunnel floor (y=510)
+    { x: 1025, y: Y_HUB, w: 155, h: Y_CRAWL_TOP - Y_HUB, kind: 'rib' },   // East Ascent base floor (y=495)
+
+    // Left/Right end caps of Dry Maintenance Crawlway (y = 598..636)
+    { x: 100, y: Y_SUMP, w: 75, h: Y_CRAWL_BOT - Y_SUMP, kind: 'hull' },  // West Shaft bottom slab (100..175, y=540..636)
+    { x: 175, y: Y_CRAWL_TOP, w: 35, h: Y_CRAWL_BOT - Y_CRAWL_TOP, kind: 'rib' }, // Crawl west end wall (175..210)
+    { x: 720, y: Y_CRAWL_TOP, w: 460, h: Y_CRAWL_BOT - Y_CRAWL_TOP, kind: 'rib' }, // Crawl east end solid (720..1180)
+  ];
+
+  // One-way platforms (pass-through from below, solid from above unless pressing S/Down on hatches)
+  const ONE_WAY_PLATFORMS = [
+    // East Ascent stepping rib ledges (all 51-62px steps, easily climbable with 76px jump!)
+    { x: 1106, y: 440, w: 70, h: 12, kind: 'ribLedge' },
+    { x: 1038, y: 384, w: 60, h: 12, kind: 'ribLedge' },
+    { x: 1106, y: 330, w: 70, h: 12, kind: 'ribLedge' },
+    { x: 1038, y: 278, w: 60, h: 12, kind: 'ribLedge' },
+    { x: 1106, y: 226, w: 70, h: 12, kind: 'ribLedge' },
+    { x: 1042, y: 176, w: 56, h: 12, kind: 'ribLedge' }, // 51px step onto Balcony y=125 (x=840..1035)
+  ];
+
+  // Water volumes
+  const WATER_ZONES = [
+    { id: 'westShaft', x: 100, y: Y_DEST - 6, w: 75, h: Y_SUMP - (Y_DEST - 6) },
+    { id: 'westSump', x: 275, y: Y_HUB + 2, w: 120, h: Y_SUMP - (Y_HUB + 2), dynamicSump: true },
+    { id: 'eastCurrent', x: 830, y: Y_HUB_BULKHEAD, w: 195, h: Y_EAST_TUNNEL_FLOOR - Y_HUB_BULKHEAD, currentX: CURRENT_PUSH_X },
+  ];
+
+  // Crawlway hatches & vertical ladders
+  const HATCHES = [
+    { id: 'west', x: 228, y: Y_HUB, w: 36, label: 'West Dock Hatch' },
+    { id: 'center', x: 445, y: Y_HUB, w: 36, label: 'Center Hatch' },
+    { id: 'east', x: 665, y: Y_HUB, w: 36, label: 'East Dock Hatch' },
+  ];
+
+  const DEST_CHUTE_HATCH = { x: 480, y: Y_DEST, w: 50 };
+
+  // =========================================================================
+  // GAME STATE & INITIALIZATION
+  // =========================================================================
+  let state = null;
+  let lastTime = 0;
+
+  function createFreshState(preservedValves = null) {
+    const valves = preservedValves
+      ? { gill: !!preservedValves.gill, bladder: !!preservedValves.bladder }
+      : { gill: false, bladder: false };
+
+    return {
+      time: 0,
+      equipped: 'none', // 'none' | 'gill' | 'bladder'
+      sockets: {
+        gill: { x: 755, y: Y_HUB, kind: 'gill', hasOrgan: true, name: 'Gill Socket' },
+        bladder: { x: 204, y: Y_HUB, kind: 'bladder', hasOrgan: true, name: 'Bladder Socket' },
+      },
+      valves,
+      crownSyncedFlash: 0,
+      awakened: false,
+      awakenedTimer: 0,
+      tripsCompleted: (valves.gill ? 1 : 0) + (valves.bladder ? 1 : 0),
+
+      // Mechanisms driven by socketed organs
+      grate: {
+        x: 560,
+        w: 35,
+        h: 79,
+        yUp: Y_HUB_BULKHEAD - 79, // 336
+        yDown: Y_HUB - 79,        // 416 (fills 416..495)
+        y: Y_HUB_BULKHEAD - 79,
+        velY: 0,
+        power: 1,
+        slammedOnce: false,
+      },
+      pontoon: {
+        x: 275,
+        w: 120,
+        h: 16,
+        yUp: Y_HUB,               // 495 (flush bridge)
+        yDown: Y_SUMP - 14,       // 526 (sunken on sump floor)
+        y: Y_HUB,
+        power: 1,
+      },
+      conveyor: {
+        x: 855,
+        y: Y_DEST,
+        w: 105,
+        power: 1,
+        beltPhase: 0,
+        irisOpen: 1,
+      },
+      lift: {
+        x: 275,
+        w: 70,
+        h: 16,
+        yTop: Y_DEST,             // 225
+        yBot: Y_LIFT_DROP,        // 385
+        y: Y_DEST,
+        power: 1,
+        mode: 'idleTop',          // 'idleTop' | 'descending' | 'atBottom' | 'ascending' | 'locked'
+        waitTimer: 0,
+      },
+      flapperAngle: 0,            // West Shaft top check-valve flapper (0 = closed flat, <0 = swung open)
+
+      player: {
+        x: 704,
+        y: Y_HUB - PLAYER_H_STAND,
+        w: PLAYER_W,
+        h: PLAYER_H_STAND,
+        vx: 0,
+        vy: 0,
+        facing: 1,
+        grounded: true,
+        inWater: false,
+        wasInWater: false,
+        crouching: false,
+        inCrawlway: false,
+        onLadder: null,           // null | { hatch, progress }
+        glide: null,              // null | { type: 'chute'|'conveyor', t, dur, pts }
+        coyote: 0,
+        jumpBuf: 0,
+        jetTimer: 0,
+        jetDir: 1,
+        jetCd: 0,
+        surgeCd: 0,
+        stepTimer: 0,
+        walkCycle: 0,
+        squashX: 1,
+        squashY: 1,
+        lastZone: 'East Dock',
+      },
+
+      particles: [],
+      rings: [],
+      shakeTime: 0,
+      shakeMag: 0,
+      hitstop: 0,
+      toast: { text: 'Borrow Gill [E] beside you, or explore West Dock', color: COL.textMain, timer: 5.5 },
+      hintTimer: 0,
+      firstBorrowDone: false,
+    };
+  }
+
+  // =========================================================================
+  // INPUT HANDLING
+  // =========================================================================
+  const keys = Object.create(null);
+  const justPressed = Object.create(null);
+  let lastResetTap = -10;
+
+  const KEY_FALLBACK = {
+    ArrowUp: 'ArrowUp',
+    ArrowDown: 'ArrowDown',
+    ArrowLeft: 'ArrowLeft',
+    ArrowRight: 'ArrowRight',
+    ' ': 'Space',
+    Spacebar: 'Space',
+    w: 'KeyW', W: 'KeyW',
+    a: 'KeyA', A: 'KeyA',
+    s: 'KeyS', S: 'KeyS',
+    d: 'KeyD', D: 'KeyD',
+    e: 'KeyE', E: 'KeyE',
+    r: 'KeyR', R: 'KeyR',
+    m: 'KeyM', M: 'KeyM',
+  };
+
+  function resolveKeyCode(e) {
+    return e.code || KEY_FALLBACK[e.key] || e.key;
+  }
+
+  function clearAllInputs() {
+    for (const k in keys) keys[k] = false;
+    for (const k in justPressed) delete justPressed[k];
+  }
+
+  window.addEventListener('keydown', (e) => {
+    audio.unlock();
+    const code = resolveKeyCode(e);
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code) ||
+        [' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      e.preventDefault();
+    }
+    if (!keys[code]) {
+      justPressed[code] = true;
+    }
+    keys[code] = true;
+
+    if (code === 'KeyM') {
+      const m = audio.toggleMute();
+      showToast(m ? 'Audio Muted [M]' : 'Audio Active [M]', COL.textMuted, 1.8);
+    }
+
+    if (code === 'KeyR') {
+      const now = performance.now() / 1000;
+      const doubleTap = (now - lastResetTap) < 0.7;
+      lastResetTap = now;
+      if (e.shiftKey || doubleTap || state.awakened) {
+        state = createFreshState(null);
+        audio.playReturn('gill');
+        showToast('Full Reset — Fresh Run Started', COL.textMain, 2.4);
+      } else {
+        const hadValves = state.valves.gill || state.valves.bladder;
+        state = createFreshState(hadValves ? state.valves : null);
+        audio.playReturn('bladder');
+        showToast(
+          hadValves
+            ? 'Checkpoint Restored — Organs Returned (Shift+R for Full Reset)'
+            : 'Checkpoint Restored — Both Organs in Sockets',
+          COL.textMain,
+          2.6
+        );
+      }
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    keys[resolveKeyCode(e)] = false;
+  });
+
+  window.addEventListener('blur', clearAllInputs);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearAllInputs();
+  });
+
+  canvas.addEventListener('pointerdown', (e) => {
+    audio.unlock();
+    // Clickable HUD mute button in top-right (x: 1170..1262, y: 8..34)
+    const rect = canvas.getBoundingClientRect();
+    const scale = Math.min(rect.width / W, rect.height / H);
+    const ox = (rect.width - W * scale) / 2;
+    const oy = (rect.height - H * scale) / 2;
+    const lx = (e.clientX - rect.left - ox) / scale;
+    const ly = (e.clientY - rect.top - oy) / scale;
+    if (lx >= 1170 && lx <= 1264 && ly >= 6 && ly <= 36) {
+      const m = audio.toggleMute();
+      showToast(m ? 'Audio Muted [M]' : 'Audio Active [M]', COL.textMuted, 1.8);
+    } else if (lx >= 1068 && lx <= 1162 && ly >= 6 && ly <= 36) {
+      state = createFreshState(null);
+      audio.playReturn('gill');
+      showToast('Full Reset — Fresh Run Started', COL.textMain, 2.4);
+    }
+  });
+
+  function down(code) { return !!keys[code]; }
+  function pressed(code) { return !!justPressed[code]; }
+
+  function inputLeft() { return down('KeyA') || down('ArrowLeft'); }
+  function inputRight() { return down('KeyD') || down('ArrowRight'); }
+  function inputUp() { return down('KeyW') || down('ArrowUp'); }
+  function inputDown() { return down('KeyS') || down('ArrowDown'); }
+  function pressedUp() { return pressed('KeyW') || pressed('ArrowUp'); }
+  function pressedDown() { return pressed('KeyS') || pressed('ArrowDown'); }
+
+  function showToast(text, color = COL.textMain, timer = 2.8) {
+    state.toast = { text, color, timer };
+  }
+
+  // =========================================================================
+  // PARTICLE & EFFECT HELPERS
+  // =========================================================================
+  function spawnParticles(x, y, count, opts = {}) {
+    for (let i = 0; i < count; i++) {
+      const ang = opts.ang !== undefined
+        ? opts.ang + (Math.random() - 0.5) * (opts.spread ?? 0.9)
+        : Math.random() * Math.PI * 2;
+      const spd = (opts.minSpd ?? 30) + Math.random() * ((opts.maxSpd ?? 120) - (opts.minSpd ?? 30));
+      state.particles.push({
+        x: x + (Math.random() - 0.5) * (opts.rx ?? 6),
+        y: y + (Math.random() - 0.5) * (opts.ry ?? 6),
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        r: (opts.minR ?? 2) + Math.random() * ((opts.maxR ?? 5) - (opts.minR ?? 2)),
+        life: (opts.minLife ?? 0.25) + Math.random() * ((opts.maxLife ?? 0.65) - (opts.minLife ?? 0.25)),
+        maxLife: 0,
+        color: opts.color ?? '#ffffff',
+        gravity: opts.gravity ?? 0,
+        hollow: !!opts.hollow,
+      });
+      const p = state.particles[state.particles.length - 1];
+      p.maxLife = p.life;
+    }
+  }
+
+  function spawnRing(x, y, maxR, color) {
+    state.rings.push({ x, y, r: 6, maxR, color, life: 0.55, maxLife: 0.55 });
+  }
+
+  function triggerShake(mag, time) {
+    state.shakeMag = Math.max(state.shakeMag, mag);
+    state.shakeTime = Math.max(state.shakeTime, time);
+  }
+
+  // =========================================================================
+  // COLLISION HELPERS
+  // =========================================================================
+  function rectOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+    return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+  }
+
+  function getDynamicSolids() {
+    const list = STATIC_SOLIDS.slice();
+
+    // Central Grate (always solid, moves smoothly between yUp and yDown)
+    list.push({
+      x: state.grate.x,
+      y: state.grate.y,
+      w: state.grate.w,
+      h: state.grate.h,
+      kind: 'grate',
+    });
+
+    // West Pontoon Bridge (solid when floating; when sunk at bottom of sump it's just floor trim)
+    list.push({
+      x: state.pontoon.x,
+      y: state.pontoon.y,
+      w: state.pontoon.w,
+      h: state.pontoon.h,
+      kind: 'pontoon',
+    });
+
+    // West Salvage Lift Top Safety Shutter (solid across 275..345 at y=225 when Lift is OFF)
+    if (!state.sockets.bladder.hasOrgan) {
+      list.push({ x: 275, y: Y_DEST, w: 70, h: 16, kind: 'shutter' });
+    } else {
+      // Lift car platform itself (solid)
+      list.push({
+        x: state.lift.x,
+        y: state.lift.y,
+        w: state.lift.w,
+        h: state.lift.h,
+        kind: 'lift',
+      });
+    }
+
+    // Crawlway hatches act as solid walkable caps UNLESS player is actively descending on a ladder
+    const p = state.player;
+    for (const h of HATCHES) {
+      const climbingThis = p.onLadder && p.onLadder.id === h.id;
+      if (!climbingThis) {
+        list.push({ x: h.x, y: h.y, w: h.w, h: 10, kind: 'hatch' });
+      }
+    }
+
+    // Destination Crawlway drop-hatch (solid walkable cap at y = 225)
+    list.push({ x: DEST_CHUTE_HATCH.x, y: DEST_CHUTE_HATCH.y, w: DEST_CHUTE_HATCH.w, h: 12, kind: 'hatch' });
+
+    // West Shaft top check-valve flapper (one-way: solid from above when closed)
+    if (p.y + p.h <= Y_DEST + 6 && p.vy >= 0) {
+      list.push({ x: 100, y: Y_DEST, w: 75, h: 10, kind: 'flapper' });
+    }
+
+    // East Return Conveyor iris wall when Gill is OUT (prevents dropping into chute)
+    if (!state.sockets.gill.hasOrgan) {
+      list.push({ x: 944, y: Y_DEST - 90, w: 16, h: 90, kind: 'irisLocked' });
+    }
+
+    return list;
+  }
+
+  function canStandUpAt(x, yStand, w, solids) {
+    for (const s of solids) {
+      if (rectOverlap(x, yStand, w, PLAYER_H_STAND, s.x, s.y, s.w, s.h)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // =========================================================================
+  // ORGAN INTERACTION (E) & SUIT ABILITY (SPACE)
+  // =========================================================================
+  function getNearestSocket() {
+    const p = state.player;
+    const px = p.x + p.w / 2;
+    const py = p.y + p.h / 2;
+    let best = null;
+    let bestD = 54;
+    for (const key of ['gill', 'bladder']) {
+      const s = state.sockets[key];
+      const d = Math.hypot(px - s.x, py - (s.y - 24));
+      if (d < bestD) {
+        bestD = d;
+        best = s;
+      }
+    }
+    return best;
+  }
+
+  function handleOrganInteract() {
+    const s = getNearestSocket();
+    if (!s) return;
+
+    const px = state.player.x + state.player.w / 2;
+    const py = state.player.y + state.player.h / 2;
+
+    if (s.hasOrgan) {
+      if (state.equipped === 'none') {
+        // Borrow organ!
+        s.hasOrgan = false;
+        state.equipped = s.kind;
+        state.firstBorrowDone = true;
+        audio.playBorrow(s.kind);
+        spawnRing(s.x, s.y - 24, 52, s.kind === 'gill' ? COL.gill : COL.bladder);
+        spawnParticles(px, py, 16, {
+          color: s.kind === 'gill' ? COL.gill : COL.bladder,
+          minSpd: 40,
+          maxSpd: 140,
+        });
+
+        if (s.kind === 'gill') {
+          audio.playGrateDrop();
+          // Immediate visible priming jet burst behind suit
+          spawnParticles(px - state.player.facing * 12, py, 14, {
+            ang: state.player.facing > 0 ? Math.PI : 0,
+            spread: 0.6,
+            color: COL.gill,
+            minSpd: 90,
+            maxSpd: 210,
+          });
+          showToast('GILL EQUIPPED — Grate dropped & Return Conveyor off · [SPACE] Hydro-Jet Dash', COL.gill, 4.2);
+        } else {
+          audio.playPontoonSink();
+          showToast('BLADDER EQUIPPED — West Pontoon sunk & Salvage Lift off · [SPACE] Buoyant Surge', COL.bladder, 4.2);
+        }
+      } else {
+        audio.playEmptyClick();
+        const heldName = state.equipped === 'gill' ? 'Gill (East Socket)' : 'Bladder (West Socket)';
+        showToast(`1-Slot Full — Return ${heldName} first [E]`, '#ff8578', 2.6);
+        spawnRing(s.x, s.y - 24, 30, '#ff8578');
+      }
+    } else {
+      // Empty socket
+      if (state.equipped === s.kind) {
+        s.hasOrgan = true;
+        state.equipped = 'none';
+        audio.playReturn(s.kind);
+        spawnRing(s.x, s.y - 24, 58, s.kind === 'gill' ? COL.gill : COL.bladder);
+        spawnParticles(s.x, s.y - 24, 18, {
+          color: s.kind === 'gill' ? COL.gill : COL.bladder,
+          minSpd: 35,
+          maxSpd: 130,
+        });
+        if (s.kind === 'gill') {
+          audio.playGrateLift();
+          showToast('GILL RETURNED — Grate jet & Return Conveyor restored!', COL.gill, 3.2);
+        } else {
+          audio.playPontoonRise();
+          showToast('BLADDER RETURNED — West Pontoon & Salvage Lift restored!', COL.bladder, 3.2);
+        }
+        checkAwakened();
+      } else if (state.equipped === 'none') {
+        audio.playEmptyClick();
+        showToast('Socket empty — find its matching organ', COL.textMuted, 2.0);
+      } else {
+        audio.playEmptyClick();
+        const needName = s.kind === 'gill' ? 'Gill' : 'Bladder';
+        const otherTarget = state.equipped === 'gill' ? 'East Socket' : 'West Socket';
+        showToast(`Wrong Socket (needs ${needName}) — return yours to ${otherTarget}`, '#ff8578', 2.8);
+      }
+    }
+  }
+
+  function handleSuitActivate() {
+    const p = state.player;
+    if (p.onLadder || p.glide) return;
+
+    if (state.equipped === 'none') {
+      audio.playEmptyClick();
+      showToast('No organ in suit slot — borrow Gill or Bladder with [E]', COL.textMuted, 2.0);
+      return;
+    }
+
+    if (state.equipped === 'gill') {
+      if (p.jetCd > 0) return;
+      let dir = p.facing;
+      if (inputRight() && !inputLeft()) dir = 1;
+      else if (inputLeft() && !inputRight()) dir = -1;
+      p.facing = dir;
+      p.jetDir = dir;
+      p.jetTimer = JET_DASH_DURATION;
+      p.jetCd = JET_COOLDOWN;
+      p.vy = Math.min(p.vy, 0);
+      p.squashX = 1.28;
+      p.squashY = 0.78;
+      audio.playJetDash();
+      triggerShake(3.2, 0.14);
+      spawnParticles(p.x + p.w / 2 - dir * 10, p.y + p.h * 0.5, 22, {
+        ang: dir > 0 ? Math.PI : 0,
+        spread: 0.55,
+        color: COL.gill,
+        minSpd: 140,
+        maxSpd: 320,
+        minR: 2.5,
+        maxR: 6,
+      });
+      spawnRing(p.x + p.w / 2, p.y + p.h * 0.5, 34, COL.gill);
+    } else if (state.equipped === 'bladder') {
+      if (p.inWater) {
+        if (p.surgeCd > 0) return;
+        p.vy = BLADDER_SURGE_VY;
+        p.surgeCd = BLADDER_SURGE_CD;
+        p.squashX = 0.78;
+        p.squashY = 1.28;
+        audio.playBuoyantSurge();
+        triggerShake(2.2, 0.12);
+        spawnParticles(p.x + p.w / 2, p.y + p.h, 18, {
+          ang: Math.PI / 2,
+          spread: 0.75,
+          color: COL.bladder,
+          minSpd: 90,
+          maxSpd: 220,
+          minR: 2.5,
+          maxR: 6.5,
+          hollow: true,
+        });
+        spawnRing(p.x + p.w / 2, p.y + p.h * 0.6, 32, COL.bladder);
+      } else {
+        // Gentle air-cushion glide (slows fall without increasing max jump height!)
+        if (p.vy > 20) {
+          p.vy = 20;
+        }
+        audio.playPontoonRise();
+        spawnParticles(p.x + p.w / 2, p.y + p.h, 8, {
+          ang: Math.PI / 2,
+          spread: 1.0,
+          color: COL.bladder,
+          minSpd: 40,
+          maxSpd: 100,
+        });
+        if (p.grounded) {
+          showToast('Bladder Buoyant Surge works in flooded shafts — dive into West Shaft!', COL.bladder, 2.2);
+        }
+      }
+    }
+  }
+
+  function checkAwakened() {
+    if (!state.awakened && state.valves.gill && state.valves.bladder &&
+        state.sockets.gill.hasOrgan && state.sockets.bladder.hasOrgan) {
+      state.awakened = true;
+      state.awakenedTimer = 0;
+      audio.playVictory();
+      triggerShake(5, 0.35);
+      spawnRing(640, 152, 220, COL.gill);
+      spawnRing(640, 152, 160, COL.bladder);
+      showToast('LEVIATHAN AWAKENED — Both routes cleared & all organs restored!', '#ffffff', 6.5);
+    }
+  }
+
+  // =========================================================================
+  // UPDATE SIMULATION
+  // =========================================================================
+  function update(dt) {
+    state.time += dt;
+    if (state.toast.timer > 0) state.toast.timer = Math.max(0, state.toast.timer - dt);
+    if (state.crownSyncedFlash > 0) state.crownSyncedFlash = Math.max(0, state.crownSyncedFlash - dt);
+    if (state.awakened) state.awakenedTimer += dt;
+
+    if (state.shakeTime > 0) {
+      state.shakeTime = Math.max(0, state.shakeTime - dt);
+      if (state.shakeTime === 0) state.shakeMag = 0;
+    }
+
+    if (state.hitstop > 0) {
+      state.hitstop = Math.max(0, state.hitstop - dt);
+      return;
+    }
+
+    const p = state.player;
+
+    // Input triggers
+    if (pressed('KeyE')) handleOrganInteract();
+    if (pressed('Space')) handleSuitActivate();
+
+    // Update Mechanisms
+    updateMechanisms(dt);
+
+    // Update particles & rings
+    updateEffects(dt);
+
+    // Special glide animations (Return Conveyor chute or Destination dorsal crawl chute)
+    if (p.glide) {
+      updateGlide(dt);
+      return;
+    }
+
+    // Special ladder transitions (Hub <-> Dry Maintenance Crawlway)
+    if (p.onLadder) {
+      updateLadder(dt);
+      return;
+    }
+
+    // Check Crawlway hatch & chute entry before movement so W on a crawlway ladder doesn't trigger a jump
+    if (checkHatchAndChuteTriggers()) {
+      return;
+    }
+
+    // Normal platforming / swimming / crawlway movement
+    updatePlayerMovement(dt);
+
+    // Check interactive world zones (Destination Crown Heart, East Conveyor)
+    checkWorldTriggers(dt);
+  }
+
+  function updateMechanisms(dt) {
+    // 1. Grate (powered by Gill)
+    const gillOn = state.sockets.gill.hasOrgan;
+    state.grate.power += ((gillOn ? 1 : 0) - state.grate.power) * Math.min(1, dt * 8);
+    if (gillOn) {
+      const target = state.grate.yUp + Math.sin(state.time * 5.2) * 2.2;
+      state.grate.velY = (target - state.grate.y) * 9;
+      state.grate.y += state.grate.velY * dt;
+      state.grate.slammedOnce = false;
+      // Continuous hydro-jet water particles beneath grate
+      if (Math.random() < dt * 28) {
+        spawnParticles(state.grate.x + 17.5, Y_HUB - 2, 1, {
+          ang: -Math.PI / 2,
+          spread: 0.35,
+          color: COL.gill,
+          minSpd: 140,
+          maxSpd: 240,
+          minR: 2,
+          maxR: 4.5,
+          minLife: 0.18,
+          maxLife: 0.34,
+        });
+      }
+    } else {
+      state.grate.velY += 1350 * dt;
+      state.grate.y += state.grate.velY * dt;
+      if (state.grate.y >= state.grate.yDown) {
+        if (!state.grate.slammedOnce) {
+          state.grate.slammedOnce = true;
+          triggerShake(4.8, 0.22);
+          spawnParticles(state.grate.x + 17.5, Y_HUB - 4, 14, {
+            ang: -Math.PI / 2,
+            spread: 2.2,
+            color: '#9eb6c7',
+            minSpd: 40,
+            maxSpd: 140,
+          });
+        }
+        state.grate.y = state.grate.yDown;
+        state.grate.velY = 0;
+      }
+    }
+
+    // 2. West Pontoon (powered by Bladder)
+    const bladderOn = state.sockets.bladder.hasOrgan;
+    state.pontoon.power += ((bladderOn ? 1 : 0) - state.pontoon.power) * Math.min(1, dt * 7);
+    const pTarget = bladderOn ? state.pontoon.yUp + Math.sin(state.time * 2.6) * 1.4 : state.pontoon.yDown;
+    state.pontoon.y += (pTarget - state.pontoon.y) * Math.min(1, dt * (bladderOn ? 6.5 : 4.5));
+    if (bladderOn && Math.random() < dt * 10) {
+      spawnParticles(state.pontoon.x + 20 + Math.random() * 80, state.pontoon.y + 18, 1, {
+        ang: -Math.PI / 2,
+        spread: 0.4,
+        color: COL.bladder,
+        minSpd: 35,
+        maxSpd: 75,
+        minR: 1.5,
+        maxR: 3.5,
+        hollow: true,
+      });
+    }
+
+    // 3. East Return Conveyor (powered by Gill)
+    state.conveyor.power += ((gillOn ? 1 : 0) - state.conveyor.power) * Math.min(1, dt * 7);
+    state.conveyor.irisOpen = state.conveyor.power;
+    if (gillOn) {
+      state.conveyor.beltPhase = (state.conveyor.beltPhase + dt * 95) % 24;
+    }
+
+    // 4. West Salvage Lift (powered by Bladder)
+    state.lift.power += ((bladderOn ? 1 : 0) - state.lift.power) * Math.min(1, dt * 7);
+    if (!bladderOn) {
+      state.lift.mode = 'locked';
+      state.lift.y += (state.lift.yBot - state.lift.y) * Math.min(1, dt * 5);
+    } else {
+      if (state.lift.mode === 'locked') {
+        state.lift.mode = 'ascending';
+      }
+      const p = state.player;
+      const onLiftPlatform = !p.glide && !p.onLadder &&
+        p.x + p.w > state.lift.x + 4 && p.x < state.lift.x + state.lift.w - 4 &&
+        Math.abs((p.y + p.h) - state.lift.y) < 10;
+
+      if (state.lift.mode === 'idleTop') {
+        state.lift.y += (state.lift.yTop - state.lift.y) * Math.min(1, dt * 10);
+        if (onLiftPlatform) {
+          state.lift.mode = 'descending';
+          audio.playPontoonRise();
+        }
+      } else if (state.lift.mode === 'descending') {
+        const prevY = state.lift.y;
+        state.lift.y = Math.min(state.lift.yBot, state.lift.y + 125 * dt);
+        if (onLiftPlatform) {
+          p.y += (state.lift.y - prevY);
+          p.vy = 0;
+          p.grounded = true;
+        }
+        if (state.lift.y >= state.lift.yBot) {
+          state.lift.mode = 'atBottom';
+          state.lift.waitTimer = 1.8;
+          audio.playLand(false);
+        }
+      } else if (state.lift.mode === 'atBottom') {
+        if (!onLiftPlatform) {
+          state.lift.waitTimer -= dt;
+        } else {
+          state.lift.waitTimer = 0.8;
+        }
+        if (state.lift.waitTimer <= 0) {
+          state.lift.mode = 'ascending';
+        }
+      } else if (state.lift.mode === 'ascending') {
+        state.lift.y = Math.max(state.lift.yTop, state.lift.y - 110 * dt);
+        if (state.lift.y <= state.lift.yTop) {
+          state.lift.y = state.lift.yTop;
+          state.lift.mode = 'idleTop';
+        }
+      }
+    }
+
+    // 5. West Shaft check-valve flapper springs back toward flat closed (0 rad)
+    state.flapperAngle += (0 - state.flapperAngle) * Math.min(1, dt * 8);
+
+    // 6. Ambient East Current particles
+    if (Math.random() < dt * 36) {
+      spawnParticles(1018, Y_HUB_BULKHEAD + 14 + Math.random() * (Y_EAST_TUNNEL_FLOOR - Y_HUB_BULKHEAD - 26), 1, {
+        ang: Math.PI,
+        spread: 0.08,
+        color: '#8cf4ff',
+        minSpd: 260,
+        maxSpd: 360,
+        minR: 1.5,
+        maxR: 3.2,
+        minLife: 0.35,
+        maxLife: 0.55,
+      });
+    }
+  }
+
+  function updateEffects(dt) {
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const pt = state.particles[i];
+      pt.life -= dt;
+      if (pt.life <= 0) {
+        state.particles.splice(i, 1);
+        continue;
+      }
+      pt.vy += pt.gravity * dt;
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+    }
+    for (let i = state.rings.length - 1; i >= 0; i--) {
+      const rg = state.rings[i];
+      rg.life -= dt;
+      if (rg.life <= 0) {
+        state.rings.splice(i, 1);
+        continue;
+      }
+      const k = 1 - rg.life / rg.maxLife;
+      rg.r = 6 + (rg.maxR - 6) * (1 - Math.pow(1 - k, 2));
+    }
+  }
+
+  function updateGlide(dt) {
+    const p = state.player;
+    const g = p.glide;
+    g.t += dt;
+    const u = Math.min(1, g.t / g.dur);
+    // Smooth quadratic / cubic path interpolation across control points
+    const pts = g.pts;
+    const segs = pts.length - 1;
+    const scaled = u * segs;
+    const idx = Math.min(segs - 1, Math.floor(scaled));
+    const localU = scaled - idx;
+    const ease = localU;
+    p.x = pts[idx].x + (pts[idx + 1].x - pts[idx].x) * ease - p.w / 2;
+    p.y = pts[idx].y + (pts[idx + 1].y - pts[idx].y) * ease - p.h;
+    p.vx = 0;
+    p.vy = 0;
+    if (Math.random() < dt * 18) {
+      spawnParticles(p.x + p.w / 2, p.y + p.h / 2, 1, {
+        color: g.type === 'conveyor' ? COL.gill : COL.brassLight,
+        minSpd: 10,
+        maxSpd: 45,
+      });
+    }
+    if (u >= 1) {
+      p.glide = null;
+      p.grounded = false;
+      p.jumpBuf = 0;
+      p.coyote = 0;
+      p.inCrawlway = !!g.endInCrawlway;
+      if (g.endInCrawlway) {
+        p.h = PLAYER_H_CROUCH;
+        p.y = Y_CRAWL_BOT - p.h;
+      }
+    }
+  }
+
+  function updateLadder(dt) {
+    const p = state.player;
+    const lad = p.onLadder;
+    const targetY = lad.dir > 0 ? Y_CRAWL_BOT - PLAYER_H_CROUCH : Y_HUB - PLAYER_H_STAND;
+    const speed = 265;
+    if (lad.dir > 0) {
+      p.h = PLAYER_H_CROUCH;
+      p.y += speed * dt;
+      p.x += ((lad.cx - p.w / 2) - p.x) * Math.min(1, dt * 14);
+      if (p.y >= targetY) {
+        p.y = targetY;
+        p.vx = 0;
+        p.vy = 0;
+        p.jumpBuf = 0;
+        p.inCrawlway = true;
+        p.crouching = true;
+        p.onLadder = null;
+        p.grounded = true;
+      }
+    } else {
+      p.y -= speed * dt;
+      p.x += ((lad.cx - p.w / 2) - p.x) * Math.min(1, dt * 14);
+      if (p.y <= targetY) {
+        p.y = targetY;
+        p.h = PLAYER_H_STAND;
+        p.vx = 0;
+        p.vy = 0;
+        p.jumpBuf = 0;
+        p.inCrawlway = false;
+        p.crouching = false;
+        p.onLadder = null;
+        p.grounded = true;
+      }
+    }
+  }
+
+  function updatePlayerMovement(dt) {
+    const p = state.player;
+    const solids = getDynamicSolids();
+
+    // Squash & stretch recovery
+    p.squashX += (1 - p.squashX) * Math.min(1, dt * 14);
+    p.squashY += (1 - p.squashY) * Math.min(1, dt * 14);
+
+    // Cooldowns
+    if (p.jetCd > 0) p.jetCd = Math.max(0, p.jetCd - dt);
+    if (p.surgeCd > 0) p.surgeCd = Math.max(0, p.surgeCd - dt);
+    if (p.coyote > 0) p.coyote = Math.max(0, p.coyote - dt);
+    if (p.jumpBuf > 0) p.jumpBuf = Math.max(0, p.jumpBuf - dt);
+    if (pressedUp()) p.jumpBuf = 0.12;
+
+    // Check water overlap & current push
+    let inWaterNow = false;
+    let currentX = 0;
+    for (const wz of WATER_ZONES) {
+      if (wz.dynamicSump && state.sockets.bladder.hasOrgan) continue; // Dry when Pontoon is UP
+      if (rectOverlap(p.x, p.y, p.w, p.h, wz.x, wz.y, wz.w, wz.h)) {
+        inWaterNow = true;
+        if (wz.currentX) currentX = wz.currentX;
+      }
+    }
+    if (inWaterNow && !p.wasInWater && Math.abs(p.vy) > 90) {
+      audio.playLand(true);
+      spawnParticles(p.x + p.w / 2, p.y + p.h * 0.5, 10, {
+        ang: -Math.PI / 2,
+        spread: 1.5,
+        color: '#8cf4ff',
+        minSpd: 40,
+        maxSpd: 140,
+      });
+    }
+    p.wasInWater = p.inWater;
+    p.inWater = inWaterNow;
+
+    // Crawlway & Crouch check
+    const insideCrawlBand = p.y + p.h > Y_CRAWL_TOP && p.x > 190 && p.x < 730;
+    const wantCrouch = insideCrawlBand || inputDown();
+    if (wantCrouch && !p.crouching) {
+      const oldBot = p.y + p.h;
+      p.crouching = true;
+      p.h = PLAYER_H_CROUCH;
+      p.y = oldBot - p.h;
+    } else if (!wantCrouch && p.crouching) {
+      const standY = p.y + p.h - PLAYER_H_STAND;
+      if (canStandUpAt(p.x, standY, p.w, solids)) {
+        p.crouching = false;
+        p.h = PLAYER_H_STAND;
+        p.y = standY;
+      }
+    }
+    p.inCrawlway = insideCrawlBand;
+
+    // Horizontal velocity
+    const moveDir = (inputRight() ? 1 : 0) - (inputLeft() ? 1 : 0);
+    if (moveDir !== 0 && p.jetTimer <= 0) {
+      p.facing = moveDir;
+    }
+
+    if (p.jetTimer > 0) {
+      p.jetTimer -= dt;
+      p.vx = p.jetDir * JET_DASH_SPEED;
+      p.vy = 0; // Level horizontal jet dash!
+      if (Math.random() < dt * 50) {
+        spawnParticles(p.x + p.w / 2 - p.jetDir * 10, p.y + p.h * 0.5, 1, {
+          ang: p.jetDir > 0 ? Math.PI : 0,
+          spread: 0.4,
+          color: COL.gill,
+          minSpd: 80,
+          maxSpd: 160,
+        });
+      }
+    } else {
+      const maxSpd = p.inWater ? SWIM_SPEED : (p.crouching ? CROUCH_SPEED : WALK_SPEED);
+      const targetVx = moveDir * maxSpd + currentX;
+      const accel = p.grounded ? 2200 : (p.inWater ? 950 : 1400);
+      if (p.vx < targetVx) p.vx = Math.min(targetVx, p.vx + accel * dt);
+      else if (p.vx > targetVx) p.vx = Math.max(targetVx, p.vx - accel * dt);
+    }
+
+    // Vertical velocity (gravity / buoyancy / jump)
+    if (p.jetTimer <= 0) {
+      if (p.inWater) {
+        if (state.equipped === 'bladder') {
+          // Positive buoyancy!
+          const targetFloat = inputDown() ? BLADDER_DIVE_VY : BLADDER_FLOAT_VY;
+          const bRate = inputDown() ? 700 : 520;
+          if (p.vy < targetFloat) p.vy = Math.min(targetFloat, p.vy + bRate * dt);
+          else if (p.vy > targetFloat) p.vy = Math.max(targetFloat, p.vy - bRate * dt);
+          if (Math.random() < dt * 8) {
+            spawnParticles(p.x + p.w / 2, p.y + p.h, 1, {
+              ang: -Math.PI / 2,
+              spread: 0.4,
+              color: COL.bladder,
+              minSpd: 30,
+              maxSpd: 60,
+              hollow: true,
+              minR: 1.5,
+              maxR: 3.5,
+            });
+          }
+        } else {
+          // Heavy diving suit sinks unless standing on floor
+          p.vy = Math.min(220, p.vy + GRAVITY_WATER_HEAVY * dt);
+        }
+      } else {
+        p.vy = Math.min(680, p.vy + GRAVITY_AIR * dt);
+        // Bladder slow-fall cushion in air if holding Space
+        if (state.equipped === 'bladder' && down('Space') && p.vy > 45) {
+          p.vy = 45;
+        }
+      }
+    }
+
+    // Jump execution (requires ground/water-floor or coyote time; no infinite water swim without Bladder!)
+    if (p.jumpBuf > 0 && (p.grounded || p.coyote > 0)) {
+      p.vy = p.inWater ? JUMP_VEL_WATER : JUMP_VEL_AIR;
+      p.grounded = false;
+      p.coyote = 0;
+      p.jumpBuf = 0;
+      p.squashX = 0.82;
+      p.squashY = 1.22;
+      audio.playJump(p.inWater);
+      spawnParticles(p.x + p.w / 2, p.y + p.h, 5, {
+        ang: -Math.PI / 2,
+        spread: 1.2,
+        color: p.inWater ? '#8cf4ff' : '#9bb1bf',
+        minSpd: 20,
+        maxSpd: 70,
+      });
+    }
+
+    // Sub-stepped AABB resolution to prevent tunneling
+    const steps = Math.max(1, Math.ceil((Math.abs(p.vx) * dt + Math.abs(p.vy) * dt) / 8));
+    const subDt = dt / steps;
+    let landed = false;
+    const prevVy = p.vy;
+
+    for (let s = 0; s < steps; s++) {
+      // X axis (with <= 16px curb step-up for smooth water-trough entry/exit)
+      p.x += p.vx * subDt;
+      for (const b of solids) {
+        if (rectOverlap(p.x, p.y, p.w, p.h, b.x, b.y, b.w, b.h)) {
+          const stepH = (p.y + p.h) - b.y;
+          if (stepH > 0 && stepH <= 16 && b.kind !== 'grate' && b.kind !== 'irisLocked') {
+            const steppedY = b.y - p.h;
+            let clear = true;
+            for (const c of solids) {
+              if (c !== b && rectOverlap(p.x, steppedY, p.w, p.h, c.x, c.y, c.w, c.h)) {
+                clear = false;
+                break;
+              }
+            }
+            if (clear) {
+              p.y = steppedY;
+              p.grounded = true;
+              continue;
+            }
+          }
+          if (p.vx > 0) p.x = b.x - p.w;
+          else if (p.vx < 0) p.x = b.x + b.w;
+          p.vx = 0;
+        }
+      }
+
+      // Y axis
+      const oldBot = p.y + p.h;
+      p.y += p.vy * subDt;
+      if (s === 0) p.grounded = false;
+
+      for (const b of solids) {
+        if (rectOverlap(p.x, p.y, p.w, p.h, b.x, b.y, b.w, b.h)) {
+          if (p.vy > 0) {
+            p.y = b.y - p.h;
+            if (prevVy > 110) landed = true;
+            p.vy = 0;
+            p.grounded = true;
+            p.coyote = 0.10;
+          } else if (p.vy < 0) {
+            p.y = b.y + b.h;
+            p.vy = 0;
+          }
+        }
+      }
+
+      // One-way platforms (from above only, unless holding S on East Ascent? keep solid so climbing feels reliable!)
+      if (p.vy >= 0) {
+        for (const ow of ONE_WAY_PLATFORMS) {
+          if (p.x + p.w > ow.x && p.x < ow.x + ow.w &&
+              oldBot <= ow.y + 4 && (p.y + p.h) >= ow.y) {
+            p.y = ow.y - p.h;
+            if (prevVy > 110) landed = true;
+            p.vy = 0;
+            p.grounded = true;
+            p.coyote = 0.10;
+          }
+        }
+      }
+    }
+
+    if (landed) {
+      p.squashX = 1.22;
+      p.squashY = 0.80;
+      audio.playLand(p.inWater);
+    }
+
+    // West Shaft check-valve flapper push-open visual when exiting upward out of water shaft
+    if (p.x < 175 && p.y < Y_DEST + 12 && p.y + p.h > Y_DEST - 28 && p.vy < 0) {
+      state.flapperAngle = -1.1;
+    }
+
+    // Walk animation
+    if (p.grounded && Math.abs(p.vx) > 25) {
+      p.walkCycle += dt * (Math.abs(p.vx) * 0.065);
+    } else {
+      p.walkCycle = 0;
+    }
+  }
+
+  function checkHatchAndChuteTriggers() {
+    const p = state.player;
+    const cx = p.x + p.w / 2;
+    const bot = p.y + p.h;
+
+    // Destination Dorsal Crawlway Drop-Hatch (press S/Down on x = 480..530, y = 225)
+    if (cx >= DEST_CHUTE_HATCH.x && cx <= DEST_CHUTE_HATCH.x + DEST_CHUTE_HATCH.w &&
+        Math.abs(bot - Y_DEST) < 10 && pressedDown()) {
+      audio.playCrawlway();
+      p.glide = {
+        type: 'chute',
+        t: 0,
+        dur: 0.72,
+        endInCrawlway: true,
+        pts: [
+          { x: 505, y: Y_DEST },
+          { x: 505, y: 420 },
+          { x: 505, y: Y_CRAWL_BOT },
+        ],
+      };
+      showToast('Descending Dry Maintenance Crawlway — leads to both sockets!', COL.brassLight, 2.8);
+      return true;
+    }
+
+    // Hub <-> Crawlway Ladder Hatches (West x=246, Center x=463, East x=683)
+    for (const h of HATCHES) {
+      const hx = h.x + h.w / 2;
+      if (Math.abs(cx - hx) < 24) {
+        if (Math.abs(bot - Y_HUB) < 12 && pressedDown()) {
+          audio.playCrawlway();
+          p.vx = 0; p.vy = 0; p.jumpBuf = 0; p.coyote = 0;
+          p.onLadder = { id: h.id, cx: hx, dir: 1 };
+          return true;
+        }
+        if (p.inCrawlway && Math.abs(bot - Y_CRAWL_BOT) < 22 && (pressedUp() || inputUp())) {
+          audio.playCrawlway();
+          p.vx = 0; p.vy = 0; p.jumpBuf = 0; p.coyote = 0;
+          p.y = Y_CRAWL_BOT - PLAYER_H_CROUCH;
+          p.onLadder = { id: h.id, cx: hx, dir: -1 };
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function checkWorldTriggers(dt) {
+    const p = state.player;
+    const cx = p.x + p.w / 2;
+    const bot = p.y + p.h;
+
+    // 1. Crown Heart Valve Sync (Destination centerpiece x = 640, y = 225)
+    if (Math.abs(cx - 640) < 62 && Math.abs(bot - Y_DEST) < 40) {
+      if (state.equipped === 'gill' && !state.valves.gill) {
+        state.valves.gill = true;
+        state.crownSyncedFlash = 1.2;
+        state.tripsCompleted = (state.valves.gill ? 1 : 0) + (state.valves.bladder ? 1 : 0);
+        audio.playValveSync();
+        triggerShake(4, 0.25);
+        spawnRing(640, 152, 130, COL.gill);
+        spawnParticles(640, 152, 26, { color: COL.gill, minSpd: 60, maxSpd: 210 });
+        showToast(
+          state.valves.bladder
+            ? 'BOTH HEART VALVES SYNCED (2/2)! Return via West Salvage Lift or Crawlway & restore Gill!'
+            : 'CYAN GILL VALVE SYNCED (1/2)! Return via West Salvage Lift or Crawlway to swap organs!',
+          COL.gill,
+          5.2
+        );
+      } else if (state.equipped === 'bladder' && !state.valves.bladder) {
+        state.valves.bladder = true;
+        state.crownSyncedFlash = 1.2;
+        state.tripsCompleted = (state.valves.gill ? 1 : 0) + (state.valves.bladder ? 1 : 0);
+        audio.playValveSync();
+        triggerShake(4, 0.25);
+        spawnRing(640, 152, 130, COL.bladder);
+        spawnParticles(640, 152, 26, { color: COL.bladder, minSpd: 60, maxSpd: 210 });
+        showToast(
+          state.valves.gill
+            ? 'BOTH HEART VALVES SYNCED (2/2)! Return via East Conveyor or Crawlway & restore Bladder!'
+            : 'AMBER BLADDER VALVE SYNCED (1/2)! Return via East Conveyor or Crawlway to swap organs!',
+          COL.bladder,
+          5.2
+        );
+      }
+    }
+
+    // 2. East Return Conveyor auto-ride (when Gill is IN its socket!)
+    if (state.sockets.gill.hasOrgan &&
+        cx >= 862 && cx <= 952 && Math.abs(bot - Y_DEST) < 10) {
+      audio.playReturn('gill');
+      p.glide = {
+        type: 'conveyor',
+        t: 0,
+        dur: 1.05,
+        endInCrawlway: false,
+        pts: [
+          { x: cx, y: Y_DEST },
+          { x: 960, y: Y_DEST },
+          { x: 965, y: 290 },
+          { x: 860, y: 345 },
+          { x: 800, y: 392 },
+          { x: 798, y: 458 },
+        ],
+      };
+      showToast('Riding East Return Conveyor back to East Dock!', COL.gill, 2.4);
+      return;
+    }
+  }
+
+  // =========================================================================
+  // RENDERING (CANVAS 2D GEOMETRIC LEVIATHAN INTERIOR)
+  // =========================================================================
+  function draw() {
+    ctx.save();
+
+    // Screen shake
+    if (state.shakeMag > 0 && state.shakeTime > 0) {
+      const sx = (Math.random() - 0.5) * state.shakeMag * 2;
+      const sy = (Math.random() - 0.5) * state.shakeMag * 2;
+      ctx.translate(sx, sy);
+    }
+
+    drawAbyssBackdrop();
+    drawWhaleShell();
+    drawArterialPipes();
+    drawWaterVolumes();
+    drawStaticGeometry();
+    drawRoomInteriors();
+    drawMechanisms();
+    drawCrownHeart();
+    drawOrganSockets();
+    drawPlayer();
+    drawEffects();
+    drawWorldPrompts();
+    drawHUD();
+
+    ctx.restore();
+  }
+
+  function drawAbyssBackdrop() {
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, COL.abyssTop);
+    grad.addColorStop(1, COL.abyssBot);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle deep-sea light rays
+    ctx.save();
+    ctx.globalAlpha = 0.045;
+    for (let i = 0; i < 4; i++) {
+      const rx = 180 + i * 290 + Math.sin(state.time * 0.25 + i) * 18;
+      ctx.fillStyle = '#5bd2e6';
+      ctx.beginPath();
+      ctx.moveTo(rx, 0);
+      ctx.lineTo(rx + 95, 0);
+      ctx.lineTo(rx + 210, H);
+      ctx.lineTo(rx + 60, H);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Drifting plankton motes outside the hull
+    ctx.fillStyle = 'rgba(130, 215, 230, 0.22)';
+    for (let i = 0; i < 28; i++) {
+      const mx = ((i * 197 + state.time * (8 + (i % 5) * 3)) % W);
+      const my = ((i * 113 + Math.sin(state.time * 0.6 + i) * 14) % H);
+      ctx.beginPath();
+      ctx.arc(mx, my, (i % 3) * 0.6 + 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawWhaleShell() {
+    // Outer mechanical whale silhouette framing the 100..1180 interior
+    ctx.save();
+
+    // Subtle tail fluke geometry on far right (x > 1180)
+    ctx.fillStyle = '#0c1a27';
+    ctx.strokeStyle = '#233d54';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(1180, 290);
+    ctx.lineTo(1264, 180 + Math.sin(state.time * 1.1) * 6);
+    ctx.lineTo(1248, 340);
+    ctx.lineTo(1268, 495 + Math.sin(state.time * 1.1) * 6);
+    ctx.lineTo(1180, 415);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Left rounded mechanical prow & glowing whale eye porthole
+    ctx.fillStyle = '#0e1f2f';
+    ctx.strokeStyle = '#2a4761';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(100, 48);
+    ctx.quadraticCurveTo(16, 175, 18, 360);
+    ctx.quadraticCurveTo(20, 560, 100, 660);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Subtle mechanical dorsal fin & hull seam outline
+    ctx.fillStyle = '#0e1e2e';
+    ctx.beginPath();
+    ctx.moveTo(860, 50);
+    ctx.lineTo(965, 16);
+    ctx.lineTo(995, 50);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = '#274259';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(100, Y_CEIL, 1080, Y_CRAWL_BOT - Y_CEIL);
+
+    // Mechanical whale eye porthole on prow
+    const eyeGlow = state.awakened ? 1 : 0.55 + 0.2 * Math.sin(state.time * 2);
+    ctx.fillStyle = `rgba(255, 190, 92, ${eyeGlow * 0.28})`;
+    ctx.beginPath();
+    ctx.arc(58, 312, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = COL.brassMid;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(58, 312, 13, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = state.awakened ? COL.gill : COL.bladder;
+    ctx.beginPath();
+    ctx.arc(58, 312, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Interior dark steel chamber background
+    ctx.fillStyle = COL.roomBgDry;
+    ctx.fillRect(100, Y_CEIL, 1080, Y_CRAWL_BOT - Y_CEIL);
+
+    // Dry Maintenance Crawlway darker warm bronze cavity
+    ctx.fillStyle = '#18191e';
+    ctx.fillRect(210, Y_CRAWL_TOP, 510, Y_CRAWL_BOT - Y_CRAWL_TOP);
+
+    // Background curved whale ribs (rhythmic vertical arcs)
+    ctx.strokeStyle = 'rgba(43, 68, 92, 0.42)';
+    ctx.lineWidth = 10;
+    for (let rx = 145; rx <= 1140; rx += 92) {
+      ctx.beginPath();
+      ctx.moveTo(rx, Y_CEIL);
+      ctx.quadraticCurveTo(rx + (rx < 640 ? -24 : 24), 340, rx, Y_CRAWL_BOT);
+      ctx.stroke();
+    }
+
+    // Background Dorsal Crawlway Chute (vertical brass maintenance tube x = 480..530)
+    ctx.fillStyle = '#151c22';
+    ctx.fillRect(482, Y_DEST + 12, 46, Y_CRAWL_TOP - (Y_DEST + 12));
+    ctx.strokeStyle = '#473a27';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(482, Y_DEST + 12, 46, Y_CRAWL_TOP - (Y_DEST + 12));
+    // Glass observation rungs on central dorsal tube
+    ctx.strokeStyle = 'rgba(204, 162, 97, 0.22)';
+    for (let y = Y_DEST + 36; y < Y_CRAWL_TOP; y += 26) {
+      ctx.beginPath();
+      ctx.moveTo(486, y);
+      ctx.lineTo(524, y);
+      ctx.stroke();
+    }
+
+    // Curved East Return Drop-Chute background pipe: (965, 225) -> (965, 290) -> (800, 392) -> (798, 446)
+    ctx.save();
+    ctx.strokeStyle = state.sockets.gill.hasOrgan ? 'rgba(46, 245, 208, 0.22)' : 'rgba(56, 74, 88, 0.35)';
+    ctx.lineWidth = 34;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(955, 205);
+    ctx.lineTo(965, 290);
+    ctx.lineTo(800, 392);
+    ctx.lineTo(798, 446);
+    ctx.stroke();
+    ctx.strokeStyle = state.sockets.gill.hasOrgan ? COL.gill : '#364b5c';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 8]);
+    ctx.lineDashOffset = state.sockets.gill.hasOrgan ? -state.time * 42 : 0;
+    ctx.beginPath();
+    ctx.moveTo(955, 205);
+    ctx.lineTo(965, 290);
+    ctx.lineTo(800, 392);
+    ctx.lineTo(798, 446);
+    ctx.stroke();
+    ctx.restore();
+
+    // West Salvage Lift rail track (x = 275..345, y = 225..385)
+    ctx.fillStyle = '#0d151d';
+    ctx.fillRect(280, Y_DEST, 60, Y_LIFT_DROP - Y_DEST + 18);
+    ctx.strokeStyle = state.sockets.bladder.hasOrgan ? 'rgba(255, 184, 56, 0.4)' : '#283644';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(286, Y_DEST);
+    ctx.lineTo(286, Y_LIFT_DROP + 16);
+    ctx.moveTo(334, Y_DEST);
+    ctx.lineTo(334, Y_LIFT_DROP + 16);
+    ctx.stroke();
+
+    // Warm maintenance lamps along Dry Crawlway & Hub
+    const lamps = [
+      { x: 246, y: Y_CRAWL_TOP + 6 },
+      { x: 375, y: Y_CRAWL_TOP + 6 },
+      { x: 505, y: Y_CRAWL_TOP + 6 },
+      { x: 650, y: Y_CRAWL_TOP + 6 },
+      { x: 640, y: Y_CEIL + 14 },
+      { x: 420, y: Y_HUB_BULKHEAD + 10 },
+      { x: 755, y: Y_HUB_BULKHEAD + 10 },
+    ];
+    for (const lm of lamps) {
+      const lg = ctx.createRadialGradient(lm.x, lm.y, 2, lm.x, lm.y, 58);
+      lg.addColorStop(0, 'rgba(255, 205, 118, 0.14)');
+      lg.addColorStop(1, 'rgba(255, 205, 118, 0)');
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      ctx.arc(lm.x, lm.y, 58, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f8d288';
+      ctx.fillRect(lm.x - 5, lm.y - 2, 10, 4);
+    }
+
+    ctx.restore();
+  }
+
+  function drawRoomInteriors() {
+    // Diegetic etched brass room plaques (drawn cleanly above geometry!)
+    ctx.save();
+
+    // Subtle recessed architectural detail panels & ticking pressure gauges on Hub bulkheads
+    const panels = [
+      { x: 362, y: 266, w: 104, h: 132 },
+      { x: 626, y: 266, w: 162, h: 132 },
+      { x: 846, y: 266, w: 168, h: 132 },
+    ];
+    for (const pn of panels) {
+      ctx.strokeStyle = 'rgba(13, 24, 34, 0.75)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(pn.x, pn.y, pn.w, pn.h);
+      ctx.fillStyle = 'rgba(204, 162, 97, 0.22)';
+      for (const [rx, ry] of [[pn.x + 8, pn.y + 8], [pn.x + pn.w - 8, pn.y + 8], [pn.x + 8, pn.y + pn.h - 8], [pn.x + pn.w - 8, pn.y + pn.h - 8]]) {
+        ctx.beginPath();
+        ctx.arc(rx, ry, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    // Pressure dial gauges linked to Bladder (west bulkhead) & Gill (east bulkhead)
+    const gauges = [
+      { x: 414, y: 332, active: state.sockets.bladder.hasOrgan, col: COL.bladder },
+      { x: 707, y: 332, active: state.sockets.gill.hasOrgan, col: COL.gill },
+    ];
+    for (const gg of gauges) {
+      ctx.fillStyle = '#111c26';
+      ctx.strokeStyle = gg.active ? gg.col : '#384b5c';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(gg.x, gg.y, 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      const ang = gg.active ? -0.4 + Math.sin(state.time * 6) * 0.14 : -2.4;
+      ctx.strokeStyle = gg.active ? '#ffffff' : '#657a8a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(gg.x, gg.y);
+      ctx.lineTo(gg.x + Math.cos(ang) * 12, gg.y + Math.sin(ang) * 12);
+      ctx.stroke();
+    }
+
+    ctx.font = '600 10px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+
+    const labels = [
+      { x: 640, y: 82, text: 'CROWN HEART · DESTINATION' },
+      { x: 138, y: 266, text: 'WEST SHAFT' },
+      { x: 310, y: 170, text: state.sockets.bladder.hasOrgan ? 'SALVAGE LIFT · ON' : 'SALVAGE LIFT · OFF' },
+      { x: 892, y: 174, text: state.sockets.gill.hasOrgan ? 'RETURN CONVEYOR · ON' : 'RETURN CONVEYOR · OFF' },
+      { x: 1106, y: 92, text: 'EAST ASCENT ↑' },
+      { x: 224, y: 432, text: 'WEST DOCK' },
+      { x: 577, y: 274, text: state.sockets.gill.hasOrgan ? 'GRATE JET · ON' : 'GRATE · SEALED' },
+      { x: 755, y: 432, text: 'EAST DOCK' },
+      { x: 928, y: 434, text: '<<< EAST CURRENT <<<' },
+      { x: 354, y: 621, text: '← WEST · EAST SOCKETS →' },
+      { x: 573, y: 621, text: 'DRY MAINTENANCE CRAWLWAY' },
+    ];
+
+    for (const lb of labels) {
+      ctx.fillStyle = 'rgba(186, 210, 226, 0.52)';
+      if (lb.text.includes('· ON')) ctx.fillStyle = lb.text.includes('BLADDER') || lb.text.includes('LIFT') ? 'rgba(255, 184, 56, 0.85)' : 'rgba(46, 245, 208, 0.85)';
+      if (lb.text.includes('· OFF') || lb.text.includes('SEALED')) ctx.fillStyle = 'rgba(240, 126, 112, 0.78)';
+      ctx.fillText(lb.text, lb.x, lb.y);
+    }
+    ctx.restore();
+  }
+
+  function drawPipePath(pts, active, color, speed = 70) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Outer pipe casing
+    ctx.strokeStyle = '#1c2b38';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    pts.forEach((pt, idx) => idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y));
+    ctx.stroke();
+
+    // Inner glowing lumen
+    ctx.strokeStyle = active ? color : COL.pipeOff;
+    ctx.globalAlpha = active ? 0.85 : 0.65;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    pts.forEach((pt, idx) => idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y));
+    ctx.stroke();
+
+    // Flowing animated energy beads when powered
+    if (active) {
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([4, 18]);
+      ctx.lineDashOffset = -state.time * speed;
+      ctx.beginPath();
+      pts.forEach((pt, idx) => idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawArterialPipes() {
+    const gillOn = state.sockets.gill.hasOrgan;
+    const bladderOn = state.sockets.bladder.hasOrgan;
+
+    // 1. Gill Socket (755, 488) -> Grate Jet Nozzle (577, 495)
+    drawPipePath([
+      { x: 755, y: 492 },
+      { x: 755, y: 518 },
+      { x: 577, y: 518 },
+      { x: 577, y: 495 },
+    ], gillOn, COL.gill, 85);
+
+    // 2. Gill Socket (755, 492) -> East Return Conveyor (905, 225)
+    drawPipePath([
+      { x: 768, y: 482 },
+      { x: 805, y: 482 },
+      { x: 805, y: 315 },
+      { x: 905, y: 245 },
+      { x: 905, y: 225 },
+    ], gillOn, COL.gill, 75);
+
+    // 3. Bladder Socket (204, 492) -> West Pontoon Float (335, 515)
+    drawPipePath([
+      { x: 204, y: 492 },
+      { x: 204, y: 522 },
+      { x: 335, y: 522 },
+      { x: 335, y: 510 },
+    ], bladderOn, COL.bladder, 65);
+
+    // 4. Bladder Socket (204, 492) -> West Salvage Lift Top (310, 225)
+    drawPipePath([
+      { x: 196, y: 480 },
+      { x: 196, y: 310 },
+      { x: 266, y: 270 },
+      { x: 266, y: 225 },
+      { x: 286, y: 225 },
+    ], bladderOn, COL.bladder, 70);
+  }
+
+  function drawWaterVolumes() {
+    for (const wz of WATER_ZONES) {
+      if (wz.dynamicSump && state.sockets.bladder.hasOrgan) continue;
+
+      const grad = ctx.createLinearGradient(0, wz.y, 0, wz.y + wz.h);
+      grad.addColorStop(0, COL.waterFill);
+      grad.addColorStop(1, COL.waterDeep);
+      ctx.fillStyle = grad;
+      ctx.fillRect(wz.x, wz.y, wz.w, wz.h);
+
+      // Animated sinusoidal water meniscus
+      ctx.strokeStyle = COL.waterTop;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let x = wz.x; x <= wz.x + wz.w; x += 8) {
+        const wy = wz.y + Math.sin(x * 0.09 + state.time * 3.4) * 2.2;
+        if (x === wz.x) ctx.moveTo(x, wy);
+        else ctx.lineTo(x, wy);
+      }
+      ctx.stroke();
+
+      // East Current directional force ribbons
+      if (wz.currentX) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(130, 248, 255, 0.32)';
+        ctx.lineWidth = 2;
+        for (let row = 0; row < 4; row++) {
+          const ry = wz.y + 22 + row * 26;
+          const phase = ((state.time * 170 + row * 40) % 60);
+          for (let ax = wz.x + wz.w - 15 - phase; ax > wz.x + 14; ax -= 60) {
+            ctx.beginPath();
+            ctx.moveTo(ax + 12, ry - 5);
+            ctx.lineTo(ax, ry);
+            ctx.lineTo(ax + 12, ry + 5);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  function drawStaticGeometry() {
+    for (const b of STATIC_SOLIDS) {
+      if (b.kind === 'hull') {
+        ctx.fillStyle = COL.hullOuter;
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+      } else if (b.kind === 'bulkhead') {
+        ctx.fillStyle = '#1d2d3c';
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+        ctx.strokeStyle = '#365066';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+      } else if (b.kind === 'brass') {
+        ctx.fillStyle = COL.brassDark;
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+        ctx.fillStyle = COL.brassMid;
+        ctx.fillRect(b.x, b.y, b.w, 4);
+      } else {
+        ctx.fillStyle = COL.ribMid;
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+        ctx.fillStyle = COL.ribLight;
+        ctx.fillRect(b.x, b.y, b.w, 3);
+        ctx.strokeStyle = '#111d28';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+      }
+    }
+
+    // One-way East Ascent rib platforms
+    for (const ow of ONE_WAY_PLATFORMS) {
+      ctx.fillStyle = COL.brassMid;
+      ctx.fillRect(ow.x, ow.y, ow.w, ow.h);
+      ctx.fillStyle = COL.brassLight;
+      ctx.fillRect(ow.x, ow.y, ow.w, 3);
+      // Curved bone-rib bracket underneath
+      ctx.strokeStyle = COL.brassDark;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(ow.x + 10, ow.y + ow.h);
+      ctx.quadraticCurveTo(ow.x + ow.w / 2, ow.y + ow.h + 10, ow.x + ow.w - 10, ow.y + ow.h);
+      ctx.stroke();
+    }
+
+    // Crawlway hatches & vertical ladder rungs
+    for (const h of HATCHES) {
+      // Ladder rungs down into crawlway
+      ctx.fillStyle = '#12181f';
+      ctx.fillRect(h.x + 2, h.y, h.w - 4, Y_CRAWL_BOT - h.y);
+      ctx.strokeStyle = COL.brassMid;
+      ctx.lineWidth = 2;
+      for (let ry = h.y + 16; ry < Y_CRAWL_BOT; ry += 16) {
+        ctx.beginPath();
+        ctx.moveTo(h.x + 6, ry);
+        ctx.lineTo(h.x + h.w - 6, ry);
+        ctx.stroke();
+      }
+      // Top walkable hatch grate
+      ctx.fillStyle = COL.brassLight;
+      ctx.fillRect(h.x, h.y, h.w, 5);
+    }
+
+    // Destination dorsal crawlway hatch
+    ctx.fillStyle = COL.brassLight;
+    ctx.fillRect(DEST_CHUTE_HATCH.x, DEST_CHUTE_HATCH.y, DEST_CHUTE_HATCH.w, 6);
+    ctx.fillStyle = '#25211a';
+    ctx.fillRect(DEST_CHUTE_HATCH.x + 6, DEST_CHUTE_HATCH.y + 6, DEST_CHUTE_HATCH.w - 12, 6);
+  }
+
+  function drawMechanisms() {
+    // 1. Grate & Hydro-Jet Nozzle
+    const g = state.grate;
+    // Jet stream when Gill is socketed
+    if (state.sockets.gill.hasOrgan) {
+      const jetGrad = ctx.createLinearGradient(g.x, g.y + g.h, g.x, Y_HUB);
+      jetGrad.addColorStop(0, 'rgba(46, 245, 208, 0.35)');
+      jetGrad.addColorStop(1, 'rgba(46, 245, 208, 0.92)');
+      ctx.fillStyle = jetGrad;
+      const pulseW = 14 + Math.sin(state.time * 28) * 3;
+      ctx.fillRect(g.x + g.w / 2 - pulseW / 2, g.y + g.h, pulseW, Y_HUB - (g.y + g.h));
+    }
+    // Nozzle base
+    ctx.fillStyle = COL.brassMid;
+    ctx.fillRect(g.x + 6, Y_HUB - 5, g.w - 12, 6);
+
+    // Heavy Iron Grate
+    ctx.fillStyle = '#2d3f4f';
+    ctx.fillRect(g.x, g.y, g.w, g.h);
+    ctx.strokeStyle = state.sockets.gill.hasOrgan ? COL.gill : '#72899b';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(g.x + 1, g.y + 1, g.w - 2, g.h - 2);
+    // Vertical grate bars
+    ctx.fillStyle = '#182430';
+    for (let bx = g.x + 6; bx < g.x + g.w - 4; bx += 7) {
+      ctx.fillRect(bx, g.y + 5, 3, g.h - 10);
+    }
+
+    // 2. West Pontoon Bridge
+    const pt = state.pontoon;
+    ctx.fillStyle = state.sockets.bladder.hasOrgan ? '#9d7434' : '#4a4337';
+    ctx.fillRect(pt.x, pt.y, pt.w, pt.h);
+    ctx.fillStyle = state.sockets.bladder.hasOrgan ? COL.bladder : '#6e6556';
+    ctx.fillRect(pt.x + 2, pt.y + 2, pt.w - 4, 4);
+    // Pleated pontoon bladders underneath
+    for (let px = pt.x + 16; px < pt.x + pt.w - 10; px += 28) {
+      ctx.fillStyle = state.sockets.bladder.hasOrgan ? 'rgba(255, 184, 56, 0.7)' : 'rgba(90, 82, 70, 0.5)';
+      ctx.beginPath();
+      ctx.ellipse(px, pt.y + pt.h + 4, 11, state.sockets.bladder.hasOrgan ? 7 : 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 3. West Salvage Lift Car & Top Shutter
+    const lift = state.lift;
+    if (!state.sockets.bladder.hasOrgan) {
+      // Closed top safety shutter across 275..345 at y=225
+      ctx.fillStyle = '#2b333c';
+      ctx.fillRect(275, Y_DEST, 70, 14);
+      ctx.strokeStyle = '#ff7b69';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(276, Y_DEST + 1, 68, 12);
+    }
+    // Lift car platform
+    ctx.fillStyle = state.sockets.bladder.hasOrgan ? '#8f6c34' : '#323c46';
+    ctx.fillRect(lift.x, lift.y, lift.w, lift.h);
+    ctx.fillStyle = state.sockets.bladder.hasOrgan ? COL.bladder : '#596775';
+    ctx.fillRect(lift.x + 2, lift.y + 2, lift.w - 4, 4);
+    // Lift overhead arch cage
+    ctx.strokeStyle = state.sockets.bladder.hasOrgan ? COL.bladder : '#46525e';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(lift.x + 6, lift.y - 38, lift.w - 12, 38);
+
+    // 4. East Return Conveyor & Iris Valve
+    const conv = state.conveyor;
+    const gillOn = state.sockets.gill.hasOrgan;
+    ctx.fillStyle = '#1b2834';
+    ctx.fillRect(conv.x, conv.y - 8, conv.w, 10);
+    // Animated rollers / belt chevrons
+    for (let rx = conv.x + 10; rx < conv.x + conv.w - 4; rx += 18) {
+      ctx.fillStyle = gillOn ? COL.gill : '#465766';
+      ctx.beginPath();
+      ctx.arc(rx, conv.y - 3, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (gillOn) {
+      ctx.strokeStyle = COL.gill;
+      ctx.lineWidth = 2;
+      for (let cx = conv.x + (conv.beltPhase % 24); cx < conv.x + conv.w - 10; cx += 24) {
+        ctx.beginPath();
+        ctx.moveTo(cx, conv.y - 14);
+        ctx.lineTo(cx + 6, conv.y - 10);
+        ctx.lineTo(cx, conv.y - 6);
+        ctx.stroke();
+      }
+    } else {
+      // Closed Pneumatic Iris Gate at x = 944
+      ctx.fillStyle = '#2d353e';
+      ctx.fillRect(944, Y_DEST - 90, 16, 90);
+      ctx.strokeStyle = '#ff7b69';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(945, Y_DEST - 89, 14, 88);
+    }
+
+    // 5. West Shaft Check-Valve Flapper (hinged at x = 175, y = 225)
+    ctx.save();
+    ctx.translate(175, Y_DEST + 3);
+    ctx.rotate(state.flapperAngle);
+    ctx.fillStyle = COL.brassMid;
+    ctx.fillRect(-74, -4, 74, 8);
+    ctx.fillStyle = COL.brassLight;
+    ctx.fillRect(-74, -4, 74, 2);
+    ctx.restore();
+  }
+
+  function drawCrownHeart() {
+    const cx = 640;
+    const cy = 148;
+    const beat = 1 + Math.sin(state.time * (state.awakened ? 5.2 : 3.0)) * 0.045;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(beat, beat);
+
+    // Outer ambient aura
+    if (state.valves.gill || state.valves.bladder || state.awakened) {
+      const auraR = state.awakened ? 96 : 68;
+      const ag = ctx.createRadialGradient(0, 0, 8, 0, 0, auraR);
+      ag.addColorStop(0, state.awakened ? 'rgba(180, 255, 235, 0.35)' : 'rgba(200, 220, 235, 0.16)');
+      ag.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = ag;
+      ctx.beginPath();
+      ctx.arc(0, 0, auraR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Brass structural housing ring
+    ctx.strokeStyle = COL.brassMid;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 42, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Left Chamber: Amber Bladder Valve
+    ctx.fillStyle = state.valves.bladder ? COL.bladder : '#2c2519';
+    ctx.strokeStyle = state.valves.bladder ? '#ffe29c' : '#5e4b2b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(-14, 0, 18, Math.PI * 0.5, Math.PI * 1.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Right Chamber: Cyan Gill Valve
+    ctx.fillStyle = state.valves.gill ? COL.gill : '#152d2b';
+    ctx.strokeStyle = state.valves.gill ? '#b8fff2' : '#2a5a55';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(14, 0, 18, -Math.PI * 0.5, Math.PI * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Center brass clockwork core
+    ctx.fillStyle = '#1b2733';
+    ctx.strokeStyle = COL.brassLight;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+
+    // Status plaque below heart
+    ctx.save();
+    ctx.font = '700 10px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    const vCount = (state.valves.gill ? 1 : 0) + (state.valves.bladder ? 1 : 0);
+    ctx.fillStyle = state.awakened ? '#a5ffea' : '#c6d6e2';
+    ctx.fillText(
+      state.awakened ? 'HEART HARMONIZED (2/2)' : `HEART VALVES ${vCount}/2`,
+      cx,
+      Y_DEST - 10
+    );
+    ctx.restore();
+  }
+
+  function drawOrganShape(kind, x, y, scale = 1) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+    const pulse = 1 + Math.sin(state.time * 4.5) * 0.08;
+
+    if (kind === 'gill') {
+      // Glowing cyan fan-blades
+      const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 24);
+      glow.addColorStop(0, COL.gillGlow);
+      glow.addColorStop(1, 'rgba(46, 245, 208, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, 24, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = COL.gill;
+      for (let i = -1; i <= 1; i++) {
+        ctx.save();
+        ctx.rotate(i * 0.42 + Math.sin(state.time * 5 + i) * 0.06);
+        ctx.beginPath();
+        ctx.ellipse(0, -3, 5 * pulse, 12 * pulse, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = '#d7fff7';
+      ctx.beginPath();
+      ctx.arc(0, 2, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Glowing amber pleated buoyancy bladder
+      const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 24);
+      glow.addColorStop(0, COL.bladderGlow);
+      glow.addColorStop(1, 'rgba(255, 184, 56, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, 24, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = COL.bladder;
+      ctx.beginPath();
+      ctx.ellipse(0, -1, 11 * pulse, 13 * (2 - pulse * 0.96), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff0c2';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-7, -4);
+      ctx.lineTo(7, -4);
+      ctx.moveTo(-8, 2);
+      ctx.lineTo(8, 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawOrganSockets() {
+    for (const key of ['gill', 'bladder']) {
+      const s = state.sockets[key];
+      const cx = s.x;
+      const cy = s.y - 24;
+      const accent = key === 'gill' ? COL.gill : COL.bladder;
+
+      // Brass socket cradle pedestal
+      ctx.fillStyle = COL.brassDark;
+      ctx.fillRect(cx - 16, s.y - 8, 32, 8);
+      ctx.strokeStyle = s.hasOrgan ? accent : '#4a5a68';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 18, Math.PI * 0.15, Math.PI * 0.85, true);
+      ctx.stroke();
+
+      if (s.hasOrgan) {
+        drawOrganShape(key, cx, cy, 1);
+      } else {
+        // Empty cradle outline
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.arc(cx, cy, 11, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+  }
+
+  function drawPlayer() {
+    const p = state.player;
+    const cx = p.x + p.w / 2;
+    const bot = p.y + p.h;
+
+    ctx.save();
+    ctx.translate(cx, bot);
+    ctx.scale(p.squashX, p.squashY);
+
+    const isCrouch = p.crouching;
+    const bodyH = isCrouch ? 19 : 33;
+
+    // Organ worn on suit backpack!
+    if (state.equipped !== 'none') {
+      drawOrganShape(state.equipped, -p.facing * 10, -bodyH * 0.56, 0.72);
+    }
+
+    // Articulated boots / legs
+    const stride = Math.sin(p.walkCycle) * 4.5;
+    ctx.fillStyle = COL.suitDark;
+    ctx.fillRect(-7 + stride, -9, 6, 9);
+    ctx.fillRect(1 - stride, -9, 6, 9);
+
+    // Brass torso
+    ctx.fillStyle = COL.suitBrass;
+    ctx.beginPath();
+    ctx.roundRect(-9, -bodyH + 9, 18, bodyH - 16, 4);
+    ctx.fill();
+
+    // Diving helmet
+    const headY = -bodyH + 8;
+    ctx.fillStyle = '#e2ba76';
+    ctx.beginPath();
+    ctx.arc(0, headY, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#604521';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Visor glow colored by equipped organ
+    const visorColor = state.equipped === 'gill'
+      ? COL.gill
+      : (state.equipped === 'bladder' ? COL.bladder : '#eaf6ff');
+    ctx.fillStyle = visorColor;
+    ctx.beginPath();
+    ctx.roundRect(p.facing > 0 ? 1 : -7, headY - 3, 6, 5, 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawEffects() {
+    for (const pt of state.particles) {
+      const a = Math.max(0, pt.life / pt.maxLife);
+      ctx.save();
+      ctx.globalAlpha = a;
+      if (pt.hollow) {
+        ctx.strokeStyle = pt.color;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = pt.color;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    for (const rg of state.rings) {
+      const a = Math.max(0, rg.life / rg.maxLife);
+      ctx.save();
+      ctx.globalAlpha = a * 0.85;
+      ctx.strokeStyle = rg.color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(rg.x, rg.y, rg.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawWorldPromptPill(x, y, text, color) {
+    ctx.save();
+    ctx.font = '600 12px "Segoe UI", system-ui, sans-serif';
+    const w = ctx.measureText(text).width + 18;
+    const h = 24;
+    ctx.fillStyle = 'rgba(7, 15, 24, 0.88)';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, y - h / 2, w, h, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x, y + 0.5);
+    ctx.restore();
+  }
+
+  function drawWorldPrompts() {
+    const p = state.player;
+    const cx = p.x + p.w / 2;
+    const bot = p.y + p.h;
+
+    // Socket prompt
+    const near = getNearestSocket();
+    if (near) {
+      const col = near.kind === 'gill' ? COL.gill : COL.bladder;
+      const name = near.kind === 'gill' ? 'Gill' : 'Bladder';
+      if (near.hasOrgan) {
+        if (state.equipped === 'none') {
+          drawWorldPromptPill(near.x, near.y - 58, `[E] Borrow ${name}`, col);
+        } else {
+          drawWorldPromptPill(near.x, near.y - 58, `Slot Full (1 max)`, '#ff8578');
+        }
+      } else if (state.equipped === near.kind) {
+        drawWorldPromptPill(near.x, near.y - 58, `[E] Return ${name}`, col);
+      }
+    }
+
+    // Crawlway Hatch prompts
+    for (const h of HATCHES) {
+      const hx = h.x + h.w / 2;
+      if (Math.abs(cx - hx) < 26) {
+        if (Math.abs(bot - Y_HUB) < 14) {
+          drawWorldPromptPill(hx, Y_HUB - 46, '[S / ↓] Crawlway', COL.brassLight);
+        } else if (p.inCrawlway && Math.abs(bot - Y_CRAWL_BOT) < 14) {
+          drawWorldPromptPill(hx, Y_CRAWL_TOP - 16, '[W / ↑] Climb Up', COL.brassLight);
+        }
+      }
+    }
+
+    // Destination crawlway drop prompt
+    if (cx >= DEST_CHUTE_HATCH.x - 10 && cx <= DEST_CHUTE_HATCH.x + DEST_CHUTE_HATCH.w + 10 &&
+        Math.abs(bot - Y_DEST) < 14) {
+      drawWorldPromptPill(505, Y_DEST - 48, '[S / ↓] Drop to Crawlway', COL.brassLight);
+    }
+
+    // Contextual ability & return route hints
+    if (cx > 790 && cx < 900 && bot > 440 && bot < 550) {
+      if (state.equipped === 'gill') {
+        drawWorldPromptPill(875, 424, '[SPACE] Jet Dash East →', COL.gill);
+      } else {
+        drawWorldPromptPill(875, 424, 'Strong Current — Needs Gill', '#ff9b87');
+      }
+    }
+    if (cx >= 100 && cx < 195 && bot > 350 && bot < 550) {
+      if (state.equipped === 'bladder') {
+        drawWorldPromptPill(148, 390, '[SPACE] Buoyant Surge ↑', COL.bladder);
+      } else {
+        drawWorldPromptPill(148, 390, 'Deep Shaft — Needs Bladder', '#ff9b87');
+      }
+    }
+    // Destination return indicators
+    if (cx > 235 && cx < 370 && Math.abs(bot - Y_DEST) < 20) {
+      if (state.sockets.bladder.hasOrgan) {
+        drawWorldPromptPill(310, Y_DEST - 52, 'Salvage Lift ON — Step onto Lift ↓', COL.bladder);
+      } else {
+        drawWorldPromptPill(310, Y_DEST - 52, 'Salvage Lift OFF (Bladder borrowed)', '#ff9b87');
+      }
+    }
+    if (cx > 240 && cx < 355 && Math.abs(bot - Y_LIFT_DROP) < 20) {
+      drawWorldPromptPill(260, Y_LIFT_DROP - 44, '← Drop to West Dock', COL.bladder);
+    }
+    if (cx > 820 && cx < 965 && Math.abs(bot - Y_DEST) < 20) {
+      if (state.sockets.gill.hasOrgan) {
+        drawWorldPromptPill(905, Y_DEST - 48, 'Return Conveyor ON — Step Right →', COL.gill);
+      } else {
+        drawWorldPromptPill(905, Y_DEST - 48, 'Conveyor OFF (Gill borrowed)', '#ff9b87');
+      }
+    }
+  }
+
+  function drawHUD() {
+    // Clean top bar
+    ctx.save();
+    ctx.fillStyle = 'rgba(6, 13, 22, 0.82)';
+    ctx.fillRect(0, 0, W, 42);
+    ctx.strokeStyle = 'rgba(204, 162, 97, 0.25)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, 42);
+    ctx.lineTo(W, 42);
+    ctx.stroke();
+
+    // Title
+    ctx.fillStyle = COL.brassLight;
+    ctx.font = '700 15px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('HEART FOR HIRE', 18, 21);
+
+    // Controls summary
+    ctx.fillStyle = COL.textMuted;
+    ctx.font = '500 12px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('WASD / Arrows Move, Jump & Climb · E Borrow / Return · Space Suit · R Reset', 166, 21);
+
+    // Suit Organ Slot Pill
+    const slotX = 698;
+    ctx.fillStyle = '#111d2a';
+    ctx.strokeStyle = state.equipped === 'gill'
+      ? COL.gill
+      : (state.equipped === 'bladder' ? COL.bladder : '#31475a');
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(slotX, 7, 176, 28, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '600 12px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = state.equipped === 'gill'
+      ? COL.gill
+      : (state.equipped === 'bladder' ? COL.bladder : COL.textMuted);
+    const slotText = state.equipped === 'gill'
+      ? 'SLOT: HYDRO-GILL [SPACE]'
+      : (state.equipped === 'bladder' ? 'SLOT: BLADDER [SPACE]' : 'SLOT: EMPTY (0/1)');
+    ctx.textAlign = 'center';
+    ctx.fillText(slotText, slotX + 88, 21);
+
+    // Valve Progress Pill
+    const vx = 886;
+    ctx.fillStyle = '#111d2a';
+    ctx.strokeStyle = state.awakened ? COL.gill : '#31475a';
+    ctx.beginPath();
+    ctx.roundRect(vx, 7, 170, 28, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = COL.textMain;
+    ctx.fillText('HEART:', vx + 10, 21);
+    // Cyan dot
+    ctx.fillStyle = state.valves.gill ? COL.gill : '#243a40';
+    ctx.beginPath();
+    ctx.arc(vx + 72, 21, 6, 0, Math.PI * 2);
+    ctx.fill();
+    // Amber dot
+    ctx.fillStyle = state.valves.bladder ? COL.bladder : '#3c311b';
+    ctx.beginPath();
+    ctx.arc(vx + 92, 21, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = state.awakened ? '#a5ffea' : COL.textMuted;
+    ctx.fillText(state.awakened ? 'AWAKE' : `${state.tripsCompleted}/2`, vx + 108, 21);
+
+    // Reset button pill
+    ctx.fillStyle = '#111d2a';
+    ctx.strokeStyle = '#31475a';
+    ctx.beginPath();
+    ctx.roundRect(1068, 7, 92, 28, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = COL.textMain;
+    ctx.textAlign = 'center';
+    ctx.fillText('R · Reset', 1114, 21);
+
+    // Mute button pill
+    ctx.fillStyle = '#111d2a';
+    ctx.strokeStyle = audio.muted ? '#ff8578' : '#31475a';
+    ctx.beginPath();
+    ctx.roundRect(1170, 7, 92, 28, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = audio.muted ? '#ff8578' : COL.textMain;
+    ctx.fillText(audio.muted ? 'M · Muted' : 'M · Audio', 1216, 21);
+
+    // Bottom floating Toast banner (non-blocking)
+    if (state.toast && state.toast.timer > 0) {
+      const alpha = Math.min(1, state.toast.timer * 1.6);
+      ctx.globalAlpha = alpha;
+      ctx.font = '600 13px "Segoe UI", system-ui, sans-serif';
+      const tw = ctx.measureText(state.toast.text).width + 30;
+      ctx.fillStyle = 'rgba(6, 14, 23, 0.90)';
+      ctx.strokeStyle = state.toast.color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(W / 2 - tw / 2, H - 46, tw, 30, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.fillText(state.toast.text, W / 2, H - 30);
+    }
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // MAIN LOOP & DPR SCALING
+  // =========================================================================
+  function resizeCanvas() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function clearJustPressed() {
+    for (const k in justPressed) delete justPressed[k];
+  }
+
+  function loop(now) {
+    if (!lastTime) lastTime = now;
+    const rawDt = (now - lastTime) / 1000;
+    lastTime = now;
+    const dt = Math.min(0.05, Math.max(0.001, rawDt));
+
+    update(dt);
+    draw();
+    clearJustPressed();
+
+    requestAnimationFrame(loop);
+  }
+
+  // Expose read-only verification hook for automated testing without affecting gameplay
+  window.__HFH_STATE__ = () => state;
+
+  resizeCanvas();
+  window.addEventListener('resize', resizeCanvas);
+  state = createFreshState(null);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

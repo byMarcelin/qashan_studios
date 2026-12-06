@@ -1,0 +1,1127 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Borrow My Hitbox</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #090c12;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    outline: none;
+  }
+</style>
+<canvas aria-label="Borrow My Hitbox"></canvas>
+<script type="module">
+  import { createGame } from '../../base/runtime.js';
+
+  const W = 960;
+  const H = 540;
+
+  // Split-lane geometry
+  const LANE_WIDTH = 380;
+  const P1_LEFT = 60;
+  const P1_RIGHT = P1_LEFT + LANE_WIDTH; // 440
+  const P1_CENTER = (P1_LEFT + P1_RIGHT) / 2; // 250
+  const P2_LEFT = 520;
+  const P2_RIGHT = P2_LEFT + LANE_WIDTH; // 900
+  const P2_CENTER = (P2_LEFT + P2_RIGHT) / 2; // 710
+  const MEDIAN_X = 480;
+
+  const RUNNER_SCREEN_Y = 408;
+
+  // Core width & transfer parameters (single capped offset around two neutral widths)
+  const NEUTRAL_WIDTH = 76;
+  const BASE_HEIGHT = 48;
+  const MAX_TRANSFER = 28;        // widths range [48, 104]
+  const TRANSFER_DECAY = 1.25;    // exponential ease-back per second
+  const PULSE_COOLDOWN = 1.05;    // seconds
+  const CLASH_WINDOW = 0.085;     // simultaneous pulses within 85ms cancel
+
+  // Movement & race pacing (~20s finish)
+  const BASE_SPEED = 250;         // px/s
+  const STEER_SPEED = 385;        // px/s
+  const STALL_DURATION = 0.40;    // brief stall on jam
+  const RAMP_DURATION = 0.22;     // smooth re-acceleration after stall
+  const BOUNCE_DIST = 34;         // push back behind door on jam
+  const COURSE_LENGTH = 4300;     // ~17.2s clean, ~19-22s with jams
+
+  // Doorway geometry (rounded door frames)
+  const DOOR_THICKNESS = 24;
+  const DOOR_HALF_D = DOOR_THICKNESS / 2;
+  const DOOR_RADIUS = 6;
+  const GAP_NARROW = 68;          // requires squeeze (neutral 76 > 68)
+  const GAP_SNUG = 92;            // neutral fits (76 <= 92), swollen jams (104 > 92)
+  const GAP_WIDE = 112;           // even swollen can thread dead-center
+
+  // Lightweight procedural Web Audio for rubbery impacts & elastic snaps
+  let sfxCtx = null;
+  function unlockSfx() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!sfxCtx) sfxCtx = new AC();
+    if (sfxCtx.state === 'suspended') sfxCtx.resume().catch(() => {});
+  }
+  window.addEventListener('keydown', unlockSfx, { passive: true });
+  window.addEventListener('pointerdown', unlockSfx, { passive: true });
+
+  function playRubberyImpact() {
+    if (!sfxCtx || sfxCtx.state !== 'running') return;
+    const t = sfxCtx.currentTime;
+
+    // Low rubber thump with pitch bounce
+    const osc = sfxCtx.createOscillator();
+    const gain = sfxCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(195, t);
+    osc.frequency.exponentialRampToValueAtTime(62, t + 0.065);
+    osc.frequency.exponentialRampToValueAtTime(128, t + 0.13);
+    osc.frequency.exponentialRampToValueAtTime(74, t + 0.22);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.exponentialRampToValueAtTime(0.24, t + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+    osc.connect(gain).connect(sfxCtx.destination);
+    osc.start(t);
+    osc.stop(t + 0.25);
+
+    // Secondary rubbery squelch harmonic
+    const osc2 = sfxCtx.createOscillator();
+    const gain2 = sfxCtx.createGain();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(340, t);
+    osc2.frequency.exponentialRampToValueAtTime(110, t + 0.14);
+    gain2.gain.setValueAtTime(0.001, t);
+    gain2.gain.exponentialRampToValueAtTime(0.11, t + 0.006);
+    gain2.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+    osc2.connect(gain2).connect(sfxCtx.destination);
+    osc2.start(t);
+    osc2.stop(t + 0.16);
+  }
+
+  function playElasticSnap(direction) {
+    if (!sfxCtx || sfxCtx.state !== 'running') return;
+    const t = sfxCtx.currentTime;
+    const osc = sfxCtx.createOscillator();
+    const gain = sfxCtx.createGain();
+    osc.type = 'sine';
+    const base = direction > 0 ? 280 : 320;
+    osc.frequency.setValueAtTime(base, t);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.9, t + 0.08);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.35, t + 0.16);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.exponentialRampToValueAtTime(0.12, t + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
+    osc.connect(gain).connect(sfxCtx.destination);
+    osc.start(t);
+    osc.stop(t + 0.18);
+  }
+
+  function playClashCancel() {
+    if (!sfxCtx || sfxCtx.state !== 'running') return;
+    const t = sfxCtx.currentTime;
+    const osc = sfxCtx.createOscillator();
+    const gain = sfxCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(640, t);
+    osc.frequency.exponentialRampToValueAtTime(240, t + 0.14);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.exponentialRampToValueAtTime(0.16, t + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+    osc.connect(gain).connect(sfxCtx.destination);
+    osc.start(t);
+    osc.stop(t + 0.16);
+  }
+
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+  }
+
+  function runnerHeightForWidth(w) {
+    // Subtle area-preserving rubber stretch while keeping exact width for hitbox
+    return clamp(BASE_HEIGHT * Math.pow(NEUTRAL_WIDTH / w, 0.34), 38, 60);
+  }
+
+  function runnerCornerRadius(w, h) {
+    return Math.min(12, w * 0.36, h * 0.36);
+  }
+
+  // Exact analytical overlap between two axis-aligned rounded rectangles.
+  // Used for BOTH P1 and P2 collision against door jambs, matching drawn shapes pixel-for-pixel.
+  function roundedRectsOverlap(ax, ay, aw, ah, ar, bx, by, bw, bh, br) {
+    const ahw = Math.max(0, aw / 2 - ar);
+    const ahh = Math.max(0, ah / 2 - ar);
+    const bhw = Math.max(0, bw / 2 - br);
+    const bhh = Math.max(0, bh / 2 - br);
+
+    // Closest distance between inner core boxes
+    const dx = Math.max(0, Math.abs(ax - bx) - (ahw + bhw));
+    const dy = Math.max(0, Math.abs(ay - by) - (ahh + bhh));
+    const rSum = ar + br;
+    return dx * dx + dy * dy < rSum * rSum;
+  }
+
+  function buildCourse() {
+    const p1Doors = [];
+    const p2Doors = [];
+
+    function addRung(d1, d2, offsetFromCenter, gap1, gap2) {
+      // Clamp so gap stays well inside lane walls with visible frame posts
+      const minPost = 28;
+      const c1 = clamp(offsetFromCenter, -LANE_WIDTH / 2 + gap1 / 2 + minPost, LANE_WIDTH / 2 - gap1 / 2 - minPost);
+      const c2 = clamp(-offsetFromCenter, -LANE_WIDTH / 2 + gap2 / 2 + minPost, LANE_WIDTH / 2 - gap2 / 2 - minPost);
+
+      p1Doors.push({
+        dist: d1,
+        gapCenter: P1_CENTER + c1,
+        gapWidth: gap1,
+        cleared: false,
+        hitAnim: 0,
+        hitCount: 0,
+      });
+      p2Doors.push({
+        dist: d2,
+        gapCenter: P2_CENTER + c2,
+        gapWidth: gap2,
+        cleared: false,
+        hitAnim: 0,
+        hitCount: 0,
+        aiAimJitter: (Math.random() - 0.5) * 3,
+        // ~18% of narrow doors get a late trigger so rival sometimes squeezes late
+        aiTriggerDist: Math.random() < 0.18 ? (-5 + Math.random() * 14) : (30 + Math.random() * 68),
+        aiAttackRoll: Math.random(),
+      });
+    }
+
+    // Opening shot: paired rounded door frames visible immediately on frame 1
+    addRung(240, 240, 0, GAP_SNUG, GAP_SNUG);
+
+    // Ladder 1: short staggered ladder introducing narrow squeeze + rival jam
+    addRung(560, 610, -72, GAP_NARROW, GAP_SNUG);
+    addRung(790, 745, 64, GAP_SNUG, GAP_NARROW);
+    addRung(1010, 1060, -24, GAP_NARROW, GAP_SNUG);
+
+    // Ladder 2: asymmetric squeeze-into-snug counterplay
+    addRung(1320, 1370, 86, GAP_SNUG, GAP_NARROW);
+    addRung(1545, 1495, -80, GAP_NARROW, GAP_SNUG);
+    addRung(1765, 1815, 18, GAP_SNUG, GAP_NARROW);
+
+    // Ladder 3: slalom ladder with wide dodge + staggered narrow pinch
+    addRung(2090, 2040, -96, GAP_WIDE, GAP_SNUG);
+    addRung(2305, 2360, 92, GAP_NARROW, GAP_SNUG);
+    addRung(2520, 2475, -54, GAP_SNUG, GAP_NARROW);
+    addRung(2735, 2785, 68, GAP_NARROW, GAP_WIDE);
+
+    // Ladder 4: fast rhythm ladder
+    addRung(3060, 3110, -88, GAP_SNUG, GAP_NARROW);
+    addRung(3280, 3230, 82, GAP_NARROW, GAP_SNUG);
+    addRung(3495, 3545, -42, GAP_SNUG, GAP_NARROW);
+
+    // Final sprint ladder before finish line at 4300
+    addRung(3710, 3660, 74, GAP_SNUG, GAP_SNUG);
+    addRung(3915, 3965, -78, GAP_NARROW, GAP_SNUG);
+    addRung(4120, 4120, 0, GAP_SNUG, GAP_NARROW);
+
+    return { p1Doors, p2Doors };
+  }
+
+  function makeRunner(id, centerX, laneLeft, laneRight, color, accent, darkColor) {
+    return {
+      id,
+      x: centerX,
+      dist: 0,
+      speed: BASE_SPEED,
+      width: NEUTRAL_WIDTH,
+      height: BASE_HEIGHT,
+      laneLeft,
+      laneRight,
+      color,
+      accent,
+      darkColor,
+      cooldown: 0,
+      stallTimer: 0,
+      rampTimer: 0,
+      hitFlash: 0,
+      squeezeAnim: 0,
+      blinkTimer: 0,
+      finished: false,
+      finishTime: null,
+      jams: 0,
+      squeezes: 0,
+    };
+  }
+
+  let persistedTwoPlayer = false;
+
+  function createInitialState() {
+    const { p1Doors, p2Doors } = buildCourse();
+    return {
+      time: 0,
+      twoPlayer: persistedTwoPlayer,
+      transfer: 0, // + means P1 gave width to P2; - means P2 gave width to P1
+      p1: makeRunner('p1', P1_CENTER, P1_LEFT, P1_RIGHT, '#44ebb4', '#d8fff1', '#115843'),
+      p2: makeRunner('p2', P2_CENTER, P2_LEFT, P2_RIGHT, '#ff6d8d', '#ffe3ea', '#691c31'),
+      p1Doors,
+      p2Doors,
+      pendingPulse: null, // { sender: 'p1'|'p2', timer: number, age: number }
+      bands: [],          // animated elastic pulses traveling between lanes
+      sparks: [],         // particles on jams, clashes, and finish
+      popups: [],         // brief crisp callouts ('CLASH!', 'JAM!', etc.)
+      winner: null,       // 'p1' | 'p2'
+      hintTimer: 4.5,
+      hasSteeredP1: false,
+      hasSqueezedP1: false,
+      aiPauseTimer: 0,
+    };
+  }
+
+  function applyWidthFromTransfer(state) {
+    state.p1.width = NEUTRAL_WIDTH - state.transfer;
+    state.p2.width = NEUTRAL_WIDTH + state.transfer;
+    state.p1.height = runnerHeightForWidth(state.p1.width);
+    state.p2.height = runnerHeightForWidth(state.p2.width);
+  }
+
+  function spawnSparks(state, x, y, color, count, speedScale = 1) {
+    for (let i = 0; i < count; i++) {
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.6;
+      const spd = (70 + Math.random() * 140) * speedScale;
+      state.sparks.push({
+        x,
+        y,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd,
+        life: 0.28 + Math.random() * 0.22,
+        maxLife: 0.5,
+        size: 3 + Math.random() * 4,
+        color,
+      });
+    }
+  }
+
+  function addPopup(state, text, x, y, color) {
+    state.popups.push({ text, x, y, color, life: 0.75, maxLife: 0.75 });
+  }
+
+  function triggerSqueeze(state, who, api) {
+    const runner = who === 'p1' ? state.p1 : state.p2;
+    if (runner.cooldown > 0 || state.winner) return false;
+
+    runner.cooldown = PULSE_COOLDOWN;
+    runner.squeezeAnim = 1;
+    runner.squeezes += 1;
+
+    const dir = who === 'p1' ? 1 : -1;
+
+    // Check if the rival fired a pulse within the simultaneous clash window
+    if (state.pendingPulse && state.pendingPulse.sender !== who) {
+      // Cancel! Undo the pending pulse's transfer and clash in the center median
+      state.transfer = state.pendingPulse.prevTransfer;
+      applyWidthFromTransfer(state);
+      state.pendingPulse = null;
+      state.bands.length = 0;
+
+      playClashCancel();
+      api.hitstop(0.04);
+      api.shake(4, 0.12);
+      state.aiPauseTimer = 0.22;
+      spawnSparks(state, MEDIAN_X, RUNNER_SCREEN_Y, '#ffd166', 14, 1.1);
+      addPopup(state, 'CLASH!', MEDIAN_X, RUNNER_SCREEN_Y - 24, '#ffd166');
+      return true;
+    }
+
+    const prevTransfer = state.transfer;
+    state.transfer = dir * MAX_TRANSFER;
+    applyWidthFromTransfer(state);
+
+    state.pendingPulse = {
+      sender: who,
+      prevTransfer,
+      timer: CLASH_WINDOW,
+    };
+
+    state.bands.push({
+      from: who,
+      progress: 0,
+      duration: 0.24,
+      color: who === 'p1' ? '#44ebb4' : '#ff6d8d',
+    });
+
+    playElasticSnap(dir);
+    return true;
+  }
+
+  function updateAiP2(state) {
+    const p2 = state.p2;
+    const p1 = state.p1;
+    if (p2.finished) return { steerDir: 0, squeeze: false };
+
+    // Find next uncleared door in P2's lane
+    let nextDoor = null;
+    for (const d of state.p2Doors) {
+      if (!d.cleared && d.dist + DOOR_HALF_D >= p2.dist - p2.height / 2) {
+        nextDoor = d;
+        break;
+      }
+    }
+
+    let steerDir = 0;
+    let squeeze = false;
+    if (nextDoor) {
+      const targetX = nextDoor.gapCenter + nextDoor.aiAimJitter;
+      const diff = targetX - p2.x;
+      if (Math.abs(diff) > 2) {
+        steerDir = diff > 0 ? 1 : -1;
+      }
+
+      const distToDoor = nextDoor.dist - (p2.dist + p2.height / 2);
+      const effectiveTrigger = nextDoor.hitCount > 0 ? 54 : nextDoor.aiTriggerDist;
+      if (p2.cooldown <= 0 && p2.stallTimer <= 0.1 && state.aiPauseTimer <= 0 && distToDoor > -12) {
+        // Case 1: Upcoming door is narrower than neutral body; AI squeezes (sometimes late)
+        if (nextDoor.gapWidth < NEUTRAL_WIDTH && distToDoor <= effectiveTrigger) {
+          squeeze = true;
+        } else if (nextDoor.gapWidth >= NEUTRAL_WIDTH && distToDoor > 240) {
+          // Case 2: Opportunistic jam on P1 when P2 has breathing room before its own door
+          let p1Next = null;
+          for (const d of state.p1Doors) {
+            if (!d.cleared && d.dist + DOOR_HALF_D >= p1.dist - p1.height / 2) {
+              p1Next = d;
+              break;
+            }
+          }
+          if (p1Next) {
+            const p1Dist = p1Next.dist - (p1.dist + p1.height / 2);
+            if (p1Dist > 12 && p1Dist < 72 && p1Next.gapWidth <= GAP_SNUG && nextDoor.aiAttackRoll < 0.3) {
+              squeeze = true;
+            }
+          }
+        }
+      }
+    } else {
+      // Drift toward lane center near finish
+      const diff = P2_CENTER - p2.x;
+      if (Math.abs(diff) > 6) steerDir = diff > 0 ? 1 : -1;
+    }
+
+    return { steerDir, squeeze };
+  }
+
+  function checkDoorCollisions(runner, doors, state, api) {
+    const rHalfW = runner.width / 2;
+    const rHalfH = runner.height / 2;
+    const rRadius = runnerCornerRadius(runner.width, runner.height);
+
+    for (const door of doors) {
+      if (door.cleared) continue;
+
+      // Mark cleared once runner's trailing edge passes the door frame
+      if (runner.dist - rHalfH > door.dist + DOOR_HALF_D) {
+        door.cleared = true;
+        continue;
+      }
+
+      // Broad-phase vertical overlap with door band
+      if (runner.dist + rHalfH <= door.dist - DOOR_HALF_D) break;
+
+      const gapLeft = door.gapCenter - door.gapWidth / 2;
+      const gapRight = door.gapCenter + door.gapWidth / 2;
+
+      const leftJambW = gapLeft - runner.laneLeft;
+      const leftJambX = runner.laneLeft + leftJambW / 2;
+      const rightJambW = runner.laneRight - gapRight;
+      const rightJambX = gapRight + rightJambW / 2;
+
+      const hitLeft = leftJambW > 0 && roundedRectsOverlap(
+        runner.x, runner.dist, runner.width, runner.height, rRadius,
+        leftJambX, door.dist, leftJambW, DOOR_THICKNESS, DOOR_RADIUS
+      );
+      const hitRight = rightJambW > 0 && roundedRectsOverlap(
+        runner.x, runner.dist, runner.width, runner.height, rRadius,
+        rightJambX, door.dist, rightJambW, DOOR_THICKNESS, DOOR_RADIUS
+      );
+
+      if (hitLeft || hitRight) {
+        // Rubbery jam!
+        runner.dist = Math.min(runner.dist, door.dist - DOOR_HALF_D - rHalfH) - BOUNCE_DIST;
+        runner.dist = Math.max(0, runner.dist);
+        runner.stallTimer = STALL_DURATION;
+        runner.rampTimer = RAMP_DURATION;
+        runner.speed = 0;
+        runner.hitFlash = 1;
+        runner.jams += 1;
+        door.hitAnim = 1;
+        door.hitCount += 1;
+
+        const impactX = hitLeft ? gapLeft : gapRight;
+        const impactScreenY = RUNNER_SCREEN_Y - (door.dist - runner.dist);
+        spawnSparks(state, impactX, RUNNER_SCREEN_Y - rHalfH * 0.6, '#ff9f43', 12, 1.0);
+        if (door.hitCount >= 3 && door.gapWidth < NEUTRAL_WIDTH + 6) {
+          door.gapWidth = NEUTRAL_WIDTH + 6;
+          addPopup(state, 'CRACKED!', door.gapCenter, impactScreenY - 26, '#ffd166');
+        } else {
+          addPopup(state, door.gapWidth < runner.width ? 'TOO WIDE!' : 'JAM!', runner.x, impactScreenY - 26, '#ff9f43');
+        }
+
+        playRubberyImpact();
+        api.hitstop(0.055);
+        api.shake(7, 0.18);
+        break;
+      }
+    }
+  }
+
+  function stepRunner(runner, steerDir, dt, doors, state, api) {
+    if (runner.cooldown > 0) runner.cooldown = Math.max(0, runner.cooldown - dt);
+    if (runner.hitFlash > 0) runner.hitFlash = Math.max(0, runner.hitFlash - dt * 3.6);
+    if (runner.squeezeAnim > 0) runner.squeezeAnim = Math.max(0, runner.squeezeAnim - dt * 5);
+
+    // Horizontal steering (clamped strictly to lane walls using exact runner width)
+    if (!state.winner && steerDir !== 0) {
+      const damp = runner.stallTimer > 0 ? 0.65 : 1;
+      runner.x += steerDir * STEER_SPEED * damp * dt;
+    }
+    const minX = runner.laneLeft + runner.width / 2 + 4;
+    const maxX = runner.laneRight - runner.width / 2 - 4;
+    runner.x = clamp(runner.x, minX, maxX);
+
+    // Forward advance / stall recovery
+    if (state.winner) {
+      // Smoothly coast down after race ends
+      runner.speed = Math.max(0, runner.speed - 280 * dt);
+      runner.dist += runner.speed * dt;
+      return;
+    }
+
+    if (runner.stallTimer > 0) {
+      runner.stallTimer = Math.max(0, runner.stallTimer - dt);
+      runner.speed = 0;
+    } else if (runner.rampTimer > 0) {
+      runner.rampTimer = Math.max(0, runner.rampTimer - dt);
+      const t = 1 - runner.rampTimer / RAMP_DURATION;
+      runner.speed = BASE_SPEED * (0.25 + 0.75 * t);
+    } else {
+      runner.speed = BASE_SPEED;
+    }
+
+    runner.dist += runner.speed * dt;
+
+    // Check doorway collisions
+    checkDoorCollisions(runner, doors, state, api);
+
+    // Check finish line
+    if (!runner.finished && runner.dist >= COURSE_LENGTH) {
+      runner.finished = true;
+      runner.finishTime = state.time;
+    }
+  }
+
+  function toggleTwoPlayer(state, api) {
+    state.twoPlayer = !state.twoPlayer;
+    persistedTwoPlayer = state.twoPlayer;
+    api.sound('click');
+    addPopup(
+      state,
+      state.twoPlayer ? '2P HUMAN MODE' : 'SOLO VS AI',
+      MEDIAN_X,
+      86,
+      '#dce7ff'
+    );
+  }
+
+  function roundRectPath(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.closePath();
+  }
+
+  function drawLane(ctx, state, runner, doors, laneLeft, laneRight, label) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(laneLeft, 0, LANE_WIDTH, H);
+    ctx.clip();
+
+    // Lane surface
+    ctx.fillStyle = '#141c2b';
+    ctx.fillRect(laneLeft, 0, LANE_WIDTH, H);
+
+    // Scrolling court grid lines
+    const gridSpacing = 90;
+    const scrollOffset = runner.dist % gridSpacing;
+    ctx.strokeStyle = '#1c273c';
+    ctx.lineWidth = 1.5;
+    for (let y = RUNNER_SCREEN_Y + scrollOffset; y >= -gridSpacing; y -= gridSpacing) {
+      ctx.beginPath();
+      ctx.moveTo(laneLeft, y);
+      ctx.lineTo(laneRight, y);
+      ctx.stroke();
+    }
+    for (let y = RUNNER_SCREEN_Y + scrollOffset + gridSpacing; y <= H + gridSpacing; y += gridSpacing) {
+      ctx.beginPath();
+      ctx.moveTo(laneLeft, y);
+      ctx.lineTo(laneRight, y);
+      ctx.stroke();
+    }
+
+    // Subtle vertical lane center guide
+    const laneCenter = (laneLeft + laneRight) / 2;
+    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+    ctx.setLineDash([8, 12]);
+    ctx.beginPath();
+    ctx.moveTo(laneCenter, 0);
+    ctx.lineTo(laneCenter, H);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Finish line checkered banner
+    const finishScreenY = RUNNER_SCREEN_Y - (COURSE_LENGTH - runner.dist);
+    if (finishScreenY > -40 && finishScreenY < H + 40) {
+      const sq = 19;
+      for (let row = 0; row < 2; row++) {
+        for (let col = 0; col * sq < LANE_WIDTH; col++) {
+          ctx.fillStyle = (row + col) % 2 === 0 ? '#eef4ff' : '#253147';
+          ctx.fillRect(laneLeft + col * sq, finishScreenY - sq + row * sq, Math.min(sq, laneRight - (laneLeft + col * sq)), sq);
+        }
+      }
+    }
+
+    // Subtle width alignment rails projecting ahead from exact runner edges
+    if (!state.winner) {
+      const grad = ctx.createLinearGradient(0, RUNNER_SCREEN_Y - runner.height / 2, 0, RUNNER_SCREEN_Y - 190);
+      grad.addColorStop(0, runner.id === 'p1' ? 'rgba(68,235,180,0.22)' : 'rgba(255,109,141,0.22)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 6]);
+      const lx = runner.x - runner.width / 2;
+      const rx = runner.x + runner.width / 2;
+      ctx.beginPath();
+      ctx.moveTo(lx, RUNNER_SCREEN_Y - runner.height / 2);
+      ctx.lineTo(lx, RUNNER_SCREEN_Y - 190);
+      ctx.moveTo(rx, RUNNER_SCREEN_Y - runner.height / 2);
+      ctx.lineTo(rx, RUNNER_SCREEN_Y - 190);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Paired/staggered rounded door frames
+    for (const door of doors) {
+      const screenY = RUNNER_SCREEN_Y - (door.dist - runner.dist);
+      if (screenY < -40 || screenY > H + 40) continue;
+
+      const gapLeft = door.gapCenter - door.gapWidth / 2;
+      const gapRight = door.gapCenter + door.gapWidth / 2;
+      const fits = runner.width <= door.gapWidth;
+
+      // Subtle door floor threshold shadow
+      ctx.fillStyle = fits ? 'rgba(84, 130, 214, 0.08)' : 'rgba(255, 135, 67, 0.12)';
+      ctx.fillRect(gapLeft, screenY - DOOR_HALF_D, door.gapWidth, DOOR_THICKNESS);
+
+      const postColor = door.hitAnim > 0
+        ? '#ff9f43'
+        : fits
+          ? '#394c6e'
+          : '#643442';
+      const bumperColor = door.hitAnim > 0
+        ? '#ffe0b5'
+        : fits
+          ? '#7ba2de'
+          : '#ff944d';
+
+      const wobble = door.hitAnim > 0 ? Math.sin(door.hitAnim * 34) * door.hitAnim * 2.5 : 0;
+      const yTop = screenY - DOOR_HALF_D + wobble;
+
+      // Left door jamb (exact outer edge at gapLeft)
+      const leftW = gapLeft - laneLeft;
+      if (leftW > 0) {
+        ctx.fillStyle = postColor;
+        roundRectPath(ctx, laneLeft - 6, yTop, leftW + 6, DOOR_THICKNESS, DOOR_RADIUS);
+        ctx.fill();
+        ctx.fillStyle = bumperColor;
+        roundRectPath(ctx, gapLeft - 8, yTop + 3, 8, DOOR_THICKNESS - 6, 4);
+        ctx.fill();
+      }
+
+      // Right door jamb (exact outer edge at gapRight)
+      const rightW = laneRight - gapRight;
+      if (rightW > 0) {
+        ctx.fillStyle = postColor;
+        roundRectPath(ctx, gapRight, yTop, rightW + 6, DOOR_THICKNESS, DOOR_RADIUS);
+        ctx.fill();
+        ctx.fillStyle = bumperColor;
+        roundRectPath(ctx, gapRight, yTop + 3, 8, DOOR_THICKNESS - 6, 4);
+        ctx.fill();
+      }
+
+      // Subtle threshold tick marks on tight doors when approaching
+      if (!door.cleared && !fits && screenY < RUNNER_SCREEN_Y) {
+        ctx.fillStyle = 'rgba(255, 159, 67, 0.78)';
+        ctx.font = '700 10px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(runner.id === 'p1' ? 'S' : (state.twoPlayer ? '↓' : 'TIGHT'), door.gapCenter, yTop - 6);
+      }
+    }
+
+    // Runner shadow
+    const rLeft = runner.x - runner.width / 2;
+    const rTop = RUNNER_SCREEN_Y - runner.height / 2;
+    const rRad = runnerCornerRadius(runner.width, runner.height);
+
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+    roundRectPath(ctx, rLeft + 2, rTop + 5, runner.width, runner.height, rRad);
+    ctx.fill();
+
+    // Runner elastic body (exact width & height matching collision!)
+    const bodyFill = runner.hitFlash > 0.35 ? '#fff1dc' : runner.color;
+    ctx.fillStyle = bodyFill;
+    roundRectPath(ctx, rLeft, rTop, runner.width, runner.height, rRad);
+    ctx.fill();
+
+    // Crisp rim highlight inside silhouette
+    ctx.strokeStyle = runner.accent;
+    ctx.lineWidth = 2.5;
+    roundRectPath(ctx, rLeft + 1.25, rTop + 1.25, runner.width - 2.5, runner.height - 2.5, Math.max(2, rRad - 1));
+    ctx.stroke();
+
+    // Inner specular sheen
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    roundRectPath(ctx, rLeft + 7, rTop + 5, Math.max(8, runner.width - 14), 7, 3.5);
+    ctx.fill();
+
+    // Expressive eyes (squint when squeezed, wide when swollen, dizzy on jam)
+    const eyeSpread = Math.min(16, runner.width * 0.22);
+    const eyeY = RUNNER_SCREEN_Y - 3;
+    const isSqueezed = runner.width < NEUTRAL_WIDTH - 8;
+    const isSwollen = runner.width > NEUTRAL_WIDTH + 8;
+
+    ctx.fillStyle = runner.darkColor;
+    if (runner.stallTimer > 0) {
+      // X eyes on jam
+      ctx.strokeStyle = runner.darkColor;
+      ctx.lineWidth = 2.5;
+      for (const side of [-1, 1]) {
+        const ex = runner.x + side * eyeSpread;
+        ctx.beginPath();
+        ctx.moveTo(ex - 4, eyeY - 4);
+        ctx.lineTo(ex + 4, eyeY + 4);
+        ctx.moveTo(ex + 4, eyeY - 4);
+        ctx.lineTo(ex - 4, eyeY + 4);
+        ctx.stroke();
+      }
+    } else {
+      const eyeW = isSwollen ? 6 : isSqueezed ? 4 : 5;
+      const eyeH = isSwollen ? 7.5 : isSqueezed ? 3.2 : 5.5;
+      for (const side of [-1, 1]) {
+        const ex = runner.x + side * eyeSpread;
+        ctx.beginPath();
+        ctx.ellipse(ex, eyeY, eyeW, eyeH, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Cooldown ring / readiness indicator tucked neatly under runner
+    const cdFrac = runner.cooldown / PULSE_COOLDOWN;
+    const barW = 40;
+    const barY = RUNNER_SCREEN_Y + runner.height / 2 + 10;
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.72)';
+    roundRectPath(ctx, runner.x - barW / 2, barY, barW, 5, 2.5);
+    ctx.fill();
+    ctx.fillStyle = cdFrac <= 0 ? runner.accent : 'rgba(155, 175, 210, 0.45)';
+    roundRectPath(ctx, runner.x - barW / 2, barY, barW * (1 - cdFrac), 5, 2.5);
+    ctx.fill();
+
+    // Early-round inline controls hint below runner
+    if (state.hintTimer > 0) {
+      const alpha = Math.min(1, state.hintTimer * 0.9);
+      ctx.fillStyle = `rgba(224, 234, 255, ${alpha * 0.85})`;
+      ctx.font = '600 13px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      const hint = runner.id === 'p1'
+        ? 'A / D steer  ·  S squeeze'
+        : state.twoPlayer
+          ? '← / → steer  ·  ↓ squeeze'
+          : 'AI Rival  ·  P for 2P';
+      ctx.fillText(hint, runner.x, barY + 24);
+    }
+
+    // Lane outer borders
+    ctx.strokeStyle = '#27354f';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(laneLeft + 1.5, -4, LANE_WIDTH - 3, H + 8);
+
+    // Subtle lane watermark label
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.font = '800 12px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(label, laneLeft + 12, H - 14);
+
+    ctx.restore();
+  }
+
+  function drawMedianAndElasticBands(ctx, state) {
+    // Center median track
+    ctx.fillStyle = '#0b1019';
+    ctx.fillRect(P1_RIGHT, 0, P2_LEFT - P1_RIGHT, H);
+
+    // Vertical progress ladder in center median
+    const trackTop = 86;
+    const trackBot = H - 36;
+    const trackH = trackBot - trackTop;
+
+    ctx.strokeStyle = '#1f2b42';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(MEDIAN_X, trackTop);
+    ctx.lineTo(MEDIAN_X, trackBot);
+    ctx.stroke();
+
+    // Quarter milestone ticks
+    ctx.fillStyle = '#2c3b58';
+    for (let i = 0; i <= 4; i++) {
+      const ty = trackBot - (trackH * i) / 4;
+      ctx.fillRect(MEDIAN_X - 8, ty - 1, 16, 2);
+    }
+
+    // Finish flag dot at top of track
+    ctx.fillStyle = '#eef4ff';
+    ctx.fillRect(MEDIAN_X - 10, trackTop - 6, 20, 4);
+
+    // Runner progress pips
+    const p1Frac = clamp(state.p1.dist / COURSE_LENGTH, 0, 1);
+    const p2Frac = clamp(state.p2.dist / COURSE_LENGTH, 0, 1);
+    const p1PipY = trackBot - p1Frac * trackH;
+    const p2PipY = trackBot - p2Frac * trackH;
+
+    ctx.fillStyle = '#44ebb4';
+    ctx.beginPath();
+    ctx.arc(MEDIAN_X - 8, p1PipY, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ff6d8d';
+    ctx.beginPath();
+    ctx.arc(MEDIAN_X + 8, p2PipY, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Persistent elastic tension band whenever width is currently offset between runners
+    if (Math.abs(state.transfer) > 1.5) {
+      const p1EdgeX = state.p1.x + state.p1.width / 2;
+      const p2EdgeX = state.p2.x - state.p2.width / 2;
+      const strength = Math.abs(state.transfer) / MAX_TRANSFER;
+      const giverColor = state.transfer > 0 ? 'rgba(68, 235, 180,' : 'rgba(255, 109, 141,';
+      const sag = Math.sin(state.time * 18) * 6 * strength;
+
+      ctx.save();
+      ctx.strokeStyle = `${giverColor} ${0.28 + strength * 0.45})`;
+      ctx.lineWidth = 2 + strength * 5;
+      ctx.beginPath();
+      ctx.moveTo(p1EdgeX, RUNNER_SCREEN_Y);
+      ctx.quadraticCurveTo(MEDIAN_X, RUNNER_SCREEN_Y + sag, p2EdgeX, RUNNER_SCREEN_Y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Traveling elastic band pulses when width moves between lanes
+    for (const band of state.bands) {
+      const t = clamp(band.progress / band.duration, 0, 1);
+      const startX = band.from === 'p1' ? state.p1.x : state.p2.x;
+      const endX = band.from === 'p1' ? state.p2.x : state.p1.x;
+      const pulseX = startX + (endX - startX) * t;
+      const arcY = RUNNER_SCREEN_Y - Math.sin(t * Math.PI) * 34;
+
+      // Stretched rubber band curve
+      ctx.save();
+      ctx.strokeStyle = band.color;
+      ctx.globalAlpha = (1 - t * 0.65) * 0.9;
+      ctx.lineWidth = 6 * (1 - t * 0.45);
+      ctx.beginPath();
+      ctx.moveTo(startX, RUNNER_SCREEN_Y);
+      ctx.quadraticCurveTo(MEDIAN_X, arcY, endX, RUNNER_SCREEN_Y);
+      ctx.stroke();
+
+      // Traveling rubber mass blob
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(pulseX, RUNNER_SCREEN_Y - Math.sin(t * Math.PI) * 17, 13 * (1 - t * 0.3), 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawHud(ctx, state) {
+    // Compact top header bar
+    ctx.fillStyle = 'rgba(10, 14, 23, 0.86)';
+    ctx.fillRect(0, 0, W, 52);
+    ctx.fillStyle = '#24314a';
+    ctx.fillRect(0, 51, W, 1.5);
+
+    // P1 width readout & bar
+    const p1W = Math.round(state.p1.width);
+    ctx.fillStyle = '#44ebb4';
+    ctx.font = '800 15px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`P1  ${p1W}px`, 22, 31);
+
+    // P1 width bar
+    ctx.fillStyle = '#1a2438';
+    roundRectPath(ctx, 118, 19, 130, 14, 7);
+    ctx.fill();
+    const p1Ratio = (state.p1.width - (NEUTRAL_WIDTH - MAX_TRANSFER)) / (MAX_TRANSFER * 2);
+    ctx.fillStyle = '#44ebb4';
+    roundRectPath(ctx, 120, 21, 20 + 106 * p1Ratio, 10, 5);
+    ctx.fill();
+
+    // P2 width readout & bar
+    const p2W = Math.round(state.p2.width);
+    ctx.fillStyle = '#ff6d8d';
+    ctx.font = '800 15px system-ui, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${p2W}px  ${state.twoPlayer ? 'P2' : 'AI'}`, W - 22, 31);
+
+    ctx.fillStyle = '#1a2438';
+    roundRectPath(ctx, W - 248, 19, 130, 14, 7);
+    ctx.fill();
+    const p2Ratio = (state.p2.width - (NEUTRAL_WIDTH - MAX_TRANSFER)) / (MAX_TRANSFER * 2);
+    const p2FillW = 20 + 106 * p2Ratio;
+    ctx.fillStyle = '#ff6d8d';
+    roundRectPath(ctx, W - 120 - p2FillW, 21, p2FillW, 10, 5);
+    ctx.fill();
+
+    // Center timer & mode pill
+    const raceTime = state.winner
+      ? (state.winner === 'p1' ? state.p1.finishTime : state.p2.finishTime)
+      : state.time;
+
+    ctx.fillStyle = '#eef4ff';
+    ctx.font = '700 16px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${raceTime.toFixed(1)}s`, MEDIAN_X, 24);
+
+    // Clickable mode pill [P]
+    ctx.fillStyle = '#1c2840';
+    roundRectPath(ctx, MEDIAN_X - 78, 30, 156, 17, 8);
+    ctx.fill();
+    ctx.fillStyle = '#9db4df';
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.fillText(state.twoPlayer ? '[P] 2P HUMANS  ·  [R] RESET' : '[P] SOLO VS AI  ·  [R] RESET', MEDIAN_X, 42);
+  }
+
+  function drawFinishOverlay(ctx, state) {
+    if (!state.winner) return;
+
+    const winRunner = state.winner === 'p1' ? state.p1 : state.p2;
+    const winLabel = state.winner === 'p1'
+      ? 'P1 WINS!'
+      : state.twoPlayer ? 'P2 WINS!' : 'AI RIVAL WINS!';
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 14, 24, 0.84)';
+    roundRectPath(ctx, MEDIAN_X - 185, 165, 370, 160, 16);
+    ctx.fill();
+    ctx.strokeStyle = winRunner.color;
+    ctx.lineWidth = 3;
+    roundRectPath(ctx, MEDIAN_X - 185, 165, 370, 160, 16);
+    ctx.stroke();
+
+    ctx.fillStyle = winRunner.color;
+    ctx.font = '900 34px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(winLabel, MEDIAN_X, 218);
+
+    ctx.fillStyle = '#dce7ff';
+    ctx.font = '700 17px system-ui, sans-serif';
+    ctx.fillText(`Time: ${winRunner.finishTime.toFixed(2)}s`, MEDIAN_X, 252);
+
+    ctx.fillStyle = '#9db4df';
+    ctx.font = '600 14px system-ui, sans-serif';
+    ctx.fillText('Press R to race again  ·  P to toggle 2P', MEDIAN_X, 294);
+    ctx.restore();
+  }
+
+  createGame({
+    canvas: document.querySelector('canvas'),
+    width: W,
+    height: H,
+    start() {
+      return createInitialState();
+    },
+    update(state, dt, api) {
+      // Mode toggle with P key or clicking the center mode pill
+      const clickedModePill = api.pointer.pressed &&
+        api.pointer.x >= MEDIAN_X - 88 && api.pointer.x <= MEDIAN_X + 88 &&
+        api.pointer.y >= 26 && api.pointer.y <= 50;
+
+      if (api.pressed('KeyP') || clickedModePill) {
+        toggleTwoPlayer(state, api);
+      }
+
+      if (!state.winner) {
+        state.time += dt;
+      }
+
+      if (state.hintTimer > 0) {
+        state.hintTimer = Math.max(0, state.hintTimer - dt);
+      }
+      if (state.aiPauseTimer > 0) {
+        state.aiPauseTimer = Math.max(0, state.aiPauseTimer - dt);
+      }
+
+      // Resolve pending simultaneous pulse window
+      if (state.pendingPulse) {
+        state.pendingPulse.timer -= dt;
+        if (state.pendingPulse.timer <= 0) {
+          state.pendingPulse = null;
+        }
+      }
+
+      // Ease width transfer back toward 0
+      if (Math.abs(state.transfer) > 0.01) {
+        state.transfer *= Math.exp(-TRANSFER_DECAY * dt);
+        if (Math.abs(state.transfer) < 0.2) state.transfer = 0;
+        applyWidthFromTransfer(state);
+      }
+
+      // Update door hit animations
+      for (const d of state.p1Doors) {
+        if (d.hitAnim > 0) d.hitAnim = Math.max(0, d.hitAnim - dt * 3.2);
+      }
+      for (const d of state.p2Doors) {
+        if (d.hitAnim > 0) d.hitAnim = Math.max(0, d.hitAnim - dt * 3.2);
+      }
+
+      // Update traveling elastic bands
+      for (let i = state.bands.length - 1; i >= 0; i--) {
+        state.bands[i].progress += dt;
+        if (state.bands[i].progress >= state.bands[i].duration) {
+          state.bands.splice(i, 1);
+        }
+      }
+
+      // Update sparks & popups
+      for (let i = state.sparks.length - 1; i >= 0; i--) {
+        const s = state.sparks[i];
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.vx *= 0.92;
+        s.vy *= 0.92;
+        s.life -= dt;
+        if (s.life <= 0) state.sparks.splice(i, 1);
+      }
+      for (let i = state.popups.length - 1; i >= 0; i--) {
+        const p = state.popups[i];
+        p.y -= 26 * dt;
+        p.life -= dt;
+        if (p.life <= 0) state.popups.splice(i, 1);
+      }
+
+      // Read P1 inputs
+      let p1Steer = 0;
+      if (api.down('KeyA')) p1Steer -= 1;
+      if (api.down('KeyD')) p1Steer += 1;
+      if (p1Steer !== 0) state.hasSteeredP1 = true;
+
+      const p1PulseTap = api.pressed('KeyS');
+      if (p1PulseTap) state.hasSqueezedP1 = true;
+
+      // Read P2 inputs (human or solo-assist AI)
+      let p2Steer = 0;
+      let p2PulseTap = false;
+      if (state.twoPlayer) {
+        if (api.down('ArrowLeft')) p2Steer -= 1;
+        if (api.down('ArrowRight')) p2Steer += 1;
+        p2PulseTap = api.pressed('ArrowDown');
+      } else {
+        const ai = updateAiP2(state);
+        p2Steer = ai.steerDir;
+        p2PulseTap = ai.squeeze;
+      }
+
+      // Handle squeeze pulses (simultaneous same-frame pulses cancel immediately)
+      if (p1PulseTap && p2PulseTap && state.p1.cooldown <= 0 && state.p2.cooldown <= 0 && !state.winner) {
+        state.p1.cooldown = PULSE_COOLDOWN;
+        state.p2.cooldown = PULSE_COOLDOWN;
+        state.p1.squeezeAnim = 1;
+        state.p2.squeezeAnim = 1;
+        playClashCancel();
+        api.hitstop(0.04);
+        api.shake(4, 0.12);
+        state.aiPauseTimer = 0.22;
+        spawnSparks(state, MEDIAN_X, RUNNER_SCREEN_Y, '#ffd166', 14, 1.1);
+        addPopup(state, 'CLASH!', MEDIAN_X, RUNNER_SCREEN_Y - 24, '#ffd166');
+      } else {
+        if (p1PulseTap) triggerSqueeze(state, 'p1', api);
+        if (p2PulseTap) triggerSqueeze(state, 'p2', api);
+      }
+
+      // Advance both runners
+      stepRunner(state.p1, p1Steer, dt, state.p1Doors, state, api);
+      stepRunner(state.p2, p2Steer, dt, state.p2Doors, state, api);
+
+      // Determine winner (first across wins!)
+      if (!state.winner) {
+        if (state.p1.finished && state.p2.finished) {
+          state.winner = state.p1.dist >= state.p2.dist ? 'p1' : 'p2';
+        } else if (state.p1.finished) {
+          state.winner = 'p1';
+        } else if (state.p2.finished) {
+          state.winner = 'p2';
+        }
+        if (state.winner) {
+          api.sound('score');
+          const winX = state.winner === 'p1' ? state.p1.x : state.p2.x;
+          const winCol = state.winner === 'p1' ? '#44ebb4' : '#ff6d8d';
+          spawnSparks(state, winX, RUNNER_SCREEN_Y, winCol, 22, 1.35);
+        }
+      }
+    },
+    draw(state, ctx) {
+      ctx.fillStyle = '#0c111b';
+      ctx.fillRect(0, 0, W, H);
+
+      drawLane(ctx, state, state.p1, state.p1Doors, P1_LEFT, P1_RIGHT, 'PLAYER 1');
+      drawLane(ctx, state, state.p2, state.p2Doors, P2_LEFT, P2_RIGHT, state.twoPlayer ? 'PLAYER 2' : 'RIVAL AI');
+
+      drawMedianAndElasticBands(ctx, state);
+
+      // Sparks
+      for (const s of state.sparks) {
+        ctx.save();
+        ctx.globalAlpha = clamp(s.life / s.maxLife, 0, 1);
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Popups
+      for (const p of state.popups) {
+        ctx.save();
+        ctx.globalAlpha = clamp(p.life / p.maxLife, 0, 1);
+        ctx.fillStyle = p.color;
+        ctx.font = '800 14px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(p.text, p.x, p.y);
+        ctx.restore();
+      }
+
+      drawHud(ctx, state);
+      drawFinishOverlay(ctx, state);
+    },
+  });
+</script>
+</html>

@@ -1,0 +1,2325 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waxfall · 2D Physics Adventure</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #0b0c12;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    color: #f4e6c8;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #stage {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at 50% 35%, #191a26 0%, #0b0c12 80%);
+  }
+  canvas {
+    display: block;
+    max-width: 100vw;
+    max-height: 100vh;
+    width: auto;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    box-shadow: 0 22px 60px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(244, 181, 63, 0.16);
+    cursor: crosshair;
+    background: #12131c;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="game" width="1280" height="720" aria-label="Waxfall 2D Physics Adventure"></canvas>
+</div>
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+
+  // Logical dimensions
+  const LOGICAL_W = 1280;
+  const LOGICAL_H = 720;
+  const HUD_H = 48;
+  const TILE = 32;
+  const COLS = 40; // 40 * 32 = 1280
+  const ROWS = 21; // 21 * 32 = 672 (+ 48 HUD = 720)
+
+  // Physics constants calibrated for exact route guarantees
+  const GRAVITY = 1450;
+  const MOVE_SPEED = 148;
+  const JUMP_VEL = -390; // maxH = 52.4px (1.64 tiles -> clears 1 tile, blocks 2 tiles)
+  const COYOTE_MAX = 0.085;
+  const JUMP_BUF_MAX = 0.11;
+  const PLAYER_W = 18;
+  const PLAYER_H = 22;
+
+  const MELT_TIME = 0.40;
+  const COOL_TIME = 0.45;
+  const FALL_SPEED = 390; // px/s for player-melted chunks
+  const BEAM_RANGE = 540;
+
+  // Tile types
+  const T_EMPTY = 0;
+  const T_STONE = 1;
+  const T_SUMP = 2; // glowing uncooled molten sump
+
+  // ---------------------------------------------------------------------------
+  // Procedural Web Audio Engine
+  // ---------------------------------------------------------------------------
+  class SoundEngine {
+    constructor() {
+      this.ctx = null;
+      this.muted = false;
+      this.heatGain = null;
+      this.heatOsc = null;
+      this.heatFilter = null;
+      this.noiseBuf = null;
+    }
+
+    unlock() {
+      if (this.muted) return;
+      try {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          this.ctx = new AudioCtx();
+          this.master = this.ctx.createGain();
+          this.master.gain.value = 0.32;
+          this.master.connect(this.ctx.destination);
+          this.noiseBuf = this._createNoiseBuffer();
+        }
+        if (this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+      } catch (_) {}
+    }
+
+    toggleMute() {
+      this.muted = !this.muted;
+      if (this.master && this.ctx) {
+        this.master.gain.setTargetAtTime(this.muted ? 0 : 0.32, this.ctx.currentTime, 0.03);
+      }
+      if (this.muted) this.setHeatIntensity(0);
+    }
+
+    _createNoiseBuffer() {
+      const len = this.ctx.sampleRate * 1.2;
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.08 * white) / 1.08;
+        data[i] = last * 2.8;
+      }
+      return buf;
+    }
+
+    setHeatIntensity(level) {
+      if (!this.ctx || this.muted || this.ctx.state !== 'running') {
+        if (this.heatGain && this.ctx) {
+          this.heatGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.03);
+        }
+        return;
+      }
+      if (!this.heatGain) {
+        const osc = this.ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.value = 140;
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuf;
+        src.loop = true;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = 1200;
+        filter.Q.value = 1.6;
+        const gain = this.ctx.createGain();
+        gain.gain.value = 0;
+        osc.connect(gain);
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.master);
+        osc.start();
+        src.start();
+        this.heatOsc = osc;
+        this.heatFilter = filter;
+        this.heatGain = gain;
+      }
+      const now = this.ctx.currentTime;
+      const targetGain = level > 0 ? 0.07 + level * 0.09 : 0;
+      this.heatGain.gain.setTargetAtTime(targetGain, now, 0.03);
+      this.heatOsc.frequency.setTargetAtTime(140 + level * 150, now, 0.04);
+      this.heatFilter.frequency.setTargetAtTime(900 + level * 1600, now, 0.04);
+    }
+
+    playTone(freq, dur, type = 'sine', vol = 0.2, slideTo = null) {
+      if (!this.ctx || this.muted || this.ctx.state !== 'running') return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, now + dur);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(vol, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(gain);
+      gain.connect(this.master);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+
+    playNoise(dur, filterFreq, q, vol) {
+      if (!this.ctx || this.muted || this.ctx.state !== 'running' || !this.noiseBuf) return;
+      const now = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(filterFreq, now);
+      filter.Q.value = q;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(vol, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.master);
+      src.start(now);
+      src.stop(now + dur + 0.02);
+    }
+
+    jump() {
+      this.playTone(210, 0.14, 'triangle', 0.16, 410);
+    }
+    land(heavy = false) {
+      this.playNoise(heavy ? 0.12 : 0.07, heavy ? 420 : 580, 1.2, heavy ? 0.18 : 0.09);
+    }
+    step(onWax) {
+      this.playTone(onWax ? 130 : 175, 0.045, 'sine', 0.055, onWax ? 95 : 120);
+    }
+    pop() {
+      this.playTone(320, 0.11, 'sine', 0.22, 160);
+      this.playNoise(0.08, 900, 1.5, 0.12);
+    }
+    splash() {
+      this.playNoise(0.18, 650, 2.2, 0.24);
+      this.playTone(185, 0.16, 'triangle', 0.14, 98);
+    }
+    harden(countHint = 0) {
+      const notes = [440, 523.25, 587.33, 659.25, 783.99];
+      const f = notes[countHint % notes.length];
+      this.playTone(f, 0.34, 'sine', 0.16);
+      this.playTone(f * 1.5, 0.26, 'triangle', 0.07);
+    }
+    checkpoint() {
+      [440, 554.37, 659.25, 880].forEach((f, idx) => {
+        setTimeout(() => this.playTone(f, 0.45, 'triangle', 0.16), idx * 70);
+      });
+    }
+    victory() {
+      [392, 493.88, 587.33, 783.99, 987.77].forEach((f, idx) => {
+        setTimeout(() => this.playTone(f, 0.75, 'sine', 0.18), idx * 95);
+      });
+    }
+    trap() {
+      this.playTone(170, 0.28, 'sawtooth', 0.12, 85);
+      this.playNoise(0.25, 480, 3.0, 0.18);
+    }
+    reset() {
+      this.playTone(300, 0.18, 'triangle', 0.14, 190);
+    }
+  }
+
+  const audio = new SoundEngine();
+
+  // ---------------------------------------------------------------------------
+  // Room Builders & Exact Level Geometry
+  // ---------------------------------------------------------------------------
+  function makeEmptyGrid() {
+    const g = [];
+    for (let r = 0; r < ROWS; r++) {
+      g.push(new Uint8Array(COLS));
+    }
+    return g;
+  }
+
+  function fillRect(g, c0, r0, c1, r1, val) {
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        if (r >= 0 && r < ROWS && c >= 0 && c < COLS) g[r][c] = val;
+      }
+    }
+  }
+
+  function buildRoom1() {
+    const g = makeEmptyGrid();
+    // Outer shell
+    fillRect(g, 0, 0, COLS - 1, 2, T_STONE);   // ceiling
+    fillRect(g, 0, 0, 0, ROWS - 1, T_STONE);   // left wall
+    fillRect(g, 0, 18, COLS - 1, ROWS - 1, T_STONE); // bottom bedrock
+
+    // Overhead Starter Arch (opening 5-second capture!)
+    g[4][5] = T_STONE;
+    g[4][6] = T_STONE;
+    // (7, 4) holds unit_entry at start!
+    g[4][8] = T_STONE;
+    g[4][9] = T_STONE;
+
+    // Entry Terrace & Entry Staircase
+    fillRect(g, 1, 14, 5, 17, T_STONE);
+    fillRect(g, 6, 13, 7, 17, T_STONE); // (7, 12) is the missing entry step filled at 0-3s!
+
+    // Mid-Plaza West + Return Stairwell (open sky above c=11, 12!)
+    fillRect(g, 8, 11, 10, 17, T_STONE);
+    fillRect(g, 11, 12, 11, 17, T_STONE);
+    fillRect(g, 12, 13, 12, 17, T_STONE);
+
+    // Mid-Plaza East (1-tile bridge slab at r=11, stairwell steps below!)
+    fillRect(g, 13, 11, 16, 11, T_STONE);
+    fillRect(g, 13, 14, 13, 17, T_STONE);
+    fillRect(g, 14, 15, 14, 17, T_STONE);
+    fillRect(g, 15, 16, 15, 17, T_STONE);
+
+    // Atrium Floor
+    fillRect(g, 16, 17, 19, 17, T_STONE);
+
+    // Narrow Landing brackets (under c=18, 19; open beneath at r=12..16!)
+    fillRect(g, 18, 11, 18, 12, T_STONE);
+    fillRect(g, 19, 10, 19, 11, T_STONE);
+
+    // Molten Amber Sump & Lower Mold base (c=20..22)
+    g[17][20] = T_SUMP;
+    g[17][21] = T_SUMP;
+    fillRect(g, 22, 16, 22, 17, T_STONE);
+
+    // Right Wall & Dual Exits (High Shortcut at r=7, Lower Tunnel at r=14)
+    fillRect(g, 24, 3, COLS - 1, 4, T_STONE); // High corridor ceiling
+    // High corridor open at r=5, 6
+    fillRect(g, 24, 7, COLS - 1, 11, T_STONE); // Stone divider between High (r=7) and Low (r=14)
+    // (23, 11) stays open for the bronze gutter channeling (23, 8) -> (22, 15)
+    // Low tunnel open at r=12, 13 (2 tiles tall = 64px!)
+    fillRect(g, 23, 14, COLS - 1, 17, T_STONE); // Low tunnel floor (r=14)
+
+    // Conserved Wax Units in Room 1 (Total = 7: 1 entry + 6 bridge)
+    const waxUnits = [
+      { id: 'r1_entry', c: 7, r: 4, state: 'solid', group: 'entry', perm: false, melt: 0, cool: 0, autoMeltDelay: 0.12 },
+      { id: 'r1_b0', c: 18, r: 8, state: 'solid', group: 'bridge', perm: false, melt: 0, cool: 0 },
+      { id: 'r1_b1', c: 19, r: 8, state: 'solid', group: 'bridge', perm: false, melt: 0, cool: 0 },
+      { id: 'r1_b2', c: 20, r: 8, state: 'solid', group: 'bridge', perm: false, melt: 0, cool: 0 },
+      { id: 'r1_b3', c: 21, r: 8, state: 'solid', group: 'bridge', perm: false, melt: 0, cool: 0 },
+      { id: 'r1_b4', c: 22, r: 8, state: 'solid', group: 'bridge', perm: false, melt: 0, cool: 0 },
+      { id: 'r1_b5', c: 23, r: 8, state: 'solid', group: 'bridge', perm: false, melt: 0, cool: 0 },
+    ];
+
+    // Bronze wall-mounted molten wax gutters (non-solid to player, redirect falling wax laterally)
+    const gutters = [
+      { c: 22, r: 10, dir: -1, label: 'Chute' },
+      { c: 23, r: 11, dir: -1, label: 'Chute' },
+    ];
+
+    // Receiving well target outlines (blueprint visualization)
+    const moldSlots = [
+      { c: 7, r: 12, well: 'entry' },
+      { c: 18, r: 10, well: 'narrow' },
+      { c: 19, r: 9, well: 'narrow' },
+      { c: 20, r: 17, well: 'stairs' },
+      { c: 21, r: 17, well: 'stairs' },
+      { c: 21, r: 16, well: 'stairs' },
+      { c: 22, r: 15, well: 'stairs' },
+    ];
+
+    return {
+      id: 1,
+      name: 'ROOM I · SUNKEN CAUSEWAY',
+      grid: g,
+      waxUnits,
+      gutters,
+      moldSlots,
+      initialTotalWax: 7,
+      sconces: [
+        { c: 7.5, r: 3.3, main: true },
+        { c: 3.5, r: 11.2 },
+        { c: 12.5, r: 9.2 },
+        { c: 20.5, r: 6.2 },
+        { c: 20.5, r: 13.5 },
+        { c: 31.5, r: 5.5 },
+        { c: 31.5, r: 12.2 },
+      ],
+      plaques: [
+        { x: 18.5 * TILE, y: 13.7 * TILE, title: 'NARROW LANDING · 2', sub: 'Keeps High Bridge' },
+        { x: 21.2 * TILE, y: 18.7 * TILE, title: 'SAFE STAIRS · 4', sub: 'Breaks High Bridge' },
+      ],
+    };
+  }
+
+  function buildRoom2() {
+    const g = makeEmptyGrid();
+    // Outer shell
+    fillRect(g, 0, 0, COLS - 1, 2, T_STONE);   // ceiling
+    fillRect(g, COLS - 1, 0, COLS - 1, ROWS - 1, T_STONE); // right wall
+    fillRect(g, 0, 18, COLS - 1, ROWS - 1, T_STONE); // bottom bedrock
+
+    // Left Entrances (High Arch r=5,6 on floor r=7; Low Arch r=12,13 on floor r=14)
+    fillRect(g, 0, 3, 4, 4, T_STONE);
+    fillRect(g, 0, 7, 4, 11, T_STONE);
+    fillRect(g, 5, 8, 8, 9, T_STONE);    // High Balcony step r=8
+    fillRect(g, 9, 9, 13, 9, T_STONE);   // High Balcony r=9 (open beneath at r=10..13!)
+    fillRect(g, 0, 14, 13, 17, T_STONE); // Low Corridor r=14
+
+    // 4-Tile Molten Amber Sump at r=14 separating Low Arch from Return Steps (c=14..17)
+    fillRect(g, 14, 14, 17, 14, T_SUMP);
+    fillRect(g, 14, 15, 17, 17, T_STONE);
+
+    // Return Steps at c=18 (r=13) and c=19 (r=12 -> supports Return Step at r=11, 10)
+    fillRect(g, 18, 13, 18, 17, T_STONE);
+    fillRect(g, 19, 12, 19, 17, T_STONE);
+
+    // Checkpoint Dais & Vaulted Altar Chamber (c=20..38, floor r=11)
+    fillRect(g, 20, 11, COLS - 2, 17, T_STONE);
+
+    // Conserved Wax Units in Room 2 (Total = 6 units in Overhead Span c=14..19, r=9)
+    const waxUnits = [
+      { id: 'r2_s0', c: 14, r: 9, state: 'solid', group: 'span', perm: false, melt: 0, cool: 0 },
+      { id: 'r2_s1', c: 15, r: 9, state: 'solid', group: 'span', perm: false, melt: 0, cool: 0 },
+      { id: 'r2_s2', c: 16, r: 9, state: 'solid', group: 'span', perm: false, melt: 0, cool: 0 },
+      { id: 'r2_s3', c: 17, r: 9, state: 'solid', group: 'span', perm: false, melt: 0, cool: 0 },
+      { id: 'r2_s4', c: 18, r: 9, state: 'solid', group: 'span', perm: false, melt: 0, cool: 0 },
+      { id: 'r2_s5', c: 19, r: 9, state: 'solid', group: 'span', perm: false, melt: 0, cool: 0 },
+    ];
+
+    const gutters = [
+      { c: 17, r: 11, dir: -1, label: 'Chute' },
+      { c: 18, r: 10, dir: +1, label: 'Chute' },
+    ];
+
+    const moldSlots = [
+      { c: 14, r: 14, well: 'low' },
+      { c: 15, r: 14, well: 'low' },
+      { c: 16, r: 14, well: 'low' },
+      { c: 16, r: 13, well: 'low' },
+      { c: 19, r: 11, well: 'high' },
+      { c: 19, r: 10, well: 'high' },
+    ];
+
+    return {
+      id: 2,
+      name: 'ROOM II · ECHO GALLERY',
+      grid: g,
+      waxUnits,
+      gutters,
+      moldSlots,
+      initialTotalWax: 6,
+      sconces: [
+        { c: 3.5, r: 5.5 },
+        { c: 3.5, r: 12.4 },
+        { c: 11.5, r: 6.2 },
+        { c: 16.5, r: 5.2 },
+        { c: 26.5, r: 8.2, main: true },
+        { c: 32.5, r: 8.2 },
+      ],
+      plaques: [
+        { x: 15.5 * TILE, y: 16.0 * TILE, title: 'LOWER BRIDGE · 4', sub: 'Links to Low Return' },
+        { x: 19.5 * TILE, y: 16.0 * TILE, title: 'HIGH STEP · 2', sub: 'Climbs to High Return' },
+      ],
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Deterministic Grid Settling & Drop Path Solver
+  // ---------------------------------------------------------------------------
+  function getWaxAt(room, c, r, excludeId = null) {
+    for (const u of room.waxUnits) {
+      if (u.id === excludeId) continue;
+      if (u.state === 'falling') continue;
+      if (u.c === c && u.r === r) return u;
+    }
+    return null;
+  }
+
+  function isCellOccupiedForSettle(room, c, r, excludeId = null) {
+    if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return true;
+    if (room.grid[r][c] === T_STONE) return true;
+    for (const u of room.waxUnits) {
+      if (u.id === excludeId) continue;
+      if (u.state === 'falling') {
+        // Reserve falling destination so rapid back-to-back melts stack cleanly!
+        if (u.destC === c && u.destR === r) return true;
+      } else {
+        if (u.c === c && u.r === r) return true;
+      }
+    }
+    return false;
+  }
+
+  function traceDropPath(room, startC, startR, unitId = null) {
+    let c = startC;
+    let r = startR;
+    const waypoints = [{ c, r }];
+    const visited = new Set();
+
+    for (let step = 0; step < 60; step++) {
+      const key = `${c},${r}`;
+      if (visited.has(key)) break;
+      visited.add(key);
+
+      // Check if current cell has a bronze gutter redirecting laterally
+      const gutter = room.gutters.find(gt => gt.c === c && gt.r === r);
+      if (gutter) {
+        const nextC = c + gutter.dir;
+        if (!isCellOccupiedForSettle(room, nextC, r, unitId)) {
+          c = nextC;
+          waypoints.push({ c, r });
+          continue;
+        }
+      }
+
+      // Otherwise drop 1 cell down if open
+      const nextR = r + 1;
+      if (!isCellOccupiedForSettle(room, c, nextR, unitId)) {
+        r = nextR;
+        waypoints.push({ c, r });
+      } else {
+        break;
+      }
+    }
+
+    return { destC: c, destR: r, waypoints };
+  }
+
+  function getRoom2SealedArch() {
+    if (!game) return null;
+    if (game.routeTaken === 'high') return 'low';
+    if (game.routeTaken === 'low') return 'high';
+    const r1Stats = countWaxStats(game.rooms[1]);
+    return r1Stats.source >= 4 ? 'low' : 'high';
+  }
+
+  function isCellSolidForPlayer(room, c, r) {
+    if (c < 0 || c >= COLS) return false; // room boundaries handled by transition logic
+    if (r < 0 || r >= ROWS) return true;
+    if (room.grid[r][c] === T_STONE) return true;
+    if (room.id === 2 && c === 4) {
+      const sealed = getRoom2SealedArch();
+      if (sealed === 'high' && (r === 5 || r === 6)) return true;
+      if (sealed === 'low' && (r === 12 || r === 13)) return true;
+    }
+    for (const u of room.waxUnits) {
+      // Solid and cooling units act as walkable terrain; only mid-air falling units don't block
+      if ((u.state === 'solid' || u.state === 'melting' || u.state === 'cooling') && u.c === c && u.r === r) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function getCellSurfaceType(room, c, r) {
+    if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return 'stone';
+    for (const u of room.waxUnits) {
+      if ((u.state === 'solid' || u.state === 'cooling') && u.c === c && u.r === r) return 'wax';
+    }
+    return 'stone';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Game State & Lifecycle
+  // ---------------------------------------------------------------------------
+  let game = null;
+
+  function createInitialGameState() {
+    const r1 = buildRoom1();
+    const r2 = buildRoom2();
+    return {
+      rooms: { 1: r1, 2: r2 },
+      currentRoomId: 1,
+      time: 0,
+      hitstop: 0,
+      shakeTime: 0,
+      shakeAmp: 0,
+      checkpointLit: false,
+      routeTaken: null, // 'high' | 'low' determined upon first entering Room 2
+      victory: false,
+      victoryRoute: null,
+      victoryTime: 0,
+      trapped: false,
+      trapReason: '',
+      trapTimer: 0,
+      particles: [],
+      splashes: [],
+      bannerFlash: { text: 'ROOM I · SUNKEN CAUSEWAY', timer: 2.2 },
+      player: {
+        x: 3.0 * TILE,
+        y: 14 * TILE - PLAYER_H, // standing on r=14
+        vx: 0,
+        vy: 0,
+        facing: 1,
+        onGround: true,
+        groundSurface: 'stone',
+        coyote: 0,
+        jumpBuffer: 0,
+        walkCycle: 0,
+        stepAccum: 0,
+        squashX: 1,
+        squashY: 1,
+        aimAngle: -0.2,
+        scarf: Array.from({ length: 5 }, (_, i) => ({ x: 3.0 * TILE - i * 4, y: 14 * TILE - PLAYER_H + 6 })),
+      },
+      // Input state
+      keys: new Set(),
+      pressed: new Set(),
+      mouse: { x: 600, y: 280, down: false, inside: true },
+      keyboardAim: false,
+      hoverTarget: null,
+      hoverPreview: null,
+      hoverBlocked: false,
+      activeMeltId: null,
+    };
+  }
+
+  function resetCurrentRoom() {
+    audio.reset();
+    audio.setHeatIntensity(0);
+    const id = game.currentRoomId;
+    if (id === 1) {
+      // Full Room 1 reset (also clears Room 2 since Room 2 inherits Room 1)
+      const prevMute = audio.muted;
+      game = createInitialGameState();
+      audio.muted = prevMute;
+      game.bannerFlash = { text: 'ROOM I RESET · WAX RESTORED', timer: 1.8 };
+    } else {
+      // Reset Room 2 ONLY, preserving Room 1's state & inherited route!
+      game.rooms[2] = buildRoom2();
+      game.trapped = false;
+      game.trapReason = '';
+      game.trapTimer = 0;
+      game.checkpointLit = false;
+      game.victory = false;
+      game.particles = [];
+      game.splashes = [];
+      game.activeMeltId = null;
+
+      const entryFloorRow = game.routeTaken === 'high' ? 7 : 14;
+      const p = game.player;
+      p.x = 1.6 * TILE;
+      p.y = entryFloorRow * TILE - PLAYER_H;
+      p.vx = 0;
+      p.vy = 0;
+      p.onGround = true;
+      p.facing = 1;
+      p.coyote = 0;
+      p.jumpBuffer = 0;
+      p.scarf.forEach((n, i) => { n.x = p.x - i * 4; n.y = p.y + 6; });
+      game.bannerFlash = {
+        text: `ROOM II RESET · ${game.routeTaken === 'high' ? 'HIGH ARCH' : 'LOW ARCH'}`,
+        timer: 1.8,
+      };
+    }
+  }
+
+  function resetFullRun() {
+    audio.reset();
+    audio.setHeatIntensity(0);
+    game = createInitialGameState();
+    game.bannerFlash = { text: 'NEW RUN · BOTH ROUTES READY', timer: 1.8 };
+  }
+
+  game = createInitialGameState();
+
+  // ---------------------------------------------------------------------------
+  // Input Handlers
+  // ---------------------------------------------------------------------------
+  window.addEventListener('keydown', (e) => {
+    audio.unlock();
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+      e.preventDefault();
+    }
+    if (!game.keys.has(e.code)) {
+      game.pressed.add(e.code);
+    }
+    game.keys.add(e.code);
+
+    if (e.code === 'KeyR') {
+      if (e.shiftKey) resetFullRun();
+      else resetCurrentRoom();
+    } else if (e.code === 'KeyM') {
+      audio.toggleMute();
+    } else if (e.code === 'Enter' && game.victory && !e.repeat) {
+      resetFullRun();
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    game.keys.delete(e.code);
+    // Variable jump cut
+    if ((e.code === 'KeyW' || e.code === 'Space' || e.code === 'ArrowUp') && game.player.vy < -140) {
+      game.player.vy *= 0.56;
+    }
+  });
+
+  window.addEventListener('blur', () => {
+    game.keys.clear();
+    game.pressed.clear();
+    game.mouse.down = false;
+    audio.setHeatIntensity(0);
+  });
+
+  function updateMouseCoords(e) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = LOGICAL_W / rect.width;
+    const scaleY = LOGICAL_H / rect.height;
+    game.mouse.x = (e.clientX - rect.left) * scaleX;
+    game.mouse.y = (e.clientY - rect.top) * scaleY;
+    game.mouse.inside = (
+      e.clientX >= rect.left && e.clientX <= rect.right &&
+      e.clientY >= rect.top && e.clientY <= rect.bottom
+    );
+  }
+
+  canvas.addEventListener('pointermove', (e) => {
+    game.keyboardAim = false;
+    updateMouseCoords(e);
+  });
+
+  canvas.addEventListener('pointerdown', (e) => {
+    audio.unlock();
+    updateMouseCoords(e);
+
+    // Check clickable HUD buttons
+    if (game.mouse.y < HUD_H) {
+      if (game.mouse.x >= 980 && game.mouse.x <= 1110) {
+        resetCurrentRoom();
+        return;
+      }
+      if (game.mouse.x >= 1118 && game.mouse.x <= 1226) {
+        resetFullRun();
+        return;
+      }
+      if (game.mouse.x >= 1234 && game.mouse.x <= 1270) {
+        audio.toggleMute();
+        return;
+      }
+    }
+
+    // Check clickable victory buttons
+    if (game.victory) {
+      const bx = LOGICAL_W / 2;
+      const by = HUD_H + 161;
+      if (Math.abs(game.mouse.x - bx) < 120 && Math.abs(game.mouse.y - by) < 20) {
+        resetFullRun();
+        return;
+      }
+    }
+
+    if (e.button === 0) {
+      game.mouse.down = true;
+    }
+  });
+
+  window.addEventListener('pointerup', (e) => {
+    if (e.button === 0) {
+      game.mouse.down = false;
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Particle Helpers
+  // ---------------------------------------------------------------------------
+  function spawnParticles(x, y, count, color, speedMin, speedMax, grav = 300, life = 0.45, size = 3) {
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = speedMin + Math.random() * (speedMax - speedMin);
+      game.particles.push({
+        x, y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 35,
+        color,
+        grav,
+        life,
+        maxLife: life,
+        size: size * (0.6 + Math.random() * 0.7),
+      });
+    }
+  }
+
+  function spawnSplashRing(cx, cy, color) {
+    game.splashes.push({ x: cx, y: cy, r: 4, maxR: 34, life: 0.42, maxLife: 0.42, color });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Line-of-Sight & Wax Aiming Logic
+  // ---------------------------------------------------------------------------
+  function hasStoneLineOfSight(room, x0, y0, x1, y1) {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const dist = Math.hypot(dx, dy);
+    const steps = Math.max(4, Math.ceil(dist / 8));
+    const tc = Math.floor(x1 / TILE);
+    const tr = Math.floor((y1 - HUD_H) / TILE);
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const px = x0 + dx * t;
+      const py = y0 + dy * t;
+      const c = Math.floor(px / TILE);
+      const r = Math.floor((py - HUD_H) / TILE);
+      if (c === tc && r === tr) return true;
+      if (r >= 0 && r < ROWS && c >= 0 && c < COLS && room.grid[r][c] === T_STONE) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function findAimTarget(room, player) {
+    const mx = game.mouse.x;
+    const my = game.mouse.y;
+    const ox = player.x + PLAYER_W / 2;
+    const oy = HUD_H + player.y + 10;
+
+    if (my < HUD_H) return { unit: null, preview: null, blocked: false };
+
+    let best = null;
+    let bestScore = Infinity;
+
+    for (const u of room.waxUnits) {
+      if (u.perm || u.state === 'falling' || u.state === 'cooling') continue;
+      const ux = (u.c + 0.5) * TILE;
+      const uy = HUD_H + (u.r + 0.5) * TILE;
+
+      // Cursor proximity (generous 24px radius around the 32x32 cell)
+      const cursorDist = Math.hypot(mx - ux, my - uy);
+      if (cursorDist > 26) continue;
+
+      const beamDist = Math.hypot(ux - ox, uy - oy);
+      if (beamDist > BEAM_RANGE) continue;
+
+      if (cursorDist < bestScore) {
+        bestScore = cursorDist;
+        best = u;
+      }
+    }
+
+    if (!best) return { unit: null, preview: null, blocked: false };
+
+    const bx = (best.c + 0.5) * TILE;
+    const by = HUD_H + (best.r + 0.5) * TILE;
+    const canSee = (
+      hasStoneLineOfSight(room, ox, oy, bx, by) ||
+      hasStoneLineOfSight(room, ox, oy, bx, by - 11) ||
+      hasStoneLineOfSight(room, ox, oy, bx, by + 11)
+    );
+
+    const preview = traceDropPath(room, best.c, best.r, best.id);
+    return { unit: best, preview, blocked: !canSee };
+  }
+
+  function isMeltHeld() {
+    if (!game) return false;
+    return game.mouse.down || game.keys.has('KeyF') || (!game.victory && game.keys.has('Enter'));
+  }
+
+  function cycleKeyboardAim(room, player, dir = 1) {
+    const ox = player.x + PLAYER_W / 2;
+    const oy = HUD_H + player.y + 10;
+    const candidates = [];
+    for (const u of room.waxUnits) {
+      if (u.perm || u.state === 'falling' || u.state === 'cooling') continue;
+      const ux = (u.c + 0.5) * TILE;
+      const uy = HUD_H + (u.r + 0.5) * TILE;
+      const dist = Math.hypot(ux - ox, uy - oy);
+      if (dist > BEAM_RANGE) continue;
+      const canSee = (
+        hasStoneLineOfSight(room, ox, oy, ux, uy) ||
+        hasStoneLineOfSight(room, ox, oy, ux, uy - 11) ||
+        hasStoneLineOfSight(room, ox, oy, ux, uy + 11)
+      );
+      candidates.push({ u, ux, uy, dist, canSee });
+    }
+    if (candidates.length === 0) return null;
+
+    // Prefer visible targets when available; keep predictable left-to-right order
+    const visible = candidates.filter(c => c.canSee);
+    const pool = visible.length > 0 ? visible : candidates;
+    pool.sort((a, b) => (a.u.c - b.u.c) || (a.u.r - b.u.r));
+
+    const currentId = game.hoverTarget ? game.hoverTarget.id : null;
+    const idx = currentId ? pool.findIndex(item => item.u.id === currentId) : -1;
+    let pick;
+    if (idx === -1) {
+      // Pick closest to player when starting keyboard aim
+      pick = pool.reduce((best, item) => (item.dist < best.dist ? item : best), pool[0]);
+    } else {
+      const nextIdx = (idx + dir + pool.length) % pool.length;
+      pick = pool[nextIdx];
+    }
+
+    game.keyboardAim = true;
+    game.mouse.x = pick.ux;
+    game.mouse.y = pick.uy;
+    game.mouse.inside = true;
+    return pick.u;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Wax Simulation & Route Accounting
+  // ---------------------------------------------------------------------------
+  function startWaxDrop(room, unit, isAuto = false) {
+    const drop = traceDropPath(room, unit.c, unit.r, unit.id);
+    if (drop.destC === unit.c && drop.destR === unit.r) {
+      // Already sitting in lowest receiving pocket -> re-harden in place
+      unit.state = 'cooling';
+      unit.cool = 0;
+      unit.melt = 0;
+      unit.perm = true;
+      return;
+    }
+
+    unit.state = 'falling';
+    unit.melt = 0;
+    unit.destC = drop.destC;
+    unit.destR = drop.destR;
+    unit.waypoints = drop.waypoints.map(wp => ({ x: wp.c * TILE, y: wp.r * TILE }));
+    unit.wpIdx = 1;
+    unit.fx = unit.c * TILE;
+    unit.fy = unit.r * TILE;
+    unit.speed = isAuto ? 245 : FALL_SPEED; // Opening beat drops cleanly over ~1.1s!
+
+    if (!isAuto) audio.pop();
+    spawnParticles(
+      unit.fx + TILE / 2,
+      HUD_H + unit.fy + TILE / 2,
+      10,
+      '#ffb83c',
+      35, 110, 260, 0.45, 3.2
+    );
+  }
+
+  function updateWaxUnits(room, dt) {
+    let cooledCount = 0;
+    for (const u of room.waxUnits) {
+      if (u.perm) cooledCount++;
+
+      // Opening scripted entry chunk drip
+      if (u.autoMeltDelay !== undefined && u.autoMeltDelay > 0 && u.state === 'solid') {
+        u.autoMeltDelay -= dt;
+        if (u.autoMeltDelay <= 0) {
+          u.state = 'melting';
+          u.autoMelted = true;
+        }
+      }
+
+      if (u.state === 'melting' && u.autoMelted) {
+        u.melt += dt / 0.36;
+        if (Math.random() < 0.35) {
+          spawnParticles(
+            (u.c + 0.5) * TILE + (Math.random() - 0.5) * 14,
+            HUD_H + (u.r + 0.85) * TILE,
+            1, '#ffcf66', 10, 30, 140, 0.35, 2.5
+          );
+        }
+        if (u.melt >= 1) {
+          u.autoMelted = false;
+          startWaxDrop(room, u, true);
+        }
+      } else if (u.state === 'melting' && game.activeMeltId !== u.id) {
+        // Released mouse early -> wax cools cleanly back to solid without losing any unit
+        u.melt = Math.max(0, u.melt - dt * 1.9);
+        if (u.melt <= 0) u.state = 'solid';
+      } else if (u.state === 'falling') {
+        const target = u.waypoints[u.wpIdx];
+        if (!target) {
+          u.c = u.destC;
+          u.r = u.destR;
+          u.state = 'cooling';
+          u.cool = 0;
+          continue;
+        }
+        const dx = target.x - u.fx;
+        const dy = target.y - u.fy;
+        const dist = Math.hypot(dx, dy);
+        const step = u.speed * dt;
+        if (Math.random() < 0.45) {
+          spawnParticles(
+            u.fx + TILE / 2 + (Math.random() - 0.5) * 10,
+            HUD_H + u.fy + TILE / 2,
+            1, '#ffa02e', 12, 40, 80, 0.28, 2.4
+          );
+        }
+        if (dist <= step) {
+          u.fx = target.x;
+          u.fy = target.y;
+          u.wpIdx++;
+          if (u.wpIdx >= u.waypoints.length) {
+            u.c = u.destC;
+            u.r = u.destR;
+            u.state = 'cooling';
+            u.cool = 0;
+            u.perm = true;
+
+            // Impact splash + gentle camera thump
+            if (!u.autoMelted && room.id === game.currentRoomId) {
+              audio.splash();
+              game.shakeAmp = 2.4;
+              game.shakeTime = 0.12;
+            }
+            spawnSplashRing((u.c + 0.5) * TILE, HUD_H + (u.r + 0.5) * TILE, '#ffbe4f');
+            spawnParticles(
+              (u.c + 0.5) * TILE,
+              HUD_H + (u.r + 0.4) * TILE,
+              14, '#ffd269', 45, 130, 320, 0.48, 3.0
+            );
+            if (room.id === game.currentRoomId) {
+              resolvePlayerOverlapWithCell(room, u.c, u.r);
+            }
+          }
+        } else {
+          u.fx += (dx / dist) * step;
+          u.fy += (dy / dist) * step;
+        }
+      } else if (u.state === 'cooling') {
+        const coolDuration = u.id === 'r1_entry' ? 0.72 : COOL_TIME;
+        u.cool += dt / coolDuration;
+        if (u.cool >= 1) {
+          u.cool = 1;
+          u.state = 'solid';
+          u.perm = true;
+          if (room.id === game.currentRoomId) {
+            audio.harden(cooledCount);
+          }
+          spawnSplashRing((u.c + 0.5) * TILE, HUD_H + (u.r + 0.5) * TILE, '#fff2b8');
+        }
+      }
+    }
+  }
+
+  function resolvePlayerOverlapWithCell(room, c, r) {
+    const p = game.player;
+    const rx = c * TILE;
+    const ry = r * TILE;
+    if (p.x + PLAYER_W > rx && p.x < rx + TILE && p.y + PLAYER_H > ry && p.y < ry + TILE) {
+      if (!isCellSolidForPlayer(room, c, r - 1)) {
+        // Gently lift player cleanly onto top of the hardened wax unit
+        p.y = ry - PLAYER_H;
+        p.vy = Math.min(0, p.vy);
+        p.onGround = true;
+      } else {
+        // Fallback push horizontally out if ceiling sits immediately above
+        if (p.x + PLAYER_W / 2 < rx + TILE / 2) p.x = rx - PLAYER_W - 0.1;
+        else p.x = rx + TILE + 0.1;
+      }
+    }
+  }
+
+  function countWaxStats(room) {
+    let source = 0;
+    let narrow = 0;
+    let stairs = 0;
+    let entry = 0;
+    let air = 0;
+    for (const u of room.waxUnits) {
+      if (u.state === 'falling') { air++; continue; }
+      if (room.id === 1) {
+        if (u.group === 'entry') entry++;
+        else if (!u.perm && u.r === 8) source++;
+        else if (u.c === 18 || u.c === 19) narrow++;
+        else stairs++;
+      } else {
+        if (!u.perm && u.r === 9) source++;
+        else if (u.c === 19) narrow++; // high return step
+        else stairs++; // low bridge
+      }
+    }
+    const total = room.waxUnits.length;
+    return { source, narrow, stairs, entry, air, total };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Player Physics & Room Linking
+  // ---------------------------------------------------------------------------
+  function updatePlayer(room, dt) {
+    const p = game.player;
+    if (game.trapped) {
+      game.trapTimer += dt;
+      return;
+    }
+
+    // Horizontal input (WASD + Arrow aliases)
+    let move = 0;
+    if (game.keys.has('KeyA') || game.keys.has('ArrowLeft')) move -= 1;
+    if (game.keys.has('KeyD') || game.keys.has('ArrowRight')) move += 1;
+
+    p.vx = move * MOVE_SPEED;
+    if (move !== 0) p.facing = move;
+
+    // Jump buffering & coyote timer
+    if (game.pressed.has('KeyW') || game.pressed.has('Space') || game.pressed.has('ArrowUp')) {
+      p.jumpBuffer = JUMP_BUF_MAX;
+    } else {
+      p.jumpBuffer = Math.max(0, p.jumpBuffer - dt);
+    }
+
+    if (p.onGround) {
+      p.coyote = COYOTE_MAX;
+    } else {
+      p.coyote = Math.max(0, p.coyote - dt);
+    }
+
+    if (p.jumpBuffer > 0 && p.coyote > 0) {
+      p.vy = JUMP_VEL;
+      p.onGround = false;
+      p.coyote = 0;
+      p.jumpBuffer = 0;
+      p.squashX = 0.82;
+      p.squashY = 1.22;
+      audio.jump();
+      spawnParticles(p.x + PLAYER_W / 2, HUD_H + p.y + PLAYER_H, 5, '#e8d4a6', 18, 55, 220, 0.28, 2.2);
+    }
+
+    // Apply gravity
+    p.vy = Math.min(720, p.vy + GRAVITY * dt);
+
+    // Move X + resolve collisions
+    p.x += p.vx * dt;
+    const minR = Math.floor((p.y + 2) / TILE);
+    const maxR = Math.floor((p.y + PLAYER_H - 2) / TILE);
+    if (p.vx > 0) {
+      const rightC = Math.floor((p.x + PLAYER_W) / TILE);
+      for (let r = minR; r <= maxR; r++) {
+        if (isCellSolidForPlayer(room, rightC, r)) {
+          p.x = rightC * TILE - PLAYER_W - 0.01;
+          p.vx = 0;
+          break;
+        }
+      }
+    } else if (p.vx < 0) {
+      const leftC = Math.floor(p.x / TILE);
+      for (let r = minR; r <= maxR; r++) {
+        if (isCellSolidForPlayer(room, leftC, r)) {
+          p.x = (leftC + 1) * TILE + 0.01;
+          p.vx = 0;
+          break;
+        }
+      }
+    }
+
+    // Move Y + resolve collisions (with gentle 4px horizontal corner forgiveness on upward jumps)
+    const wasOnGround = p.onGround;
+    const prevVy = p.vy;
+    p.y += p.vy * dt;
+    p.onGround = false;
+
+    const leftC = Math.floor((p.x + 1.5) / TILE);
+    const rightC = Math.floor((p.x + PLAYER_W - 1.5) / TILE);
+
+    if (p.vy >= 0) {
+      const botR = Math.floor((p.y + PLAYER_H) / TILE);
+      for (let c = leftC; c <= rightC; c++) {
+        if (isCellSolidForPlayer(room, c, botR)) {
+          p.y = botR * TILE - PLAYER_H;
+          p.vy = 0;
+          p.onGround = true;
+          p.groundSurface = getCellSurfaceType(room, c, botR);
+          break;
+        }
+      }
+      if (!wasOnGround && p.onGround && prevVy > 150) {
+        p.squashX = 1.24;
+        p.squashY = 0.78;
+        audio.land(prevVy > 360);
+        spawnParticles(p.x + PLAYER_W / 2, HUD_H + p.y + PLAYER_H, 6, '#e2cc9c', 22, 65, 240, 0.28, 2.0);
+      }
+    } else {
+      const topR = Math.floor(p.y / TILE);
+      let hitCols = [];
+      for (let c = leftC; c <= rightC; c++) {
+        if (isCellSolidForPlayer(room, c, topR)) hitCols.push(c);
+      }
+      if (hitCols.length === 1) {
+        const hc = hitCols[0];
+        const overlapLeft = (hc + 1) * TILE - p.x;
+        const overlapRight = (p.x + PLAYER_W) - hc * TILE;
+        if (overlapLeft > 0 && overlapLeft <= 5 && !isCellSolidForPlayer(room, hc + 1, topR)) {
+          p.x = (hc + 1) * TILE + 0.2;
+          hitCols = [];
+        } else if (overlapRight > 0 && overlapRight <= 5 && !isCellSolidForPlayer(room, hc - 1, topR)) {
+          p.x = hc * TILE - PLAYER_W - 0.2;
+          hitCols = [];
+        }
+      }
+      if (hitCols.length > 0) {
+        p.y = (topR + 1) * TILE + 0.01;
+        p.vy = 0;
+      }
+    }
+
+    // Check Molten Amber Sump Trap
+    const footR = Math.floor((p.y + PLAYER_H - 2) / TILE);
+    const centerC = Math.floor((p.x + PLAYER_W / 2) / TILE);
+    if (footR >= 0 && footR < ROWS && centerC >= 0 && centerC < COLS) {
+      if (room.grid[footR][centerC] === T_SUMP) {
+        // Verify no wax unit seals this sump cell
+        const sealed = room.waxUnits.some(u => u.c === centerC && u.r === footR && u.state !== 'falling');
+        if (!sealed) {
+          game.trapped = true;
+          game.trapTimer = 0;
+          game.trapReason = 'Trapped in unsealed molten wax! Press R to reset the room.';
+          audio.trap();
+          audio.setHeatIntensity(0);
+          spawnParticles(p.x + PLAYER_W / 2, HUD_H + p.y + PLAYER_H, 16, '#ff8e2b', 35, 115, 220, 0.65, 3.5);
+          return;
+        }
+      }
+    }
+
+    // Check Room Transitions
+    if (room.id === 1 && p.x + PLAYER_W > (COLS - 0.35) * TILE) {
+      game.currentRoomId = 2;
+      p.x = 1.15 * TILE;
+      if (!game.checkpointLit) {
+        game.routeTaken = p.y < 10 * TILE ? 'high' : 'low';
+      }
+      game.bannerFlash = {
+        text: `ROOM II · INHERITED ${game.routeTaken === 'high' ? 'HIGH SHORTCUT' : 'LOWER STAIRS'}`,
+        timer: 2.3,
+      };
+      audio.harden(3);
+    } else if (room.id === 2 && p.x < 0.35 * TILE) {
+      game.currentRoomId = 1;
+      p.x = (COLS - 1.8) * TILE;
+      game.bannerFlash = { text: 'ROOM I · RETURNING TO SANCTUARY', timer: 1.9 };
+      audio.harden(1);
+    }
+
+    // Check Room 2 Checkpoint Pedestal (c=26.5, floor r=11)
+    if (room.id === 2 && !game.checkpointLit) {
+      const cpX = 26.5 * TILE;
+      const cpY = 10.5 * TILE;
+      if (Math.hypot((p.x + PLAYER_W / 2) - cpX, (p.y + PLAYER_H / 2) - cpY) < 34) {
+        game.checkpointLit = true;
+        audio.checkpoint();
+        game.hitstop = 0.05;
+        game.shakeAmp = 4.5;
+        game.shakeTime = 0.22;
+        spawnSplashRing(cpX, HUD_H + cpY, '#ffe280');
+        spawnParticles(cpX, HUD_H + cpY, 26, '#ffd257', 50, 170, 220, 0.75, 3.4);
+        game.bannerFlash = {
+          text: game.routeTaken === 'high'
+            ? 'EMBER LIT! BUILD HIGH RETURN STEP (2) → CROSS HIGH BRIDGE'
+            : 'EMBER LIT! RETURN VIA LOW ARCH → SAFE STAIRS',
+          timer: 3.4,
+        };
+      }
+    }
+
+    // Check Room 1 Sanctuary Bell (c=3.0, r=13) after Checkpoint is Lit!
+    if (room.id === 1 && game.checkpointLit && !game.victory) {
+      const bellX = 3.0 * TILE;
+      const bellY = 13.5 * TILE;
+      if (Math.hypot((p.x + PLAYER_W / 2) - bellX, (p.y + PLAYER_H / 2) - bellY) < 34) {
+        game.victory = true;
+        game.victoryRoute = game.routeTaken || 'high';
+        game.victoryTime = game.time;
+        audio.victory();
+        game.hitstop = 0.06;
+        game.shakeAmp = 5;
+        game.shakeTime = 0.28;
+        spawnSplashRing(bellX, HUD_H + bellY, '#fff3b8');
+        spawnParticles(bellX, HUD_H + bellY, 38, '#ffd666', 65, 220, 240, 0.9, 3.6);
+      }
+    }
+
+    // Walk animation & scarf trail & squash recovery
+    p.squashX += (1 - p.squashX) * Math.min(1, dt * 14);
+    p.squashY += (1 - p.squashY) * Math.min(1, dt * 14);
+
+    if (p.onGround && Math.abs(p.vx) > 10) {
+      p.walkCycle += dt * 11;
+      p.stepAccum += Math.abs(p.vx) * dt;
+      if (p.stepAccum > 36) {
+        p.stepAccum = 0;
+        audio.step(p.groundSurface === 'wax');
+      }
+    } else {
+      p.walkCycle = 0;
+    }
+
+    // Aim angle toward mouse
+    const ox = p.x + PLAYER_W / 2;
+    const oy = HUD_H + p.y + 10;
+    p.aimAngle = Math.atan2(game.mouse.y - oy, game.mouse.x - ox);
+    if (!move) {
+      p.facing = Math.cos(p.aimAngle) >= 0 ? 1 : -1;
+    }
+
+    // Scarf Verlet-like follow
+    let anchorX = p.x + PLAYER_W / 2 - p.facing * 3;
+    let anchorY = p.y + 7;
+    for (let i = 0; i < p.scarf.length; i++) {
+      const n = p.scarf[i];
+      const dx = n.x - anchorX;
+      const dy = n.y - anchorY;
+      const d = Math.hypot(dx, dy) || 1;
+      const segLen = 4.2;
+      if (d > segLen) {
+        n.x = anchorX + (dx / d) * segLen;
+        n.y = anchorY + (dy / d) * segLen;
+      }
+      n.y += 18 * dt;
+      n.x -= p.facing * 12 * dt;
+      anchorX = n.x;
+      anchorY = n.y;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Main Update Step
+  // ---------------------------------------------------------------------------
+  function update(dt) {
+    game.time += dt;
+    if (game.shakeTime > 0) game.shakeTime = Math.max(0, game.shakeTime - dt);
+    if (game.bannerFlash.timer > 0) game.bannerFlash.timer = Math.max(0, game.bannerFlash.timer - dt);
+
+    if (game.hitstop > 0) {
+      game.hitstop = Math.max(0, game.hitstop - dt);
+      game.pressed.clear();
+      return;
+    }
+
+    const room = game.rooms[game.currentRoomId];
+
+    // Update BOTH rooms' wax settling (keeps Room 1 settled if player transitions mid-cool)
+    updateWaxUnits(game.rooms[1], dt);
+    updateWaxUnits(game.rooms[2], dt);
+
+    updatePlayer(room, dt);
+
+    // Keyboard aim assist (ArrowDown / S / E / Q) & keyboard melt fallback (F / Enter)
+    if (!game.trapped && !game.victory) {
+      if (game.pressed.has('ArrowDown') || game.pressed.has('KeyS') || game.pressed.has('KeyE')) {
+        cycleKeyboardAim(room, game.player, 1);
+      } else if (game.pressed.has('KeyQ')) {
+        cycleKeyboardAim(room, game.player, -1);
+      }
+    }
+
+    // Handle mouse or keyboard aiming & melting
+    let aim = findAimTarget(room, game.player);
+    const keyMeltPressed = game.pressed.has('KeyF') || (!game.victory && game.pressed.has('Enter'));
+    if (!game.trapped && !game.victory && keyMeltPressed && (!aim.unit || aim.blocked)) {
+      if (cycleKeyboardAim(room, game.player, 1)) {
+        aim = findAimTarget(room, game.player);
+      }
+    }
+
+    game.hoverTarget = aim.unit;
+    game.hoverPreview = aim.preview;
+    game.hoverBlocked = aim.blocked;
+
+    if (!game.trapped && isMeltHeld() && aim.unit && !aim.blocked) {
+      game.activeMeltId = aim.unit.id;
+      aim.unit.state = 'melting';
+      aim.unit.melt += dt / MELT_TIME;
+      audio.setHeatIntensity(0.25 + 0.75 * Math.min(1, aim.unit.melt));
+
+      if (Math.random() < 0.55) {
+        const tx = (aim.unit.c + 0.5) * TILE + (Math.random() - 0.5) * 18;
+        const ty = HUD_H + (aim.unit.r + 0.5) * TILE + (Math.random() - 0.5) * 18;
+        spawnParticles(tx, ty, 1, Math.random() < 0.5 ? '#fff0a8' : '#ff9124', 15, 55, -80, 0.34, 2.5);
+      }
+
+      if (aim.unit.melt >= 1) {
+        game.activeMeltId = null;
+        startWaxDrop(room, aim.unit, false);
+        audio.setHeatIntensity(0);
+      }
+    } else {
+      game.activeMeltId = null;
+      audio.setHeatIntensity(0);
+    }
+
+    // Update particles & splash rings
+    for (let i = game.particles.length - 1; i >= 0; i--) {
+      const pt = game.particles[i];
+      pt.life -= dt;
+      if (pt.life <= 0) {
+        game.particles.splice(i, 1);
+        continue;
+      }
+      pt.vy += pt.grav * dt;
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+    }
+
+    for (let i = game.splashes.length - 1; i >= 0; i--) {
+      const sp = game.splashes[i];
+      sp.life -= dt;
+      if (sp.life <= 0) {
+        game.splashes.splice(i, 1);
+        continue;
+      }
+      const prog = 1 - sp.life / sp.maxLife;
+      sp.r = 4 + prog * (sp.maxR - 4);
+    }
+
+    game.pressed.clear();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rendering — Wax City Aesthetic
+  // ---------------------------------------------------------------------------
+  const CITY_SPIRES = [
+    { x: 60, w: 72, h: 290, drip: 12, win: [[18, 50], [40, 95], [22, 145]] },
+    { x: 155, w: 94, h: 360, drip: 18, win: [[28, 65], [56, 65], [40, 120], [28, 190]] },
+    { x: 275, w: 62, h: 240, drip: 10, win: [[24, 48], [24, 96]] },
+    { x: 370, w: 112, h: 400, drip: 22, win: [[30, 75], [70, 75], [50, 140], [32, 210], [68, 210]] },
+    { x: 520, w: 80, h: 310, drip: 14, win: [[22, 60], [48, 120]] },
+    { x: 635, w: 125, h: 430, drip: 24, win: [[34, 80], [78, 80], [56, 150], [36, 230], [76, 230]] },
+    { x: 795, w: 78, h: 280, drip: 12, win: [[26, 60], [48, 115]] },
+    { x: 910, w: 105, h: 375, drip: 19, win: [[32, 70], [66, 70], [48, 140], [32, 200]] },
+    { x: 1045, w: 88, h: 325, drip: 16, win: [[28, 58], [52, 118]] },
+    { x: 1160, w: 96, h: 350, drip: 18, win: [[26, 68], [60, 68], [42, 140]] },
+  ];
+
+  function drawCityBackdrop(room) {
+    // Deep dusk sky gradient
+    const sky = ctx.createLinearGradient(0, HUD_H, 0, LOGICAL_H);
+    sky.addColorStop(0, '#11121c');
+    sky.addColorStop(0.55, '#191928');
+    sky.addColorStop(1, '#221c29');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, HUD_H, LOGICAL_W, LOGICAL_H - HUD_H);
+
+    // Subtle moon / warm haze behind the wax spires
+    const hazeX = room.id === 1 ? 820 : 420;
+    const haze = ctx.createRadialGradient(hazeX, 240, 20, hazeX, 240, 420);
+    haze.addColorStop(0, 'rgba(244, 175, 70, 0.14)');
+    haze.addColorStop(0.5, 'rgba(180, 95, 45, 0.06)');
+    haze.addColorStop(1, 'rgba(18, 18, 28, 0)');
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, HUD_H, LOGICAL_W, LOGICAL_H - HUD_H);
+
+    // Parallax candle-wax city spires
+    const shift = (game.player.x / LOGICAL_W - 0.5) * 18 + (room.id === 2 ? -45 : 0);
+    for (const sp of CITY_SPIRES) {
+      const sx = sp.x + shift;
+      const sy = LOGICAL_H - sp.h;
+      ctx.fillStyle = '#181825';
+      ctx.beginPath();
+      ctx.moveTo(sx, LOGICAL_H);
+      ctx.lineTo(sx, sy + 14);
+      ctx.quadraticCurveTo(sx + sp.w * 0.25, sy - 6, sx + sp.w * 0.5, sy);
+      ctx.quadraticCurveTo(sx + sp.w * 0.78, sy + sp.drip, sx + sp.w, sy + 10);
+      ctx.lineTo(sx + sp.w, LOGICAL_H);
+      ctx.closePath();
+      ctx.fill();
+
+      // Melted candle drip streaks on silhouette
+      ctx.fillStyle = '#201e2c';
+      ctx.fillRect(sx + sp.w * 0.22, sy + 4, 7, 46);
+      ctx.fillRect(sx + sp.w * 0.65, sy + 8, 5, 68);
+
+      // Tiny warm candlelit spire windows
+      for (const [wx, wy] of sp.win) {
+        const flicker = 0.45 + 0.18 * Math.sin(game.time * 3.1 + wx + sp.x);
+        ctx.fillStyle = `rgba(255, 198, 92, ${flicker.toFixed(2)})`;
+        ctx.fillRect(sx + wx, sy + wy, 5, 9);
+      }
+    }
+
+    // Subtle interior wax-brick arch pillars behind playfield
+    ctx.fillStyle = 'rgba(255, 224, 160, 0.025)';
+    for (let cx = 4; cx < COLS; cx += 6) {
+      ctx.fillRect(cx * TILE, HUD_H + 3 * TILE, TILE * 0.75, 15 * TILE);
+    }
+  }
+
+  function drawSconces(room) {
+    for (const sc of room.sconces) {
+      const sx = sc.c * TILE;
+      const sy = HUD_H + sc.r * TILE;
+      const pulse = 1 + 0.08 * Math.sin(game.time * 9 + sx);
+      const rad = (sc.main ? 105 : 72) * pulse;
+      const glow = ctx.createRadialGradient(sx, sy, 2, sx, sy, rad);
+      glow.addColorStop(0, 'rgba(255, 210, 105, 0.34)');
+      glow.addColorStop(0.45, 'rgba(244, 138, 42, 0.12)');
+      glow.addColorStop(1, 'rgba(244, 138, 42, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Brass wall bracket
+      ctx.fillStyle = '#6f5233';
+      ctx.fillRect(sx - 5, sy + 2, 10, 4);
+      ctx.fillRect(sx - 2, sy + 6, 4, 8);
+
+      // Flame teardrop
+      ctx.fillStyle = '#ff982e';
+      ctx.beginPath();
+      ctx.ellipse(sx, sy - 2, 4.5 * pulse, 7.5 * pulse, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff3be';
+      ctx.beginPath();
+      ctx.ellipse(sx, sy - 1, 2.2, 4.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawPlaques(room) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    for (const pl of room.plaques) {
+      const py = HUD_H + pl.y;
+      ctx.fillStyle = 'rgba(20, 21, 32, 0.72)';
+      ctx.strokeStyle = 'rgba(244, 181, 63, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(pl.x - 76, py - 14, 152, 30, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#f3d89b';
+      ctx.font = '700 10.5px ui-sans-serif, system-ui';
+      ctx.fillText(pl.title, pl.x, py - 2);
+      ctx.fillStyle = '#a99d88';
+      ctx.font = '500 9.5px ui-sans-serif, system-ui';
+      ctx.fillText(pl.sub, pl.x, py + 11);
+    }
+    ctx.restore();
+  }
+
+  function drawRoomStoneAndSump(room) {
+    const g = room.grid;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const t = g[r][c];
+        const x = c * TILE;
+        const y = HUD_H + r * TILE;
+
+        if (t === T_STONE) {
+          // Chiseled basalt block
+          const shade = ((c * 7 + r * 13) % 3) * 3;
+          ctx.fillStyle = `rgb(${39 + shade}, ${41 + shade}, ${54 + shade})`;
+          ctx.fillRect(x, y, TILE, TILE);
+
+          // Top exposed bevel highlight
+          if (r > 0 && g[r - 1][c] !== T_STONE) {
+            ctx.fillStyle = '#4e526a';
+            ctx.fillRect(x, y, TILE, 4);
+            ctx.fillStyle = 'rgba(255, 224, 170, 0.08)';
+            ctx.fillRect(x, y, TILE, 1.5);
+          }
+          // Bottom exposed lip
+          if (r < ROWS - 1 && g[r + 1][c] !== T_STONE) {
+            ctx.fillStyle = '#1f202c';
+            ctx.fillRect(x, y + TILE - 3, TILE, 3);
+          }
+          // Subtle mortar joint lines
+          ctx.strokeStyle = 'rgba(15, 16, 24, 0.45)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x + 0.5, y + 0.5, TILE - 1, TILE - 1);
+        } else if (t === T_SUMP) {
+          // Check if sealed by solid/cooling wax above or on cell
+          const sealed = room.waxUnits.some(u => u.c === c && u.r === r && u.state !== 'falling');
+          if (!sealed) {
+            // Molten amber sump pool
+            const grad = ctx.createLinearGradient(x, y, x, y + TILE);
+            grad.addColorStop(0, '#ff8b1f');
+            grad.addColorStop(0.55, '#d95314');
+            grad.addColorStop(1, '#7c240a');
+            ctx.fillStyle = grad;
+            const wave = Math.sin(game.time * 4.5 + c * 1.4) * 2.5;
+            ctx.fillRect(x, y + 4 + wave, TILE, TILE - 4 - wave);
+            ctx.fillStyle = 'rgba(255, 228, 130, 0.55)';
+            ctx.fillRect(x, y + 4 + wave, TILE, 3);
+          }
+        }
+      }
+    }
+
+    // Room 1 Starter Arch Brazier indicator above (7, 4)
+    if (room.id === 1) {
+      const bx = 7.5 * TILE;
+      const by = HUD_H + 3.2 * TILE;
+      ctx.fillStyle = '#704f2d';
+      ctx.fillRect(bx - 7, by, 14, 5);
+      // Warm nozzle flame pointing downward at starter wax slot
+      ctx.fillStyle = 'rgba(255, 166, 48, 0.8)';
+      ctx.beginPath();
+      ctx.moveTo(bx - 4, by + 5);
+      ctx.lineTo(bx + 4, by + 5);
+      ctx.lineTo(bx, by + 16 + Math.sin(game.time * 16) * 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Room 2 Left Wall Echo Conduit Mural (shows inherited Room 1 route state visually!)
+    if (room.id === 2) {
+      const r1Stats = countWaxStats(game.rooms[1]);
+      const mx = 7.2 * TILE;
+      const my = HUD_H + 10.6 * TILE;
+      ctx.save();
+      ctx.fillStyle = 'rgba(18, 19, 29, 0.85)';
+      ctx.strokeStyle = 'rgba(244, 181, 63, 0.35)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(mx - 62, my - 18, 124, 48, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#e7cf98';
+      ctx.font = '700 9.5px ui-sans-serif, system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('ROOM I CONDUIT ECHO', mx, my - 5);
+
+      const highIntact = r1Stats.source >= 4;
+      const stairsBuilt = r1Stats.stairs >= 4;
+      ctx.font = '600 10px ui-sans-serif, system-ui';
+      ctx.fillStyle = highIntact ? '#7ee0a8' : '#e07b68';
+      ctx.fillText(`High Bridge: ${highIntact ? 'INTACT' : 'BROKEN'}`, mx, my + 10);
+      ctx.fillStyle = stairsBuilt ? '#7ee0a8' : '#c9b48a';
+      ctx.fillText(`Safe Stairs: ${stairsBuilt ? 'BUILT' : 'EMPTY'}`, mx, my + 23);
+      ctx.restore();
+
+      // Inherited Conduit Gate at c=4 sealing the unusable return arch
+      const sealed = getRoom2SealedArch();
+      const gateRowStart = sealed === 'high' ? 5 : 12;
+      const gx = 4 * TILE;
+      const gy = HUD_H + gateRowStart * TILE;
+      ctx.save();
+      ctx.fillStyle = 'rgba(28, 22, 20, 0.86)';
+      ctx.fillRect(gx + 6, gy, TILE - 12, TILE * 2);
+      ctx.strokeStyle = '#c8833e';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(gx + 6, gy, TILE - 12, TILE * 2);
+      for (let bx = gx + 12; bx <= gx + TILE - 12; bx += 6) {
+        ctx.beginPath();
+        ctx.moveTo(bx, gy + 2);
+        ctx.lineTo(bx, gy + TILE * 2 - 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#e07b68';
+      ctx.font = '700 8.5px ui-sans-serif, system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('SEALED', gx + TILE / 2, gy + TILE + 3);
+      ctx.restore();
+    }
+  }
+
+  function drawGuttersAndMolds(room) {
+    // Receiving mold blueprint outlines
+    for (const slot of room.moldSlots) {
+      const x = slot.c * TILE;
+      const y = HUD_H + slot.r * TILE;
+      const filled = room.waxUnits.some(u => u.c === slot.c && u.r === slot.r && u.state !== 'falling');
+      if (!filled) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 206, 108, 0.32)';
+        ctx.fillStyle = 'rgba(255, 190, 82, 0.06)';
+        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 1.4;
+        ctx.fillRect(x + 2, y + 2, TILE - 4, TILE - 4);
+        ctx.strokeRect(x + 2, y + 2, TILE - 4, TILE - 4);
+        ctx.restore();
+      }
+    }
+
+    // Bronze molten-wax gutters (non-solid wall chutes)
+    for (const gt of room.gutters) {
+      const gx = gt.c * TILE;
+      const gy = HUD_H + gt.r * TILE;
+      ctx.save();
+      // Backplate bracket
+      ctx.fillStyle = 'rgba(130, 86, 44, 0.55)';
+      ctx.fillRect(gx + 4, gy + 4, TILE - 8, TILE - 8);
+
+      // Angled bronze trough directing wax left or right
+      ctx.strokeStyle = '#d49448';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (gt.dir < 0) {
+        ctx.moveTo(gx + TILE - 4, gy + 8);
+        ctx.lineTo(gx + 2, gy + TILE - 6);
+      } else {
+        ctx.moveTo(gx + 4, gy + 8);
+        ctx.lineTo(gx + TILE - 2, gy + TILE - 6);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffd38a';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Tiny direction chevron
+      ctx.fillStyle = '#ffe5a3';
+      const ax = gt.dir < 0 ? gx + 6 : gx + TILE - 6;
+      const ay = gy + TILE - 11;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(ax - gt.dir * 6, ay - 3);
+      ctx.lineTo(ax - gt.dir * 6, ay + 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawWaxUnits(room) {
+    for (const u of room.waxUnits) {
+      let x = u.c * TILE;
+      let y = HUD_H + u.r * TILE;
+      if (u.state === 'falling') {
+        x = u.fx;
+        y = HUD_H + u.fy;
+      }
+
+      ctx.save();
+      if (u.state === 'falling') {
+        // Molten glowing droplet-block
+        const glow = ctx.createRadialGradient(x + 16, y + 16, 4, x + 16, y + 16, 26);
+        glow.addColorStop(0, 'rgba(255, 224, 120, 0.65)');
+        glow.addColorStop(1, 'rgba(255, 130, 28, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(x - 10, y - 10, TILE + 20, TILE + 20);
+
+        ctx.fillStyle = '#ff9d2e';
+        ctx.beginPath();
+        ctx.roundRect(x + 3, y + 2, TILE - 6, TILE - 4, 8);
+        ctx.fill();
+        ctx.fillStyle = '#fff0a6';
+        ctx.beginPath();
+        ctx.roundRect(x + 7, y + 6, TILE - 14, TILE - 14, 5);
+        ctx.fill();
+      } else if (u.state === 'cooling') {
+        // Transitions from glowing tangerine-gold into solid matte beeswax
+        const t = Math.min(1, u.cool);
+        const r = Math.round(255 + (236 - 255) * t);
+        const g = Math.round(156 + (173 - 156) * t);
+        const b = Math.round(48 + (56 - 48) * t);
+        ctx.fillStyle = `rgb(${r},${g},${b})`;
+        ctx.beginPath();
+        ctx.roundRect(x + 1, y + 1, TILE - 2, TILE - 2, 4);
+        ctx.fill();
+
+        // Hardening inner rim
+        ctx.strokeStyle = `rgba(255, 245, 195, ${(1 - t) * 0.9})`;
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(x + 2, y + 2, TILE - 4, TILE - 4);
+      } else {
+        // Solid or Melting wax unit
+        const meltAmt = u.state === 'melting' ? Math.min(1, u.melt) : 0;
+        const inset = meltAmt * 2.5;
+        const rx = x + 1 + inset * 0.5;
+        const ry = y + 1 + inset;
+        const rw = TILE - 2 - inset;
+        const rh = TILE - 2 - inset;
+
+        // Main beeswax body gradient
+        const grad = ctx.createLinearGradient(rx, ry, rx, ry + rh);
+        if (u.perm) {
+          grad.addColorStop(0, '#ffd46e');
+          grad.addColorStop(0.25, '#e8a231');
+          grad.addColorStop(1, '#b56a14');
+        } else {
+          grad.addColorStop(0, '#ffe188');
+          grad.addColorStop(0.22, '#f4b53f');
+          grad.addColorStop(1, '#c97818');
+        }
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.roundRect(rx, ry, rw, rh, 3 + meltAmt * 5);
+        ctx.fill();
+
+        // Top glossy highlight & subtle honeycomb/strata texture
+        ctx.fillStyle = 'rgba(255, 248, 210, 0.55)';
+        ctx.fillRect(rx + 2, ry + 1, rw - 4, 3);
+        ctx.fillStyle = 'rgba(130, 62, 10, 0.25)';
+        ctx.fillRect(rx + 4, ry + rh * 0.55, rw - 8, 2);
+
+        // Unit border so all 6 bridge units are individually countable!
+        ctx.strokeStyle = u.perm ? '#8a4d0e' : '#9c5a12';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(rx, ry, rw, rh, 3 + meltAmt * 5);
+        ctx.stroke();
+
+        // Active melt heat glow + radial progress ring
+        if (meltAmt > 0) {
+          ctx.fillStyle = `rgba(255, 240, 175, ${meltAmt * 0.68})`;
+          ctx.beginPath();
+          ctx.roundRect(rx + 2, ry + 2, rw - 4, rh - 4, 5);
+          ctx.fill();
+
+          ctx.strokeStyle = '#fff7cc';
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.arc(x + 16, y + 16, 11, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * meltAmt);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawShrines(room) {
+    if (room.id === 1) {
+      // Sanctuary Bell / Final Extraction Shrine at (3.0, 13)
+      const bx = 3.0 * TILE;
+      const by = HUD_H + 14 * TILE;
+      const active = game.checkpointLit;
+
+      if (active) {
+        const glow = ctx.createRadialGradient(bx, by - 20, 4, bx, by - 20, 65);
+        glow.addColorStop(0, 'rgba(255, 228, 120, 0.55)');
+        glow.addColorStop(1, 'rgba(255, 190, 70, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(bx, by - 20, 65, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Stone arch frame
+      ctx.fillStyle = '#3b3e52';
+      ctx.fillRect(bx - 18, by - 44, 6, 44);
+      ctx.fillRect(bx + 12, by - 44, 6, 44);
+      ctx.fillRect(bx - 21, by - 48, 42, 6);
+
+      // Bronze Bell
+      ctx.fillStyle = active ? '#ffd45e' : '#736045';
+      ctx.beginPath();
+      ctx.moveTo(bx - 10, by - 16);
+      ctx.quadraticCurveTo(bx - 9, by - 36, bx, by - 38);
+      ctx.quadraticCurveTo(bx + 9, by - 36, bx + 10, by - 16);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = active ? '#fff8d4' : '#4a3d2b';
+      ctx.beginPath();
+      ctx.arc(bx, by - 14, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = active ? '#ffe89c' : '#968b7a';
+      ctx.font = '700 9.5px ui-sans-serif, system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText(active ? 'RING BELL · RETURN' : 'SANCTUARY BELL', bx, by - 54);
+    } else {
+      // Room 2 Sun-Wax Checkpoint Altar at (26.5, 11)
+      const cx = 26.5 * TILE;
+      const cy = HUD_H + 11 * TILE;
+      const lit = game.checkpointLit;
+
+      if (lit) {
+        const glow = ctx.createRadialGradient(cx, cy - 22, 4, cx, cy - 22, 72);
+        glow.addColorStop(0, 'rgba(255, 228, 128, 0.58)');
+        glow.addColorStop(1, 'rgba(255, 165, 45, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(cx, cy - 22, 72, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Pedestal
+      ctx.fillStyle = '#484c63';
+      ctx.fillRect(cx - 14, cy - 16, 28, 16);
+      ctx.fillStyle = '#5d627d';
+      ctx.fillRect(cx - 18, cy - 20, 36, 5);
+
+      // Wax Lantern Core
+      ctx.fillStyle = lit ? '#ffda6b' : '#584b3c';
+      ctx.beginPath();
+      ctx.arc(cx, cy - 30, 9, 0, Math.PI * 2);
+      ctx.fill();
+      if (lit) {
+        ctx.fillStyle = '#fff9d6';
+        ctx.beginPath();
+        ctx.arc(cx, cy - 30, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = lit ? '#ffe89e' : '#d2c29d';
+      ctx.font = '700 10px ui-sans-serif, system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText(lit ? 'EMBER CLAIMED' : 'CHECKPOINT ALTAR', cx, cy - 46);
+    }
+  }
+
+  function drawAimAndLandingPreview(room) {
+    const p = game.player;
+    const ox = p.x + PLAYER_W / 2;
+    const oy = HUD_H + p.y + 10;
+
+    // Subtle pointer reticle & lance laser when inside playfield
+    if (game.mouse.inside && game.mouse.y >= HUD_H && !game.trapped) {
+      const target = game.hoverTarget;
+      const preview = game.hoverPreview;
+
+      if (target) {
+        const tx = (target.c + 0.5) * TILE;
+        const ty = HUD_H + (target.r + 0.5) * TILE;
+
+        // Heat beam when holding mouse button or keyboard melt key
+        if (isMeltHeld() && !game.hoverBlocked) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(255, 165, 52, 0.45)';
+          ctx.lineWidth = 8 + Math.sin(game.time * 40) * 2;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(ox + Math.cos(p.aimAngle) * 14, oy + Math.sin(p.aimAngle) * 14);
+          ctx.lineTo(tx, ty);
+          ctx.stroke();
+
+          ctx.strokeStyle = '#fff5bd';
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+          ctx.restore();
+        } else {
+          // Aim sightline
+          ctx.save();
+          ctx.strokeStyle = game.hoverBlocked ? 'rgba(220, 90, 75, 0.35)' : 'rgba(255, 210, 110, 0.35)';
+          ctx.setLineDash([5, 5]);
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(ox + Math.cos(p.aimAngle) * 14, oy + Math.sin(p.aimAngle) * 14);
+          ctx.lineTo(tx, ty);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Source block bracket
+        ctx.save();
+        ctx.strokeStyle = game.hoverBlocked ? '#eb6c5e' : '#ffe38c';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(target.c * TILE - 1, HUD_H + target.r * TILE - 1, TILE + 2, TILE + 2);
+        ctx.restore();
+
+        // Exact drop trajectory & destination receiving well preview!
+        if (preview && (preview.destC !== target.c || preview.destR !== target.r)) {
+          ctx.save();
+          // Animated dotted cascade path
+          ctx.strokeStyle = game.hoverBlocked ? 'rgba(235, 108, 94, 0.5)' : 'rgba(255, 206, 95, 0.85)';
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([6, 6]);
+          ctx.lineDashOffset = -game.time * 42;
+          ctx.beginPath();
+          preview.waypoints.forEach((wp, idx) => {
+            const px = (wp.c + 0.5) * TILE;
+            const py = HUD_H + (wp.r + 0.5) * TILE;
+            if (idx === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          ctx.stroke();
+          ctx.restore();
+
+          // Pulsing ghost landing unit inside the exact receiving well cell
+          const gx = preview.destC * TILE;
+          const gy = HUD_H + preview.destR * TILE;
+          const pulse = 0.55 + 0.3 * Math.sin(game.time * 7);
+          ctx.save();
+          ctx.fillStyle = `rgba(255, 204, 88, ${(pulse * 0.45).toFixed(2)})`;
+          ctx.strokeStyle = `rgba(255, 240, 175, ${pulse.toFixed(2)})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.roundRect(gx + 2, gy + 2, TILE - 4, TILE - 4, 4);
+          ctx.fill();
+          ctx.stroke();
+
+          // Crisp micro-tag showing landing destination & route consequence
+          let tag = 'Lands here';
+          if (room.id === 1) {
+            if (preview.destC === 18 || preview.destC === 19) tag = '→ Narrow Landing (Keeps High Shortcut)';
+            else tag = '→ Lower Stairs (Breaks High Shortcut)';
+          } else {
+            if (preview.destC === 19) tag = '→ High Return Step (Keeps High Return)';
+            else tag = '→ Lower Bridge (Breaks High Return)';
+          }
+          if (game.hoverBlocked) tag = 'Stone blocks beam';
+
+          ctx.font = '600 10.5px ui-sans-serif, system-ui';
+          const tw = ctx.measureText(tag).width + 14;
+          const lx = Math.max(tw / 2 + 8, Math.min(LOGICAL_W - tw / 2 - 8, gx + 16));
+          const ly = gy - 12;
+          ctx.fillStyle = 'rgba(15, 16, 25, 0.88)';
+          ctx.beginPath();
+          ctx.roundRect(lx - tw / 2, ly - 13, tw, 18, 4);
+          ctx.fill();
+          ctx.fillStyle = game.hoverBlocked ? '#ff9688' : '#ffe8a8';
+          ctx.textAlign = 'center';
+          ctx.fillText(tag, lx, ly);
+          ctx.restore();
+        }
+      } else {
+        // Passive aim line
+        const dx = game.mouse.x - ox;
+        const dy = game.mouse.y - oy;
+        const d = Math.hypot(dx, dy) || 1;
+        const len = Math.min(d, 72);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 212, 128, 0.18)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(ox + (dx / d) * 14, oy + (dy / d) * 14);
+        ctx.lineTo(ox + (dx / d) * len, oy + (dy / d) * len);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
+  function drawPlayer() {
+    const p = game.player;
+    const cx = p.x + PLAYER_W / 2;
+    const footY = HUD_H + p.y + PLAYER_H;
+
+    // Flowing scarf behind player
+    ctx.save();
+    ctx.strokeStyle = game.checkpointLit ? '#ffd65c' : '#e08b36';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - p.facing * 2, HUD_H + p.y + 7);
+    for (const n of p.scarf) {
+      ctx.lineTo(n.x, HUD_H + n.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(cx, footY);
+    ctx.scale(p.squashX, p.squashY);
+
+    // Legs (animated stride)
+    const stride = p.onGround && Math.abs(p.vx) > 10 ? Math.sin(p.walkCycle) * 4.5 : 0;
+    ctx.fillStyle = '#1b1d29';
+    ctx.fillRect(-5 + stride, -7, 4, 7);
+    ctx.fillRect(1 - stride, -7, 4, 7);
+
+    // Cloak & torso
+    ctx.fillStyle = '#25293b';
+    ctx.beginPath();
+    ctx.roundRect(-8, -19, 16, 14, 4);
+    ctx.fill();
+
+    // Hooded head & visor
+    ctx.fillStyle = '#30364c';
+    ctx.beginPath();
+    ctx.arc(0, -18, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Glowing lamplighter eye
+    ctx.fillStyle = game.checkpointLit ? '#fff6ba' : '#ffd26b';
+    ctx.beginPath();
+    ctx.arc(p.facing * 3.5, -18, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Carried Ember Halo when Checkpoint is Lit
+    if (game.checkpointLit) {
+      const eGlow = ctx.createRadialGradient(0, -14, 2, 0, -14, 24);
+      eGlow.addColorStop(0, 'rgba(255, 224, 110, 0.38)');
+      eGlow.addColorStop(1, 'rgba(255, 175, 45, 0)');
+      ctx.fillStyle = eGlow;
+      ctx.beginPath();
+      ctx.arc(0, -14, 24, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+
+    // Articulated Brass Heat-Lance pointing at mouse
+    const ox = cx;
+    const oy = HUD_H + p.y + 10;
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.rotate(p.aimAngle);
+    ctx.fillStyle = '#9c7440';
+    ctx.fillRect(2, -2, 14, 4);
+    ctx.fillStyle = '#ffd573';
+    ctx.beginPath();
+    ctx.arc(16, 0, isMeltHeld() ? 3.5 : 2.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawParticlesAndSplashes() {
+    for (const sp of game.splashes) {
+      const a = sp.life / sp.maxLife;
+      ctx.save();
+      ctx.strokeStyle = sp.color;
+      ctx.globalAlpha = a * 0.85;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const pt of game.particles) {
+      const a = pt.life / pt.maxLife;
+      ctx.save();
+      ctx.fillStyle = pt.color;
+      ctx.globalAlpha = a;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.size * (0.4 + 0.6 * a), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawHUD(room) {
+    // Sleek dark obsidian header strip
+    ctx.fillStyle = '#12131d';
+    ctx.fillRect(0, 0, LOGICAL_W, HUD_H);
+    ctx.fillStyle = 'rgba(244, 181, 63, 0.25)';
+    ctx.fillRect(0, HUD_H - 1, LOGICAL_W, 1);
+
+    // Title & Current Room
+    ctx.fillStyle = '#f6c453';
+    ctx.font = '800 16px ui-sans-serif, system-ui';
+    ctx.textAlign = 'left';
+    ctx.fillText('WAXFALL', 18, 22);
+
+    ctx.fillStyle = '#b9ad95';
+    ctx.font = '600 11px ui-sans-serif, system-ui';
+    ctx.fillText(room.name, 18, 38);
+
+    // Current Objective Prompt
+    let objText = '';
+    if (game.victory) {
+      objText = `CITY BELL RUNG · ${game.victoryRoute === 'high' ? 'HIGH SHORTCUT' : 'SAFE STAIRS'} ROUTE COMPLETE`;
+    } else if (game.trapped) {
+      objText = game.trapReason;
+    } else if (room.id === 1 && !game.checkpointLit) {
+      objText = 'Move 2 wax → Narrow Landing (High)  or  4 wax → Safe Stairs (Low)';
+    } else if (room.id === 2 && !game.checkpointLit) {
+      objText = 'Reach the Checkpoint Altar · Both entrances converge here';
+    } else if (room.id === 2 && game.checkpointLit) {
+      objText = game.routeTaken === 'high'
+        ? 'Ember Lit! Melt 2 into High Step → Return via Room I High Bridge'
+        : 'Ember Lit! Return via Lower Arch → Room I Safe Stairs';
+    } else {
+      objText = 'Ember Lit! Carry it to the Sanctuary Bell on the left';
+    }
+
+    ctx.fillStyle = game.trapped ? '#ff8977' : '#f1e3c4';
+    ctx.font = '600 12.5px ui-sans-serif, system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText(objText, 440, 29);
+
+    // Conserved Wax Ledger (Real-time Exact Unit Proof)
+    const s1 = countWaxStats(game.rooms[1]);
+    const s2 = countWaxStats(game.rooms[2]);
+    const totalAll = s1.total + s2.total;
+
+    ctx.fillStyle = 'rgba(244, 181, 63, 0.10)';
+    ctx.strokeStyle = 'rgba(244, 181, 63, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(692, 8, 276, 32, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.font = '700 10.5px ui-sans-serif, system-ui';
+    ctx.fillStyle = '#ffd573';
+    ctx.fillText(`WAX CONSERVED: ${totalAll}/13`, 704, 21);
+
+    ctx.font = '600 10px ui-sans-serif, system-ui';
+    ctx.fillStyle = '#c8bca3';
+    if (room.id === 1) {
+      ctx.fillText(`R1 (${s1.total}/7): Bridge ${s1.source} · Land ${s1.narrow} · Stairs ${s1.stairs} · Entry ${s1.entry}`, 704, 34);
+    } else {
+      ctx.fillText(`R2 (${s2.total}/6): Span ${s2.source} · Step ${s2.narrow} · Low ${s2.stairs}`, 704, 34);
+    }
+
+    // Buttons (Reset Room [R] · Full Reset · Mute [M])
+    const drawBtn = (bx, bw, label, accent = false) => {
+      ctx.fillStyle = accent ? 'rgba(244, 181, 63, 0.18)' : 'rgba(255, 255, 255, 0.06)';
+      ctx.strokeStyle = accent ? 'rgba(244, 181, 63, 0.45)' : 'rgba(255, 255, 255, 0.16)';
+      ctx.beginPath();
+      ctx.roundRect(bx, 10, bw, 28, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f2e4c7';
+      ctx.font = '600 11px ui-sans-serif, system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, bx + bw / 2, 28);
+    };
+    drawBtn(980, 130, 'Reset Room (R)', game.trapped);
+    drawBtn(1118, 108, 'New Run (Shift+R)', false);
+    drawBtn(1234, 36, audio.muted ? 'Mute' : 'Snd', false);
+  }
+
+  function drawOverlays(room) {
+    // Transient room/route flash banner
+    if (game.bannerFlash.timer > 0 && !game.victory && !game.trapped) {
+      const alpha = Math.min(1, game.bannerFlash.timer * 1.4);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font = '700 13px ui-sans-serif, system-ui';
+      const w = ctx.measureText(game.bannerFlash.text).width + 32;
+      ctx.fillStyle = 'rgba(14, 15, 23, 0.84)';
+      ctx.strokeStyle = 'rgba(244, 181, 63, 0.45)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(LOGICAL_W / 2 - w / 2, HUD_H + 14, w, 30, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffe59c';
+      ctx.textAlign = 'center';
+      ctx.fillText(game.bannerFlash.text, LOGICAL_W / 2, HUD_H + 34);
+      ctx.restore();
+    }
+
+    // Subtle control ribbon on bottom-left of Room 1 during opening seconds
+    if (room.id === 1 && game.time < 12 && !game.victory) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, (12 - game.time) * 0.5);
+      const hint = 'WASD / Arrows: Move & Jump   ·   Hold Click / F: Melt Wax   ·   Down: Aim   ·   R: Reset';
+      ctx.font = '600 11px ui-sans-serif, system-ui';
+      const hw = ctx.measureText(hint).width + 24;
+      ctx.fillStyle = 'rgba(13, 14, 21, 0.78)';
+      ctx.beginPath();
+      ctx.roundRect(18, LOGICAL_H - 36, hw, 26, 5);
+      ctx.fill();
+      ctx.fillStyle = '#ddd0b3';
+      ctx.textAlign = 'left';
+      ctx.fillText(hint, 30, LOGICAL_H - 19);
+      ctx.restore();
+    }
+
+    // Trapped alert
+    if (game.trapped) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(16, 10, 12, 0.72)';
+      ctx.strokeStyle = '#ff7d66';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(LOGICAL_W / 2 - 220, HUD_H + 54, 440, 74, 10);
+      ctx.fill();
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffab9c';
+      ctx.font = '800 16px ui-sans-serif, system-ui';
+      ctx.fillText('CAUGHT IN UNCOOLED WAX', LOGICAL_W / 2, HUD_H + 84);
+      ctx.fillStyle = '#f5e7cb';
+      ctx.font = '600 13px ui-sans-serif, system-ui';
+      ctx.fillText('Press R to reset the room and recover safely', LOGICAL_W / 2, HUD_H + 109);
+      ctx.restore();
+    }
+
+    // Victory Summary Card (compact upper center so playfield stays visible)
+    if (game.victory) {
+      const s1 = countWaxStats(game.rooms[1]);
+      const s2 = countWaxStats(game.rooms[2]);
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 16, 26, 0.90)';
+      ctx.strokeStyle = '#f4b53f';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(LOGICAL_W / 2 - 245, HUD_H + 34, 490, 174, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffd86b';
+      ctx.font = '800 19px ui-sans-serif, system-ui';
+      ctx.fillText('SANCTUARY BELL RUNG', LOGICAL_W / 2, HUD_H + 68);
+
+      ctx.fillStyle = '#f2e6cb';
+      ctx.font = '600 13px ui-sans-serif, system-ui';
+      const routeLabel = game.victoryRoute === 'high'
+        ? 'Route Taken: HIGH SHORTCUT (2 wax → Narrow Landing · Bridge Kept)'
+        : 'Route Taken: SAFE STAIRS (4 wax → Lower Mold · Shortcut Broken)';
+      ctx.fillText(routeLabel, LOGICAL_W / 2, HUD_H + 96);
+
+      ctx.fillStyle = '#9fe2ba';
+      ctx.font = '600 12.5px ui-sans-serif, system-ui';
+      ctx.fillText(
+        `Wax Conserved: ${s1.total + s2.total}/13 units (R1: ${s1.total}/7 · R2: ${s2.total}/6) · Time: ${game.victoryTime.toFixed(1)}s`,
+        LOGICAL_W / 2,
+        HUD_H + 122
+      );
+
+      // Replay CTA button
+      ctx.fillStyle = '#f4b53f';
+      ctx.beginPath();
+      ctx.roundRect(LOGICAL_W / 2 - 115, HUD_H + 144, 230, 34, 7);
+      ctx.fill();
+      ctx.fillStyle = '#171310';
+      ctx.font = '800 13px ui-sans-serif, system-ui';
+      ctx.fillText('Try Other Route (Enter / Shift+R)', LOGICAL_W / 2, HUD_H + 165);
+      ctx.restore();
+    }
+  }
+
+  function render() {
+    const room = game.rooms[game.currentRoomId];
+    ctx.save();
+
+    // Subtle camera shake on splash / bell / checkpoint
+    if (game.shakeTime > 0) {
+      const sx = (Math.random() - 0.5) * game.shakeAmp * 2;
+      const sy = (Math.random() - 0.5) * game.shakeAmp * 2;
+      ctx.translate(sx, sy);
+    }
+
+    drawCityBackdrop(room);
+    drawSconces(room);
+    drawPlaques(room);
+    drawRoomStoneAndSump(room);
+    drawGuttersAndMolds(room);
+    drawShrines(room);
+    drawWaxUnits(room);
+    drawAimAndLandingPreview(room);
+    drawPlayer();
+    drawParticlesAndSplashes();
+
+    ctx.restore();
+    drawHUD(room);
+    drawOverlays(room);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Loop & HiDPI Resize
+  // ---------------------------------------------------------------------------
+  function resizeCanvas() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = LOGICAL_W * dpr;
+    canvas.height = LOGICAL_H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+
+  let lastTs = performance.now();
+  function frame(now) {
+    const rawDt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
+    lastTs = now;
+    // Sub-step physics to keep collisions deterministic under frame spikes
+    let rem = rawDt;
+    while (rem > 0) {
+      const step = Math.min(rem, 1 / 60);
+      update(step);
+      rem -= step;
+    }
+    render();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

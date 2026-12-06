@@ -1,0 +1,14 @@
+{
+  "games": [
+    {"id":"polish-after-dark","title":"Polish After Dark","batch":"arcade","players":1},
+    {"id":"whipwake","title":"Whipwake","batch":"arcade","players":1},
+    {"id":"rivet-drop","title":"Rivet Drop","batch":"arcade","players":1},
+    {"id":"breakfast-downhill","title":"Breakfast Downhill","batch":"arcade","players":1},
+    {"id":"scrap-spit","title":"Scrap Spit","batch":"arcade","players":1},
+    {"id":"rain-catcher","title":"Rain Catcher","batch":"studio","players":1},
+    {"id":"bubblewright","title":"Bubblewright","batch":"studio","players":1},
+    {"id":"shutter-flock","title":"Shutter Flock","batch":"studio","players":1},
+    {"id":"pocket-cranes","title":"Pocket Cranes","batch":"studio","players":1},
+    {"id":"inkline","title":"Inkline","batch":"studio","players":1}
+  ]
+}

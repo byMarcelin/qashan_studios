@@ -1,6 +1,14 @@
 const app = document.getElementById("app");
 const progress = document.getElementById("progress");
-const storageKey = "qashan.playtest.solo:" + location.pathname.replace(/index\.html$/, "");
+const batches = new Map([
+  ["arcade", "الدفعة الأولى · ألعاب الحركة"],
+  ["studio", "الدفعة الثانية · النقر والمحاكاة"],
+  ["previous", "التجربة السابقة"],
+]);
+const requestedBatch = new URLSearchParams(location.search).get("batch");
+const batch = batches.has(requestedBatch) ? requestedBatch : "arcade";
+const oldKey = "qashan.playtest.solo:" + location.pathname.replace(/index\.html$/, "");
+const storageKey = batch === "previous" ? oldKey : oldKey + "#" + batch;
 const gameMs = 180_000;
 const arabicNumber = new Intl.NumberFormat("ar", {numberingSystem: "arab", useGrouping: false});
 const number = value => arabicNumber.format(value);
@@ -118,7 +126,7 @@ async function readCatalog() {
     if (!response.ok) throw new Error("Catalog unavailable");
     const data = await response.json();
     const items = Array.isArray(data) ? data : data.games;
-    catalog = items.filter(({id, title}) => typeof id === "string" &&
+    catalog = items.filter(game => (game.batch ?? "previous") === batch).filter(({id, title}) => typeof id === "string" &&
       /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && typeof title === "string");
     catalogError = "";
   } catch {
@@ -132,6 +140,15 @@ function showLobby() {
   const ready = catalog.filter(game => game.ready === true);
   const lobby = panel("panel setup", "تجربة الألعاب",
     "جرّب كل لعبة لمدة ثلاث دقائق بترتيب عشوائي. يتوقف المؤقت أثناء التقييم. قيّم كل لعبة ثم اختر لعبتك المفضلة.");
+  const lineup = element("nav", "", "batch-picker");
+  lineup.setAttribute("aria-label", "دفعات الألعاب");
+  for (const [id, title] of batches) {
+    const link = element("a", title, "batch-link");
+    link.href = "?batch=" + id;
+    if (id === batch) link.setAttribute("aria-current", "page");
+    lineup.append(link);
+  }
+  lobby.append(lineup);
   const inventory = element("div", "", "inventory");
   for (const [label, value] of [
     ["الألعاب الجاهزة", number(ready.length) + " من " + number(catalog.length)],
@@ -185,7 +202,10 @@ function showPlay() {
   const game = session.order[session.index];
   const heading = element("section", "", "play-head");
   const label = element("div");
-  label.append(element("h1", "جرّب اللعبة"), element("p", "اضغط على مفتاح R لإعادة تشغيل اللعبة. انقر على منطقة اللعب إذا توقفت مفاتيح التحكم عن الاستجابة.", "muted"));
+  const hasMenu = catalog.some(entry => entry.id === game.id && entry.menu === true);
+  label.append(element("h1", "جرّب اللعبة"), element("p", hasMenu
+    ? "ابدأ من قائمة اللعبة. يُحتسب الوقت أثناء اللعب فقط."
+    : "اضغط على مفتاح R لإعادة تشغيل اللعبة. انقر على منطقة اللعب إذا توقفت مفاتيح التحكم عن الاستجابة.", "muted"));
   const controls = element("div", "", "play-controls");
   const timer = element("div", "", "clock");
   timer.setAttribute("aria-label", "الوقت المتبقي");
@@ -218,7 +238,7 @@ function showPlay() {
   app.append(heading, track, shell);
 
   const view = {frame, timer, fill, pause, overlay, status, ready: false, manual: false, error: false,
-    active: false, lastTick: 0, lastSave: 0, request: 0, timeout: 0};
+    active: false, gamePlaying: !hasMenu, lastTick: 0, lastSave: 0, request: 0, timeout: 0};
   play = view;
   paintTime(view);
   pause.addEventListener("click", () => {
@@ -269,7 +289,7 @@ function finishPlay(view) {
 }
 
 function updateTime(view, now = performance.now()) {
-  session.remainingMs = Math.max(0, session.remainingMs - (now - view.lastTick));
+  if (view.gamePlaying) session.remainingMs = Math.max(0, session.remainingMs - Math.max(0, now - view.lastTick));
   view.lastTick = now;
   paintTime(view);
   if (session.remainingMs <= 0) {
@@ -319,6 +339,10 @@ function syncPlay() {
 window.addEventListener("message", event => {
   const view = play;
   if (!view || event.origin !== location.origin || event.source !== view.frame.contentWindow) return;
+  if (event.data?.type === "qashan:activity" && typeof event.data.playing === "boolean") {
+    if (view.active && !updateTime(view)) return;
+    view.gamePlaying = event.data.playing;
+  }
   if (event.data?.type === "qashan:error") {
     console.warn("Game error", event.data.message);
     showGameError(view, "توقفت اللعبة بشكل غير متوقع.");
@@ -429,7 +453,7 @@ function scoredGames() {
 
 function reportText(games) {
   const winner = games.find(game => game.id === session.winner);
-  const header = "نتائج تجربة استوديوهات قاشان · عدد الألعاب " + number(games.length) + " · وقت اللعب " + timeText(playedMs());
+  const header = "نتائج تجربة استوديوهات قاشان · " + batches.get(batch) + " · عدد الألعاب " + number(games.length) + " · وقت اللعب " + timeText(playedMs());
   const listing = games.map((game, i) => {
     const scores = criteria.map(([key, title]) => title + " " + fraction(game.scores[key], 5)).join(" · ");
     return [number(i + 1) + ". " + isolate(game.title) + " — " + fraction(game.total, 25), scores,
@@ -440,6 +464,7 @@ function reportText(games) {
 
 function downloadResults(games) {
   const data = {
+    batch,
     playedMinutes: playedMs() / 60_000,
     ratingScale: [0, 5],
     winner: session.winner || null,

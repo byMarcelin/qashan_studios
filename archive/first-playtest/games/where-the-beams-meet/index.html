@@ -1,0 +1,1007 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Where the Beams Meet</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #090c12;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+</style>
+<canvas aria-label="Where the Beams Meet"></canvas>
+<script type="module">
+  import { createGame } from '../../base/runtime.js';
+
+  const CHAMBER = {
+    left: 48,
+    right: 912,
+    top: 46,
+    floorY: 468,
+    width: 864,
+    height: 422,
+  };
+
+  const BEAM_HALF_ANGLE = 0.148;
+  const BEAM_RANGE = 1150;
+  const MANUAL_TURN_SPEED = 1.55;
+  const ASSIST_TURN_SPEED = 0.48;
+  const GRAVITY = 680;
+  const MAX_FALL_SPEED = 490;
+  const CATCH_TARGET = 2;
+  const TOTAL_PASSES = 3;
+
+  const PASSES = [
+    { startX: 225, startY: 205, vx: 82, hatchX: 540, hatchWidth: 126 },
+    { startX: 855, startY: 192, vx: -96, hatchX: 295, hatchWidth: 122 },
+    { startX: 105, startY: 184, vx: 110, hatchX: 695, hatchWidth: 118 },
+  ];
+
+  const P1_COLOR = {
+    name: 'cyan',
+    hex: '#3ce8ff',
+    rgb: '60, 232, 255',
+    dark: '#0f566b',
+  };
+
+  const P2_COLOR = {
+    name: 'amber',
+    hex: '#ff9e2c',
+    rgb: '255, 158, 44',
+    dark: '#6e3f0b',
+  };
+
+  function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+  }
+
+  function pointInCone(px, py, lamp) {
+    const dx = px - lamp.x;
+    const dy = py - lamp.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 22 || dist > BEAM_RANGE) return false;
+    const aimX = Math.sin(lamp.tilt);
+    const aimY = Math.cos(lamp.tilt);
+    const forward = dx * aimX + dy * aimY;
+    if (forward <= 20) return false;
+    const perp = Math.abs(dx * aimY - dy * aimX);
+    return Math.atan2(perp, forward) <= BEAM_HALF_ANGLE;
+  }
+
+  function conePolygon(lamp) {
+    const a1 = lamp.tilt - BEAM_HALF_ANGLE;
+    const a2 = lamp.tilt + BEAM_HALF_ANGLE;
+    return [
+      { x: lamp.x, y: lamp.y },
+      { x: lamp.x + Math.sin(a1) * BEAM_RANGE, y: lamp.y + Math.cos(a1) * BEAM_RANGE },
+      { x: lamp.x + Math.sin(a2) * BEAM_RANGE, y: lamp.y + Math.cos(a2) * BEAM_RANGE },
+    ];
+  }
+
+  function createDustMotes() {
+    const motes = [];
+    for (let i = 0; i < 34; i++) {
+      motes.push({
+        x: CHAMBER.left + 20 + ((i * 197) % (CHAMBER.width - 40)),
+        y: CHAMBER.top + 30 + ((i * 131) % (CHAMBER.height - 60)),
+        vx: ((i % 5) - 2) * 5,
+        vy: -4 - (i % 4) * 2.5,
+        r: 1.2 + (i % 3) * 0.7,
+        phase: i * 0.9,
+      });
+    }
+    return motes;
+  }
+
+  function spawnPass(state, passIndex, resetLamps) {
+    const spec = PASSES[passIndex];
+    state.passIndex = passIndex;
+    state.hatch.x = spec.hatchX;
+    state.hatch.width = spec.hatchWidth;
+    state.hatch.slam = 0;
+    state.hatch.flash = 0;
+
+    state.ghost = {
+      x: spec.startX,
+      y: spec.startY,
+      targetY: spec.startY,
+      vx: spec.vx,
+      vy: 0,
+      radius: 21,
+      coreRadius: 8,
+      beams: 0,
+      hitP1: false,
+      hitP2: false,
+      solid: false,
+      solidMix: 0,
+      faceMix: 1,
+      wobble: 0,
+    };
+
+    if (resetLamps) {
+      // Frame 1 opens with P1's beam already illuminating the ghost's face.
+      state.lamp1.tilt = clamp(
+        Math.atan2(spec.startX - state.lamp1.x, spec.startY - state.lamp1.y),
+        state.lamp1.minTilt,
+        state.lamp1.maxTilt
+      );
+      // P2 starts aimed away so the player sees single-beam drift before overlap.
+      state.lamp2.tilt = -0.42;
+    }
+
+    updateGhostLighting(state);
+    state.ghost.faceMix = state.ghost.beams >= 1 ? 1 : 0;
+  }
+
+  function updateGhostLighting(state) {
+    const g = state.ghost;
+    const hit1 = pointInCone(g.x, g.y, state.lamp1);
+    const hit2 = pointInCone(g.x, g.y, state.lamp2);
+    g.hitP1 = hit1;
+    g.hitP2 = hit2;
+    g.beams = (hit1 ? 1 : 0) + (hit2 ? 1 : 0);
+    g.solid = g.beams === 2;
+  }
+
+  function spawnParticles(state, x, y, color, count, speed, upwardBias = 0) {
+    for (let i = 0; i < count; i++) {
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.5;
+      const mag = speed * (0.45 + Math.random() * 0.75);
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * mag,
+        vy: Math.sin(angle) * mag - upwardBias,
+        life: 0.35 + Math.random() * 0.35,
+        maxLife: 0.7,
+        r: 2 + Math.random() * 3,
+        color,
+      });
+    }
+  }
+
+  function spawnRing(state, x, y, color, maxRadius) {
+    state.rings.push({
+      x,
+      y,
+      r: 12,
+      maxRadius,
+      life: 0.28,
+      maxLife: 0.28,
+      color,
+    });
+  }
+
+  function createInitialState() {
+    const state = {
+      time: 0,
+      twoPlayer: false,
+      caught: 0,
+      missed: 0,
+      passIndex: 0,
+      passResults: [null, null, null],
+      phase: 'playing', // 'playing' | 'pass_end' | 'round_end'
+      phaseTimer: 0,
+      bannerText: '',
+      bannerColor: '#e8f1ff',
+      outcome: null, // 'win' | 'lose'
+      solidClickCooldown: 0,
+      modeFlash: 0,
+      lamp1: {
+        id: 'P1',
+        x: 140,
+        y: 60,
+        tilt: 0.5,
+        minTilt: -0.25,
+        maxTilt: 1.38,
+        color: P1_COLOR,
+      },
+      lamp2: {
+        id: 'P2',
+        x: 820,
+        y: 60,
+        tilt: -0.42,
+        minTilt: -1.38,
+        maxTilt: 0.25,
+        color: P2_COLOR,
+      },
+      hatch: {
+        x: PASSES[0].hatchX,
+        width: PASSES[0].hatchWidth,
+        slam: 0,
+        flash: 0,
+      },
+      ghost: null,
+      particles: [],
+      rings: [],
+      motes: createDustMotes(),
+    };
+
+    spawnPass(state, 0, true);
+    return state;
+  }
+
+  function resolvePass(state, result, label, color, api) {
+    state.passResults[state.passIndex] = result;
+    if (result === 'caught') {
+      state.caught += 1;
+    } else {
+      state.missed += 1;
+    }
+
+    state.bannerText = label;
+    state.bannerColor = color;
+
+    const remaining = TOTAL_PASSES - (state.passIndex + 1);
+    if (state.caught >= CATCH_TARGET) {
+      state.phase = 'round_end';
+      state.outcome = 'win';
+      state.phaseTimer = 0;
+    } else if (state.caught + remaining < CATCH_TARGET) {
+      state.phase = 'round_end';
+      state.outcome = 'lose';
+      state.phaseTimer = 0;
+    } else {
+      state.phase = 'pass_end';
+      state.phaseTimer = 0.9;
+    }
+  }
+
+  function updateLamps(state, dt, api) {
+    const l1 = state.lamp1;
+    let dir1 = 0;
+    if (api.down('KeyA')) dir1 -= 1;
+    if (api.down('KeyD')) dir1 += 1;
+    l1.tilt = clamp(l1.tilt + dir1 * MANUAL_TURN_SPEED * dt, l1.minTilt, l1.maxTilt);
+
+    const l2 = state.lamp2;
+    if (state.twoPlayer) {
+      let dir2 = 0;
+      if (api.down('ArrowLeft')) dir2 -= 1;
+      if (api.down('ArrowRight')) dir2 += 1;
+      l2.tilt = clamp(l2.tilt + dir2 * MANUAL_TURN_SPEED * dt, l2.minTilt, l2.maxTilt);
+    } else if (state.ghost && state.phase === 'playing') {
+      const g = state.ghost;
+      const leadX = g.x + g.vx * 0.32;
+      const leadY = g.y + g.vy * 0.16;
+      const wobbleOffset = Math.sin(state.time * 1.45) * 0.085;
+      const desired = clamp(
+        Math.atan2(leadX - l2.x, leadY - l2.y) + wobbleOffset,
+        l2.minTilt,
+        l2.maxTilt
+      );
+      const diff = desired - l2.tilt;
+      const maxStep = ASSIST_TURN_SPEED * dt;
+      if (Math.abs(diff) <= maxStep) {
+        l2.tilt = desired;
+      } else {
+        l2.tilt += Math.sign(diff) * maxStep;
+      }
+    }
+  }
+
+  function updateGhost(state, dt, api) {
+    const g = state.ghost;
+    if (!g) return;
+
+    const wasSolid = g.solid;
+    updateGhostLighting(state);
+
+    if (g.solid && !wasSolid) {
+      spawnRing(state, g.x, g.y, '#fff7cf', 52);
+      if (state.solidClickCooldown <= 0) {
+        api.sound('click');
+        state.solidClickCooldown = 0.24;
+      }
+    } else if (!g.solid && wasSolid) {
+      spawnRing(state, g.x, g.y, '#9bd6ff', 36);
+    }
+
+    const mixRate = g.solid ? 14 : 8;
+    g.solidMix += ((g.solid ? 1 : 0) - g.solidMix) * Math.min(1, dt * mixRate);
+    g.faceMix += ((g.beams >= 1 ? 1 : 0) - g.faceMix) * Math.min(1, dt * 12);
+    g.wobble += dt * 5.2;
+
+    g.x += g.vx * dt;
+
+    if (g.solid) {
+      g.vy = Math.min(MAX_FALL_SPEED, g.vy + GRAVITY * dt);
+      g.y += g.vy * dt;
+    } else {
+      const targetVy = clamp((g.targetY - g.y) * 3.4, -220, 180);
+      g.vy += (targetVy - g.vy) * Math.min(1, dt * 7.5);
+      g.y += g.vy * dt;
+      if (g.y > CHAMBER.floorY - 24) {
+        g.y = CHAMBER.floorY - 24;
+        g.vy = Math.min(g.vy, -35);
+      }
+    }
+
+    // Floor & open hatch checks (only a solid ghost can drop through or hit floor)
+    if (g.solid && g.y + g.radius * 0.72 >= CHAMBER.floorY) {
+      const halfCatch = state.hatch.width * 0.5 - 8;
+      if (Math.abs(g.x - state.hatch.x) <= halfCatch) {
+        g.y = CHAMBER.floorY + 14;
+        state.hatch.slam = 1;
+        state.hatch.flash = 1;
+        spawnParticles(state, state.hatch.x, CHAMBER.floorY, '#fff3b8', 18, 220, 120);
+        spawnParticles(state, state.hatch.x, CHAMBER.floorY, '#3ce8ff', 10, 160, 90);
+        spawnRing(state, state.hatch.x, CHAMBER.floorY, '#fff6c4', 86);
+        api.sound('hit');
+        api.sound('score');
+        api.hitstop(0.075);
+        api.shake(8, 0.22);
+        resolvePass(state, 'caught', 'HATCH SLAM! CAUGHT', '#8effc1', api);
+        return;
+      }
+
+      g.y = CHAMBER.floorY - g.radius * 0.8;
+      spawnParticles(state, g.x, CHAMBER.floorY, '#ff9866', 16, 190, 110);
+      spawnRing(state, g.x, CHAMBER.floorY, '#ff7d54', 58);
+      api.sound('hit');
+      api.sound('fail');
+      api.hitstop(0.06);
+      api.shake(7, 0.2);
+      resolvePass(state, 'missed', 'FLOOR HIT — PASS LOST', '#ff8e7a', api);
+      return;
+    }
+
+    // Chamber escape check
+    if ((g.vx > 0 && g.x > CHAMBER.right + 18) || (g.vx < 0 && g.x < CHAMBER.left - 18)) {
+      api.sound('fail');
+      api.shake(3.5, 0.14);
+      resolvePass(state, 'missed', 'ESCAPED — PASS LOST', '#ff8e7a', api);
+    }
+  }
+
+  function updateAmbient(state, dt) {
+    state.solidClickCooldown = Math.max(0, state.solidClickCooldown - dt);
+    state.modeFlash = Math.max(0, state.modeFlash - dt * 2);
+    state.hatch.flash = Math.max(0, state.hatch.flash - dt * 2.8);
+
+    for (const m of state.motes) {
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      if (m.y < CHAMBER.top + 12) m.y = CHAMBER.floorY - 12;
+      if (m.x < CHAMBER.left + 12) m.x = CHAMBER.right - 12;
+      if (m.x > CHAMBER.right - 12) m.x = CHAMBER.left + 12;
+    }
+
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const p = state.particles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        state.particles.splice(i, 1);
+        continue;
+      }
+      p.vy += 420 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+    }
+
+    for (let i = state.rings.length - 1; i >= 0; i--) {
+      const r = state.rings[i];
+      r.life -= dt;
+      if (r.life <= 0) {
+        state.rings.splice(i, 1);
+        continue;
+      }
+      const t = 1 - r.life / r.maxLife;
+      r.r = 12 + (r.maxRadius - 12) * (1 - (1 - t) * (1 - t));
+    }
+  }
+
+  function updateState(state, dt, api) {
+    state.time += dt;
+
+    if (api.pressed('KeyP')) {
+      state.twoPlayer = !state.twoPlayer;
+      state.modeFlash = 1;
+      api.sound('click');
+    }
+
+    updateAmbient(state, dt);
+
+    if (state.phase === 'playing') {
+      updateLamps(state, dt, api);
+      updateGhost(state, dt, api);
+    } else if (state.phase === 'pass_end') {
+      updateLamps(state, dt, api);
+      state.phaseTimer -= dt;
+      if (state.phaseTimer <= 0) {
+        state.phase = 'playing';
+        state.bannerText = '';
+        spawnPass(state, state.passIndex + 1, false);
+      }
+    }
+  }
+
+  function tracePolygon(ctx, pts) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.closePath();
+  }
+
+  function drawChamber(ctx, state) {
+    // Outer frame
+    ctx.fillStyle = '#090d16';
+    ctx.fillRect(0, 0, 960, 540);
+
+    // Chamber interior backdrop
+    const bg = ctx.createLinearGradient(0, CHAMBER.top, 0, CHAMBER.floorY);
+    bg.addColorStop(0, '#0f1624');
+    bg.addColorStop(0.65, '#151f31');
+    bg.addColorStop(1, '#1b263b');
+    ctx.fillStyle = bg;
+    ctx.fillRect(CHAMBER.left, CHAMBER.top, CHAMBER.width, CHAMBER.height);
+
+    // Architectural stone pillars and ribs
+    ctx.strokeStyle = 'rgba(130, 160, 210, 0.08)';
+    ctx.lineWidth = 2;
+    for (let x = CHAMBER.left + 108; x < CHAMBER.right; x += 108) {
+      ctx.beginPath();
+      ctx.moveTo(x, CHAMBER.top);
+      ctx.lineTo(x, CHAMBER.floorY);
+      ctx.stroke();
+    }
+    for (let y = CHAMBER.top + 84; y < CHAMBER.floorY; y += 84) {
+      ctx.beginPath();
+      ctx.moveTo(CHAMBER.left, y);
+      ctx.lineTo(CHAMBER.right, y);
+      ctx.stroke();
+    }
+
+    // Chamber side walls
+    ctx.fillStyle = '#1d2536';
+    ctx.fillRect(0, CHAMBER.top, CHAMBER.left, CHAMBER.height + 28);
+    ctx.fillRect(CHAMBER.right, CHAMBER.top, 960 - CHAMBER.right, CHAMBER.height + 28);
+
+    // Wall bevels
+    ctx.strokeStyle = '#33425e';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(CHAMBER.left, CHAMBER.top, CHAMBER.width, CHAMBER.height);
+
+    // Ceiling girder
+    ctx.fillStyle = '#182030';
+    ctx.fillRect(CHAMBER.left - 8, CHAMBER.top - 10, CHAMBER.width + 16, 14);
+    ctx.strokeStyle = '#3a4a68';
+    ctx.strokeRect(CHAMBER.left - 8, CHAMBER.top - 10, CHAMBER.width + 16, 14);
+
+    // Floor slab (left and right of open hatch)
+    const hLeft = state.hatch.x - state.hatch.width / 2;
+    const hRight = state.hatch.x + state.hatch.width / 2;
+
+    ctx.fillStyle = '#202a3d';
+    ctx.fillRect(CHAMBER.left, CHAMBER.floorY, hLeft - CHAMBER.left, 34);
+    ctx.fillRect(hRight, CHAMBER.floorY, CHAMBER.right - hRight, 34);
+
+    // Floor top highlight
+    ctx.fillStyle = '#3e4f6e';
+    ctx.fillRect(CHAMBER.left, CHAMBER.floorY, hLeft - CHAMBER.left, 4);
+    ctx.fillRect(hRight, CHAMBER.floorY, CHAMBER.right - hRight, 4);
+
+    // Subtle ground shadow under ghost when solid or descending
+    const g = state.ghost;
+    if (g && state.phase === 'playing') {
+      const overHatch = Math.abs(g.x - state.hatch.x) < state.hatch.width * 0.5 - 6;
+      if (!overHatch && g.x > CHAMBER.left + 14 && g.x < CHAMBER.right - 14) {
+        const proximity = clamp((g.y - 120) / (CHAMBER.floorY - 120), 0.15, 1);
+        const alpha = (0.12 + 0.35 * g.solidMix) * proximity;
+        ctx.fillStyle = `rgba(5, 8, 14, ${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(g.x, CHAMBER.floorY + 2, 14 + 10 * g.solidMix, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  function drawHatch(ctx, state) {
+    const h = state.hatch;
+    const left = h.x - h.width / 2;
+    const right = h.x + h.width / 2;
+    const top = CHAMBER.floorY;
+    const depth = 46;
+
+    // Containment shaft interior
+    const pitGrad = ctx.createLinearGradient(0, top, 0, top + depth);
+    pitGrad.addColorStop(0, '#09111b');
+    pitGrad.addColorStop(1, '#04060a');
+    ctx.fillStyle = pitGrad;
+    ctx.fillRect(left, top, h.width, depth);
+
+    // Downward containment guide chevrons inside open pit
+    if (h.slam < 0.5) {
+      const pulse = 0.35 + 0.25 * Math.sin(state.time * 4.2);
+      ctx.strokeStyle = `rgba(110, 240, 210, ${pulse.toFixed(3)})`;
+      ctx.lineWidth = 2;
+      for (let row = 0; row < 2; row++) {
+        const cy = top + 14 + row * 15;
+        ctx.beginPath();
+        ctx.moveTo(h.x - 22, cy - 4);
+        ctx.lineTo(h.x, cy + 5);
+        ctx.lineTo(h.x + 22, cy - 4);
+        ctx.stroke();
+      }
+    }
+
+    // Rim hazard brackets
+    ctx.fillStyle = '#e5a93c';
+    ctx.fillRect(left - 10, top, 10, 8);
+    ctx.fillRect(right, top, 10, 8);
+
+    // Procedural steel hatch flaps (angled down when open, snapped horizontal on slam)
+    const flapLen = h.width * 0.5 - 1;
+    const openAngle = 1.28; // radians downward from horizontal
+    const angle = openAngle * (1 - h.slam);
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = h.slam > 0.5 ? '#9cf5c8' : '#7388ab';
+
+    // Left flap
+    ctx.beginPath();
+    ctx.moveTo(left + 2, top + 2);
+    ctx.lineTo(left + 2 + Math.cos(angle) * flapLen, top + 2 + Math.sin(angle) * flapLen);
+    ctx.stroke();
+
+    // Right flap
+    ctx.beginPath();
+    ctx.moveTo(right - 2, top + 2);
+    ctx.lineTo(right - 2 - Math.cos(angle) * flapLen, top + 2 + Math.sin(angle) * flapLen);
+    ctx.stroke();
+    ctx.restore();
+
+    if (h.flash > 0) {
+      ctx.fillStyle = `rgba(180, 255, 220, ${(h.flash * 0.55).toFixed(3)})`;
+      ctx.fillRect(left - 6, top - 6, h.width + 12, 16);
+    }
+  }
+
+  function drawBeamSplash(ctx, lamp) {
+    const a1 = lamp.tilt - BEAM_HALF_ANGLE;
+    const a2 = lamp.tilt + BEAM_HALF_ANGLE;
+    if (Math.cos(a1) <= 0.08 || Math.cos(a2) <= 0.08) return;
+    const dy = CHAMBER.floorY - lamp.y;
+    const x1 = lamp.x + dy * Math.tan(a1);
+    const x2 = lamp.x + dy * Math.tan(a2);
+    const minX = Math.max(CHAMBER.left, Math.min(x1, x2));
+    const maxX = Math.min(CHAMBER.right, Math.max(x1, x2));
+    if (maxX <= minX) return;
+    const cx = (minX + maxX) * 0.5;
+    const rx = (maxX - minX) * 0.5;
+    const grad = ctx.createRadialGradient(cx, CHAMBER.floorY, 2, cx, CHAMBER.floorY, rx);
+    grad.addColorStop(0, `rgba(${lamp.color.rgb}, 0.35)`);
+    grad.addColorStop(1, `rgba(${lamp.color.rgb}, 0)`);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.ellipse(cx, CHAMBER.floorY, rx, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawBeamsAndOverlap(ctx, state) {
+    const poly1 = conePolygon(state.lamp1);
+    const poly2 = conePolygon(state.lamp2);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(CHAMBER.left, CHAMBER.top, CHAMBER.width, CHAMBER.height);
+    ctx.clip();
+
+    // Draw individual translucent cones
+    for (const [lamp, poly] of [[state.lamp1, poly1], [state.lamp2, poly2]]) {
+      const endX = lamp.x + Math.sin(lamp.tilt) * 580;
+      const endY = lamp.y + Math.cos(lamp.tilt) * 580;
+      const grad = ctx.createLinearGradient(lamp.x, lamp.y, endX, endY);
+      grad.addColorStop(0, `rgba(${lamp.color.rgb}, 0.34)`);
+      grad.addColorStop(0.65, `rgba(${lamp.color.rgb}, 0.16)`);
+      grad.addColorStop(1, `rgba(${lamp.color.rgb}, 0.06)`);
+
+      tracePolygon(ctx, poly);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Subtle crisp beam edges for clear cone readability
+      ctx.strokeStyle = `rgba(${lamp.color.rgb}, 0.36)`;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      drawBeamSplash(ctx, lamp);
+    }
+
+    // Exact overlap region rendered bright white-gold by clipping poly1 and filling poly2
+    ctx.save();
+    tracePolygon(ctx, poly1);
+    ctx.clip();
+    tracePolygon(ctx, poly2);
+
+    const overlapGrad = ctx.createRadialGradient(
+      state.ghost ? state.ghost.x : 480,
+      state.ghost ? state.ghost.y : 260,
+      10,
+      480,
+      260,
+      360
+    );
+    overlapGrad.addColorStop(0, 'rgba(255, 253, 224, 0.56)');
+    overlapGrad.addColorStop(1, 'rgba(255, 246, 196, 0.34)');
+    ctx.fillStyle = overlapGrad;
+    ctx.fill();
+
+    // Luminous overlap edge highlight
+    ctx.strokeStyle = 'rgba(255, 255, 240, 0.85)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    // Dust motes react to beams and overlap
+    for (const m of state.motes) {
+      const in1 = pointInCone(m.x, m.y, state.lamp1);
+      const in2 = pointInCone(m.x, m.y, state.lamp2);
+      const hits = (in1 ? 1 : 0) + (in2 ? 1 : 0);
+      if (hits === 2) {
+        ctx.fillStyle = 'rgba(255, 252, 220, 0.92)';
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, m.r * 1.45, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (hits === 1) {
+        ctx.fillStyle = in1 ? 'rgba(130, 242, 255, 0.6)' : 'rgba(255, 200, 120, 0.6)';
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, m.r * 1.1, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = 'rgba(170, 195, 235, 0.14)';
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, m.r * 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  function drawGhost(ctx, state) {
+    const g = state.ghost;
+    if (!g || (state.phase === 'pass_end' && state.passResults[state.passIndex] === 'caught')) return;
+
+    const bob = (1 - g.solidMix) * Math.sin(g.wobble) * 5;
+    const gx = g.x;
+    const gy = g.y + bob;
+    const dir = Math.sign(g.vx) || 1;
+
+    ctx.save();
+
+    // Vapor layer (fades out as ghost solidifies)
+    const vaporAlpha = (1 - g.solidMix) * (0.36 + 0.44 * g.faceMix);
+    if (vaporAlpha > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = vaporAlpha;
+
+      // Tint vapor toward active single beam color or pale spectral lavender
+      let bodyFill = '#8f9ec7';
+      let glowColor = 'rgba(143, 158, 199, 0.35)';
+      if (g.hitP1 && !g.hitP2) {
+        bodyFill = '#9df3ff';
+        glowColor = 'rgba(60, 232, 255, 0.45)';
+      } else if (g.hitP2 && !g.hitP1) {
+        bodyFill = '#ffd294';
+        glowColor = 'rgba(255, 158, 44, 0.45)';
+      }
+
+      // Soft outer aura
+      ctx.fillStyle = glowColor;
+      ctx.beginPath();
+      ctx.arc(gx, gy, g.radius + 11, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Wispy spectral silhouette with undulating tail
+      ctx.fillStyle = bodyFill;
+      ctx.beginPath();
+      ctx.arc(gx, gy - 2, g.radius, Math.PI, 0, false);
+      const skirtY = gy + g.radius + 7;
+      for (let i = 4; i >= 0; i--) {
+        const sx = gx - g.radius + (i / 4) * (g.radius * 2);
+        const wave = Math.sin(g.wobble * 1.4 + i * 1.3) * 4.5;
+        ctx.lineTo(sx, skirtY + wave);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Reveal haunted face when at least one beam illuminates the ghost
+      if (g.faceMix > 0.05) {
+        ctx.globalAlpha = vaporAlpha * g.faceMix;
+        ctx.fillStyle = '#0e1726';
+        // Eyes shifted slightly in drift direction
+        ctx.beginPath();
+        ctx.ellipse(gx - 7 + dir * 2.5, gy - 4, 3.3, 4.5, 0, 0, Math.PI * 2);
+        ctx.ellipse(gx + 7 + dir * 2.5, gy - 4, 3.3, 4.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Hollow O-mouth
+        ctx.beginPath();
+        ctx.ellipse(gx + dir * 2, gy + 7, 4.2, 5.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Solid silhouette layer (dense, sharp, heavy faceted stone-orb form)
+    if (g.solidMix > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = g.solidMix;
+
+      // Weight / drop speed lines above solid body
+      if (g.vy > 30) {
+        const streakAlpha = clamp(g.vy / 280, 0, 0.8) * g.solidMix;
+        ctx.strokeStyle = `rgba(255, 250, 210, ${streakAlpha.toFixed(3)})`;
+        ctx.lineWidth = 2;
+        for (const ox of [-14, -5, 5, 14]) {
+          ctx.beginPath();
+          ctx.moveTo(gx + ox, gy - 16);
+          ctx.lineTo(gx + ox - g.vx * 0.04, gy - 30 - g.vy * 0.07);
+          ctx.stroke();
+        }
+      }
+
+      // Faceted octagonal heavy silhouette
+      const r = g.radius + 1;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4 + Math.PI / 8;
+        const px = gx + Math.cos(a) * r;
+        const py = gy + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+
+      const solidGrad = ctx.createLinearGradient(gx - r, gy - r, gx + r, gy + r);
+      solidGrad.addColorStop(0, '#ffffff');
+      solidGrad.addColorStop(0.55, '#fff3bf');
+      solidGrad.addColorStop(1, '#d8c382');
+      ctx.fillStyle = solidGrad;
+      ctx.fill();
+
+      ctx.strokeStyle = '#182032';
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+
+      // Braced solid face
+      ctx.fillStyle = '#182032';
+      ctx.fillRect(gx - 10 + dir * 1.5, gy - 7, 6, 4.5);
+      ctx.fillRect(gx + 4 + dir * 1.5, gy - 7, 6, 4.5);
+      ctx.beginPath();
+      ctx.moveTo(gx - 7 + dir * 1.5, gy + 6);
+      ctx.lineTo(gx + 7 + dir * 1.5, gy + 6);
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Core indicator (the exact core point tested against both cones)
+    ctx.beginPath();
+    ctx.arc(gx, gy, g.solid ? 5 : 4, 0, Math.PI * 2);
+    ctx.fillStyle = g.solid ? '#ff6a2e' : (g.beams === 1 ? '#ffffff' : 'rgba(220, 235, 255, 0.45)');
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawLamp(ctx, lamp, label) {
+    ctx.save();
+    ctx.translate(lamp.x, lamp.y);
+
+    // Ceiling bracket
+    ctx.fillStyle = '#2a354b';
+    ctx.fillRect(-14, -18, 28, 12);
+
+    // Rotated spotlight barrel (tilt = 0 points straight down +y)
+    ctx.rotate(-lamp.tilt);
+    ctx.fillStyle = '#1e2738';
+    ctx.strokeStyle = lamp.color.hex;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-11, -6);
+    ctx.lineTo(11, -6);
+    ctx.lineTo(15, 18);
+    ctx.lineTo(-15, 18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing lens
+    ctx.fillStyle = lamp.color.hex;
+    ctx.fillRect(-12, 15, 24, 5);
+    ctx.restore();
+
+    // Lamp label tag near mount
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = lamp.color.hex;
+    ctx.fillText(label, lamp.x, lamp.y - 22);
+  }
+
+  function drawEffects(ctx, state) {
+    for (const r of state.rings) {
+      const alpha = r.life / r.maxLife;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const p of state.particles) {
+      ctx.save();
+      ctx.globalAlpha = clamp(p.life / p.maxLife, 0, 1);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawHud(ctx, state) {
+    // Top bar
+    ctx.textBaseline = 'middle';
+    ctx.font = '700 15px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#d8e6ff';
+    ctx.fillText('WHERE THE BEAMS MEET', 48, 22);
+
+    // 3 pass pips in center-left
+    const pipStartX = 335;
+    for (let i = 0; i < TOTAL_PASSES; i++) {
+      const px = pipStartX + i * 32;
+      const py = 22;
+      const res = state.passResults[i];
+      ctx.beginPath();
+      ctx.arc(px, py, 9, 0, Math.PI * 2);
+      if (res === 'caught') {
+        ctx.fillStyle = '#62f2ad';
+        ctx.fill();
+      } else if (res === 'missed') {
+        ctx.fillStyle = '#e8685a';
+        ctx.fill();
+      } else if (i === state.passIndex && state.phase === 'playing') {
+        ctx.fillStyle = '#24324a';
+        ctx.fill();
+        ctx.strokeStyle = '#fff3b8';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = '#1b2436';
+        ctx.fill();
+        ctx.strokeStyle = '#3d4f70';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+
+    ctx.font = '600 13px system-ui, sans-serif';
+    ctx.fillStyle = '#9cb4d8';
+    ctx.textAlign = 'left';
+    ctx.fillText(`CATCH ${state.caught}/${CATCH_TARGET} TO WIN`, 432, 22);
+
+    // Active mode badge on top right
+    const modeLabel = state.twoPlayer ? '2P CO-OP' : 'SOLO ASSIST';
+    ctx.textAlign = 'right';
+    ctx.fillStyle = state.modeFlash > 0 ? '#ffffff' : (state.twoPlayer ? '#ffb95e' : '#7ae7ff');
+    ctx.font = '700 13px system-ui, sans-serif';
+    ctx.fillText(`MODE: ${modeLabel}`, 912, 22);
+
+    // Bottom control bar
+    ctx.font = '600 13px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = P1_COLOR.hex;
+    ctx.fillText('P1: A / D  AIM LEFT LAMP', 48, 522);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#9db2d1';
+    ctx.fillText('P: TOGGLE PARTNER   ·   R: RESET', 480, 522);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = P2_COLOR.hex;
+    ctx.fillText(
+      state.twoPlayer ? 'P2: LEFT / RIGHT  AIM RIGHT LAMP' : 'P2: SLOW AUTO-FOLLOW (P FOR 2P)',
+      912,
+      522
+    );
+
+    // Opening contextual hint on Pass 1 before first catch/miss
+    if (state.phase === 'playing' && state.passIndex === 0 && state.time < 4.5) {
+      const fade = state.time > 3.5 ? 1 - (state.time - 3.5) : 1;
+      ctx.save();
+      ctx.globalAlpha = clamp(fade, 0, 1);
+      ctx.font = '600 15px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fff5c8';
+      ctx.fillText('OVERLAP BOTH BEAMS TO DROP THE GHOST INTO THE HATCH', 480, 92);
+      ctx.restore();
+    }
+
+    // Pass transition banner
+    if (state.phase === 'pass_end' && state.bannerText) {
+      ctx.save();
+      ctx.font = '800 26px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(8, 12, 20, 0.72)';
+      ctx.fillRect(280, 220, 400, 62);
+      ctx.strokeStyle = state.bannerColor;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(280, 220, 400, 62);
+      ctx.fillStyle = state.bannerColor;
+      ctx.fillText(state.bannerText, 480, 251);
+      ctx.restore();
+    }
+
+    // Round end overlay
+    if (state.phase === 'round_end') {
+      const won = state.outcome === 'win';
+      ctx.save();
+      ctx.fillStyle = 'rgba(8, 11, 18, 0.76)';
+      ctx.fillRect(CHAMBER.left, CHAMBER.top, CHAMBER.width, CHAMBER.height);
+
+      const accent = won ? '#7cffbe' : '#ff8a78';
+      ctx.fillStyle = '#141d2e';
+      ctx.fillRect(250, 175, 460, 160);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(250, 175, 460, 160);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = accent;
+      ctx.font = '800 30px system-ui, sans-serif';
+      ctx.fillText(won ? 'CHAMBER SEALED' : 'GHOSTS ESCAPED', 480, 220);
+
+      ctx.fillStyle = '#e4eeff';
+      ctx.font = '600 16px system-ui, sans-serif';
+      ctx.fillText(
+        `CAUGHT ${state.caught} OF ${TOTAL_PASSES}  (${state.twoPlayer ? '2P CO-OP' : 'SOLO ASSIST'})`,
+        480,
+        260
+      );
+
+      ctx.fillStyle = '#9cb4d8';
+      ctx.font = '600 14px system-ui, sans-serif';
+      ctx.fillText('PRESS R TO PLAY AGAIN   ·   P TO SWITCH PARTNER MODE', 480, 298);
+      ctx.restore();
+    }
+  }
+
+  createGame({
+    canvas: document.querySelector('canvas'),
+    width: 960,
+    height: 540,
+    start() {
+      return createInitialState();
+    },
+    update(state, dt, api) {
+      updateState(state, dt, api);
+    },
+    draw(state, ctx) {
+      drawChamber(ctx, state);
+      drawBeamsAndOverlap(ctx, state);
+      drawHatch(ctx, state);
+      drawGhost(ctx, state);
+      drawEffects(ctx, state);
+      drawLamp(ctx, state.lamp1, state.lamp1.id);
+      drawLamp(ctx, state.lamp2, state.twoPlayer ? 'P2' : 'P2 AUTO');
+      drawHud(ctx, state);
+    },
+  });
+</script>
+</html>

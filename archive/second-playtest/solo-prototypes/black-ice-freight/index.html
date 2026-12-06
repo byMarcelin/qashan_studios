@@ -1,0 +1,2118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Black Ice Freight — Frozen Harbor Logistics</title>
+<style>
+  :root {
+    --bg: #071019;
+    --panel: rgba(11, 22, 34, 0.90);
+    --panel-border: rgba(126, 208, 232, 0.22);
+    --ice: #9be7ff;
+    --warn: #ffb347;
+    --danger: #ff5a63;
+    --ok: #5ee6a8;
+    --text: #e6f3fa;
+    --muted: #7f9bb0;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: var(--bg); color: var(--text);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
+  #app {
+    position: relative; width: 100vw; height: 100vh;
+    display: flex; align-items: stretch; justify-content: stretch;
+  }
+  canvas#harbor {
+    display: block; width: 100%; height: 100%; cursor: crosshair;
+  }
+
+  /* Compact Diegetic Manifest Panel */
+  #hud-left {
+    position: absolute; top: 14px; left: 14px; width: 274px;
+    background: var(--panel); border: 1px solid var(--panel-border);
+    border-radius: 8px; padding: 12px 13px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(6px);
+    display: flex; flex-direction: column; gap: 9px;
+    pointer-events: auto;
+  }
+  .brand-row {
+    display: flex; justify-content: space-between; align-items: center;
+    border-bottom: 1px solid rgba(126, 208, 232, 0.16);
+    padding-bottom: 8px;
+  }
+  .brand-title {
+    font-size: 13px; font-weight: 800; letter-spacing: 0.12em;
+    color: var(--ice); text-transform: uppercase;
+  }
+  .turn-pill {
+    font-size: 12px; font-weight: 700; letter-spacing: 0.06em;
+    padding: 3px 8px; border-radius: 4px;
+    background: rgba(155, 231, 255, 0.12); border: 1px solid rgba(155, 231, 255, 0.28);
+    color: #fff;
+  }
+  .section-label {
+    font-size: 10px; font-weight: 700; letter-spacing: 0.12em;
+    color: var(--muted); text-transform: uppercase;
+  }
+  .order-list {
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .order-card {
+    position: relative; border-radius: 6px; padding: 8px 9px;
+    background: rgba(18, 35, 52, 0.85);
+    border: 1px solid rgba(126, 208, 232, 0.16);
+    transition: border-color 0.15s, background 0.15s, transform 0.12s;
+    cursor: pointer;
+  }
+  .order-card:hover:not(.locked):not(.done) {
+    border-color: rgba(155, 231, 255, 0.5);
+  }
+  .order-card.selected {
+    background: rgba(31, 69, 98, 0.92);
+    border-color: var(--ice);
+    box-shadow: 0 0 0 1px rgba(155, 231, 255, 0.35), inset 0 0 14px rgba(155, 231, 255, 0.12);
+  }
+  .order-card.locked {
+    opacity: 0.72; cursor: default;
+    border-style: dashed; border-color: rgba(255, 179, 71, 0.35);
+    background: rgba(24, 30, 42, 0.75);
+  }
+  .order-card.done {
+    opacity: 0.65; cursor: default;
+    border-color: rgba(94, 230, 168, 0.35);
+  }
+  .order-card.late {
+    opacity: 0.8; cursor: default;
+    border-color: rgba(255, 90, 99, 0.45);
+  }
+  .order-top {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 6px; margin-bottom: 4px;
+  }
+  .order-name {
+    font-size: 13px; font-weight: 700; color: #f2f9ff;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .hotkey {
+    font-size: 10px; font-weight: 700; color: var(--muted);
+    background: rgba(255,255,255,0.07); border-radius: 3px;
+    padding: 1px 4px;
+  }
+  .order-meta {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 11px; color: var(--muted);
+  }
+  .wt-badge {
+    font-weight: 700; color: #09131d; background: var(--ice);
+    padding: 1px 6px; border-radius: 3px; font-size: 11px;
+  }
+  .wt-badge.heavy { background: var(--warn); }
+  .status-tag {
+    font-size: 10px; font-weight: 800; letter-spacing: 0.06em;
+    padding: 2px 5px; border-radius: 3px; text-transform: uppercase;
+  }
+  .tag-ready { background: rgba(155,231,255,0.16); color: var(--ice); }
+  .tag-preview { background: rgba(255,179,71,0.16); color: var(--warn); }
+  .tag-ok { background: rgba(94,230,168,0.18); color: var(--ok); }
+  .tag-late { background: rgba(255,90,99,0.20); color: var(--danger); }
+
+  .add-btn {
+    position: absolute; right: 8px; bottom: 7px;
+    font-size: 10px; font-weight: 700; padding: 1px 5px;
+    border-radius: 3px; border: 1px solid rgba(155,231,255,0.35);
+    background: rgba(10, 22, 34, 0.8); color: var(--ice);
+    cursor: pointer;
+  }
+  .add-btn:hover { background: var(--ice); color: #071019; }
+
+  .hint-box {
+    font-size: 11px; line-height: 1.38; color: #b7cede;
+    background: rgba(7, 15, 24, 0.65); border-radius: 5px;
+    padding: 7px 9px; border-left: 2px solid var(--ice);
+  }
+
+  /* Bottom Action Bar */
+  #hud-bottom {
+    position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+    background: var(--panel); border: 1px solid var(--panel-border);
+    border-radius: 8px; padding: 9px 14px;
+    display: flex; align-items: center; gap: 14px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.55);
+    backdrop-filter: blur(6px);
+    min-width: 500px; max-width: calc(100vw - 320px);
+  }
+  #route-summary {
+    flex: 1; font-size: 12px; color: var(--text);
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  }
+  .metric {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-weight: 600;
+  }
+  .metric b { color: var(--ice); }
+  .metric.warn b { color: var(--warn); }
+  .metric.danger b { color: var(--danger); }
+  .metric.ok b { color: var(--ok); }
+
+  button.act {
+    border: 0; border-radius: 5px; padding: 8px 14px;
+    font-size: 12px; font-weight: 800; letter-spacing: 0.06em;
+    text-transform: uppercase; cursor: pointer;
+    transition: transform 0.1s, filter 0.15s, opacity 0.15s;
+  }
+  button.act:active:not(:disabled) { transform: scale(0.97); }
+  button.act:disabled { opacity: 0.35; cursor: not-allowed; }
+  #btn-dispatch {
+    background: var(--ice); color: #071019;
+  }
+  #btn-dispatch.warn-break {
+    background: var(--warn); color: #160c02;
+  }
+  #btn-dispatch.wait-ship {
+    background: #ffd166; color: #161002;
+  }
+  #btn-clear {
+    background: rgba(255,255,255,0.08); color: var(--text);
+    border: 1px solid rgba(255,255,255,0.16);
+  }
+  #btn-reset {
+    background: rgba(255, 90, 99, 0.16); color: #ffb4b8;
+    border: 1px solid rgba(255, 90, 99, 0.35);
+  }
+
+  /* Outcome Banner */
+  #outcome-banner {
+    position: absolute; top: 14px; right: 14px; width: 290px;
+    background: var(--panel); border: 1px solid var(--panel-border);
+    border-radius: 8px; padding: 12px 14px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.55);
+    display: none; flex-direction: column; gap: 6px;
+  }
+  #outcome-banner.visible { display: flex; }
+  #outcome-title { font-size: 14px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
+  #outcome-desc { font-size: 12px; color: #c7dce9; line-height: 1.4; }
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="harbor"></canvas>
+
+  <div id="hud-left">
+    <div class="brand-row">
+      <span class="brand-title">Black Ice Freight</span>
+      <span class="turn-pill" id="turn-pill">TURN 0</span>
+    </div>
+    <div class="section-label">Harbor Manifest</div>
+    <div class="order-list" id="order-list"></div>
+    <div class="hint-box" id="hint-box">
+      Trace with <b>Mouse</b> or <b>Arrows</b> from <b>Depot</b> to <b>East Pier</b>. Weight subtracts from ice; <b>0</b> shears behind sled.
+      <div style="margin-top:4px;color:#89b8d1;font-size:10px;">Arrows: Trace · Backspace: Undo · Enter/Space: Dispatch · 1-3/Tab: Cargo · R: Reset</div>
+    </div>
+  </div>
+
+  <div id="outcome-banner">
+    <div id="outcome-title">Shift Complete</div>
+    <div id="outcome-desc"></div>
+  </div>
+
+  <div id="hud-bottom">
+    <div id="route-summary">Trace a route from Depot across ice to East Pier.</div>
+    <button class="act" id="btn-clear" title="Clear route (C / Esc / Right-Click)">Clear</button>
+    <button class="act" id="btn-dispatch" disabled title="Dispatch sled (Enter / Space)">Dispatch</button>
+    <button class="act" id="btn-reset" title="Restart harbor (R)">Reset [R]</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  // =========================================================================
+  // PURE DETERMINISTIC SIMULATION ENGINE (exported to window.BlackIceSim for tests)
+  // =========================================================================
+  class BlackIceSim {
+    constructor() {
+      this.COLS = 6;
+      this.ROWS = 6;
+      this.reset();
+    }
+
+    reset() {
+      this.turn = 0;
+      this.grid = this._buildGrid();
+      this.orders = [
+        { id: 'med',   key: '1', name: 'Medicine',   weight: 1, readyTurn: 0, dueTurn: 3, status: 'ready',    deliveredTurn: null },
+        { id: 'parts', key: '2', name: 'Spare Parts',weight: 2, readyTurn: 0, dueTurn: 8, status: 'ready',    deliveredTurn: null },
+        { id: 'cryo',  key: '3', name: 'Cryo-Cells', weight: 2, readyTurn: 7, dueTurn: 9, status: 'upcoming', deliveredTurn: null }
+      ];
+      this.selectedIds = ['med'];
+      this.plannedPath = [{ c: 1, r: 2 }];
+      this.history = [];
+    }
+
+    _buildGrid() {
+      // Layout 6x6:
+      // Col 0: Harbor snow shore ('land')
+      // Depot: (1,2)
+      // Fast Ice Bridge (2 tiles, cap 3): (2,2), (3,2)
+      // East Pier (2 berths): (4,2), (4,3)
+      // Grounded Freighter Hull: (2,3), (3,3)
+      // Long Pack Ice Detour (5 tiles, cap 8): (1,3), (1,4), (2,4), (3,4), (4,4)
+      const layout = [
+        ['land', 'water', 'water', 'water', 'water', 'water'],
+        ['land', 'water', 'water', 'water', 'water', 'water'],
+        ['land', 'depot', 'fast',  'fast',  'pier',  'water'],
+        ['land', 'long',  'wreck', 'wreck', 'pier',  'water'],
+        ['land', 'long',  'long',  'long',  'long',  'water'],
+        ['land', 'water', 'water', 'water', 'water', 'water']
+      ];
+      const grid = [];
+      for (let r = 0; r < this.ROWS; r++) {
+        const row = [];
+        for (let c = 0; c < this.COLS; c++) {
+          const code = layout[r][c];
+          if (code === 'fast') {
+            row.push({ c, r, type: 'ice', zone: 'fast', cap: 3, maxCap: 3, broken: false });
+          } else if (code === 'long') {
+            row.push({ c, r, type: 'ice', zone: 'long', cap: 8, maxCap: 8, broken: false });
+          } else {
+            row.push({ c, r, type: code, zone: code, cap: 0, maxCap: 0, broken: false });
+          }
+        }
+        grid.push(row);
+      }
+      return grid;
+    }
+
+    getTile(c, r) {
+      if (c < 0 || c >= this.COLS || r < 0 || r >= this.ROWS) return null;
+      return this.grid[r][c];
+    }
+
+    getSelectedOrders() {
+      return this.orders.filter(o => this.selectedIds.includes(o.id) && o.status === 'ready');
+    }
+
+    getSelectedWeight() {
+      return this.getSelectedOrders().reduce((acc, o) => acc + o.weight, 0);
+    }
+
+    selectSingleOrder(orderId) {
+      const ord = this.orders.find(o => o.id === orderId);
+      if (!ord || ord.status !== 'ready') return false;
+      this.selectedIds = [orderId];
+      return true;
+    }
+
+    toggleCombineOrder(orderId) {
+      const ord = this.orders.find(o => o.id === orderId);
+      if (!ord || ord.status !== 'ready') return false;
+      if (this.selectedIds.includes(orderId)) {
+        if (this.selectedIds.length > 1) {
+          this.selectedIds = this.selectedIds.filter(id => id !== orderId);
+        }
+      } else {
+        this.selectedIds.push(orderId);
+      }
+      return true;
+    }
+
+    clearPath() {
+      this.plannedPath = [{ c: 1, r: 2 }];
+    }
+
+    isPathComplete(path = this.plannedPath) {
+      if (!path || path.length < 2) return false;
+      const last = path[path.length - 1];
+      const t = this.getTile(last.c, last.r);
+      return Boolean(t && t.type === 'pier');
+    }
+
+    canStepTo(c, r, weight = this.getSelectedWeight(), path = this.plannedPath) {
+      const tile = this.getTile(c, r);
+      if (!tile) return { ok: false, reason: 'Out of harbor' };
+      if (path.length === 0) {
+        return tile.type === 'depot' ? { ok: true } : { ok: false, reason: 'Start at Depot' };
+      }
+      const last = path[path.length - 1];
+      const lastTile = this.getTile(last.c, last.r);
+      if (lastTile && lastTile.type === 'pier') {
+        return { ok: false, reason: 'Route already reaches East Pier' };
+      }
+      const dist = Math.abs(c - last.c) + Math.abs(r - last.r);
+      if (dist !== 1) return { ok: false, reason: 'Must move orthogonally' };
+      if (path.some(p => p.c === c && p.r === r)) return { ok: false, reason: 'No backtracking loop' };
+      if (tile.type === 'pier') return { ok: true };
+      if (tile.type !== 'ice') return { ok: false, reason: 'Impassable harbor terrain' };
+      if (tile.broken || tile.cap <= 0) return { ok: false, reason: 'Ice fractured — open water' };
+      if (weight > 0 && tile.cap < weight) {
+        return { ok: false, reason: `Overweight (Cap ${tile.cap} < Wt ${weight})` };
+      }
+      return { ok: true };
+    }
+
+    extendPathTo(c, r) {
+      const weight = this.getSelectedWeight();
+      // Backtrack if moving onto the previous tile
+      if (this.plannedPath.length >= 2) {
+        const prev = this.plannedPath[this.plannedPath.length - 2];
+        if (prev.c === c && prev.r === r) {
+          this.plannedPath.pop();
+          return { changed: true, action: 'backtrack' };
+        }
+      }
+      const check = this.canStepTo(c, r, weight, this.plannedPath);
+      if (check.ok) {
+        this.plannedPath.push({ c, r });
+        return { changed: true, action: 'step' };
+      }
+      // Smooth corner bridging if dragging diagonally (Manhattan distance 2)
+      const last = this.plannedPath[this.plannedPath.length - 1];
+      if (last && Math.abs(c - last.c) === 1 && Math.abs(r - last.r) === 1) {
+        const candA = { c, r: last.r };
+        const candB = { c: last.c, r };
+        const okA = this.canStepTo(candA.c, candA.r, weight, this.plannedPath).ok;
+        const okB = this.canStepTo(candB.c, candB.r, weight, this.plannedPath).ok;
+        const bridge = okA && !okB ? candA : (okB && !okA ? candB : (okA ? candA : null));
+        if (bridge) {
+          const tempPath = [...this.plannedPath, bridge];
+          if (this.canStepTo(c, r, weight, tempPath).ok) {
+            this.plannedPath.push(bridge, { c, r });
+            return { changed: true, action: 'bridge' };
+          }
+        }
+      }
+      return { changed: false, reason: check.reason };
+    }
+
+    evaluateRoute(path = this.plannedPath, selectedIds = this.selectedIds) {
+      const selected = this.orders.filter(o => selectedIds.includes(o.id) && o.status === 'ready');
+      const weight = selected.reduce((s, o) => s + o.weight, 0);
+      if (selected.length === 0) {
+        return { valid: false, complete: false, reason: 'Select ready cargo to load sled' };
+      }
+      if (!path || path.length === 0 || path[0].c !== 1 || path[0].r !== 2) {
+        return { valid: false, complete: false, reason: 'Route must start at Depot' };
+      }
+      const iceTiles = [];
+      for (let i = 1; i < path.length; i++) {
+        const prev = path[i - 1];
+        const cur = path[i];
+        if (Math.abs(cur.c - prev.c) + Math.abs(cur.r - prev.r) !== 1) {
+          return { valid: false, complete: false, reason: 'Disconnected route' };
+        }
+        const tile = this.getTile(cur.c, cur.r);
+        if (!tile) return { valid: false, complete: false, reason: 'Invalid cell' };
+        if (i < path.length - 1) {
+          if (tile.type !== 'ice' || tile.broken || tile.cap < weight) {
+            return { valid: false, complete: false, reason: 'Blocked or overweight ice tile' };
+          }
+          iceTiles.push(tile);
+        } else {
+          if (tile.type === 'ice') {
+            if (tile.broken || tile.cap < weight) {
+              return { valid: false, complete: false, reason: 'Blocked or overweight ice tile' };
+            }
+            iceTiles.push(tile);
+          } else if (tile.type !== 'pier') {
+            return { valid: false, complete: false, reason: 'Route must end on East Pier' };
+          }
+        }
+      }
+      const complete = this.isPathComplete(path);
+      const turns = iceTiles.length;
+      const projectedArrival = this.turn + turns;
+      const maxDue = Math.min(...selected.map(o => o.dueTurn));
+      const onTime = projectedArrival <= maxDue;
+      const wear = iceTiles.map(t => ({
+        c: t.c, r: t.r,
+        before: t.cap,
+        after: t.cap - weight,
+        willBreak: (t.cap - weight) === 0
+      }));
+      const breaksCount = wear.filter(w => w.willBreak).length;
+      return {
+        valid: complete && weight > 0,
+        complete,
+        weight,
+        turns,
+        projectedArrival,
+        maxDue,
+        onTime,
+        wear,
+        breaksCount,
+        selected
+      };
+    }
+
+    canAdvanceToUpcoming() {
+      const readyCount = this.orders.filter(o => o.status === 'ready').length;
+      const upcoming = this.orders.filter(o => o.status === 'upcoming');
+      return readyCount === 0 && upcoming.length > 0;
+    }
+
+    advanceToNextReadyOrder() {
+      if (!this.canAdvanceToUpcoming()) return null;
+      const nextTurn = Math.min(...this.orders.filter(o => o.status === 'upcoming').map(o => o.readyTurn));
+      const oldTurn = this.turn;
+      this.turn = Math.max(this.turn, nextTurn);
+      const unlocked = [];
+      for (const o of this.orders) {
+        if (o.status === 'upcoming' && this.turn >= o.readyTurn) {
+          o.status = 'ready';
+          unlocked.push(o.id);
+        }
+      }
+      if (unlocked.length > 0) this.selectedIds = [unlocked[0]];
+      this.clearPath();
+      return { oldTurn, newTurn: this.turn, unlocked };
+    }
+
+    dispatch(path = this.plannedPath, selectedIds = this.selectedIds) {
+      const evalRes = this.evaluateRoute(path, selectedIds);
+      if (!evalRes.valid) return { ok: false, reason: evalRes.reason };
+
+      const oldTurn = this.turn;
+      this.turn += evalRes.turns;
+
+      const brokenTiles = [];
+      for (const w of evalRes.wear) {
+        const tile = this.getTile(w.c, w.r);
+        tile.cap = w.after;
+        if (tile.cap <= 0) {
+          tile.cap = 0;
+          tile.broken = true;
+          brokenTiles.push({ c: tile.c, r: tile.r, zone: tile.zone });
+        }
+      }
+
+      const delivered = [];
+      for (const ord of evalRes.selected) {
+        ord.deliveredTurn = this.turn;
+        ord.status = this.turn <= ord.dueTurn ? 'delivered' : 'late';
+        delivered.push({ id: ord.id, name: ord.name, turn: this.turn, dueTurn: ord.dueTurn, onTime: ord.status === 'delivered' });
+      }
+
+      // Unlock upcoming orders whose readyTurn has arrived
+      for (const o of this.orders) {
+        if (o.status === 'upcoming' && this.turn >= o.readyTurn) {
+          o.status = 'ready';
+        }
+      }
+
+      // Auto-select next ready order
+      const nextReady = this.orders.find(o => o.status === 'ready');
+      this.selectedIds = nextReady ? [nextReady.id] : [];
+      const committedPath = path.map(p => ({ c: p.c, r: p.r }));
+      this.clearPath();
+
+      const event = {
+        ok: true,
+        path: committedPath,
+        weight: evalRes.weight,
+        turns: evalRes.turns,
+        oldTurn,
+        newTurn: this.turn,
+        wear: evalRes.wear,
+        brokenTiles,
+        delivered
+      };
+      this.history.push(event);
+      return event;
+    }
+
+    getFastCapacityRemaining() {
+      const fastTiles = [];
+      for (let r = 0; r < this.ROWS; r++) {
+        for (let c = 0; c < this.COLS; c++) {
+          const t = this.grid[r][c];
+          if (t.zone === 'fast') fastTiles.push(t);
+        }
+      }
+      return Math.min(...fastTiles.map(t => t.broken ? 0 : t.cap));
+    }
+
+    getOutcome() {
+      const unfinished = this.orders.some(o => o.status === 'ready' || o.status === 'upcoming');
+      if (unfinished) return { finished: false };
+      const onTimeCount = this.orders.filter(o => o.status === 'delivered').length;
+      const allOnTime = onTimeCount === this.orders.length;
+      return {
+        finished: true,
+        allOnTime,
+        onTimeCount,
+        total: this.orders.length,
+        finalTurn: this.turn,
+        fastCapRemaining: this.getFastCapacityRemaining()
+      };
+    }
+  }
+
+  // =========================================================================
+  // KEYBOARD HARBOR CONTROLLER (Arrow route tracing + cargo/dispatch controls)
+  // =========================================================================
+  class HarborKeyboardController {
+    constructor(sim) {
+      this.sim = sim;
+      this.cursor = { c: 1, r: 2 };
+      this.active = false;
+      this.lastBlocked = null;
+    }
+
+    reset(keepActive = false) {
+      this.cursor = { c: 1, r: 2 };
+      this.lastBlocked = null;
+      if (!keepActive) this.active = false;
+    }
+
+    syncToPathTail() {
+      const path = this.sim.plannedPath;
+      if (path && path.length > 0) {
+        const tail = path[path.length - 1];
+        this.cursor = { c: tail.c, r: tail.r };
+      } else {
+        this.cursor = { c: 1, r: 2 };
+      }
+      return this.cursor;
+    }
+
+    stepDirection(dc, dr) {
+      this.active = true;
+      this.syncToPathTail();
+      const nc = this.cursor.c + dc;
+      const nr = this.cursor.r + dr;
+      if (nc < 0 || nc >= this.sim.COLS || nr < 0 || nr >= this.sim.ROWS) {
+        this.lastBlocked = { c: nc, r: nr, reason: 'Out of harbor' };
+        return { changed: false, action: 'oob', c: nc, r: nr, reason: 'Out of harbor' };
+      }
+      const res = this.sim.extendPathTo(nc, nr);
+      if (res.changed) {
+        this.syncToPathTail();
+        this.lastBlocked = null;
+        return { changed: true, action: res.action, c: this.cursor.c, r: this.cursor.r, pathLen: this.sim.plannedPath.length };
+      }
+      this.lastBlocked = { c: nc, r: nr, reason: res.reason };
+      return { changed: false, action: 'blocked', c: nc, r: nr, reason: res.reason };
+    }
+
+    undoStep() {
+      this.active = true;
+      if (this.sim.plannedPath.length > 1) {
+        this.sim.plannedPath.pop();
+        this.syncToPathTail();
+        this.lastBlocked = null;
+        return { changed: true, action: 'undo', pathLen: this.sim.plannedPath.length };
+      }
+      this.syncToPathTail();
+      return { changed: false, action: 'at_depot' };
+    }
+
+    cycleCargo() {
+      this.active = true;
+      const ready = this.sim.orders.filter(o => o.status === 'ready');
+      if (ready.length === 0) return false;
+      if (ready.length === 1) {
+        this.sim.selectSingleOrder(ready[0].id);
+        this.sim.clearPath();
+        this.syncToPathTail();
+        this.lastBlocked = null;
+        return true;
+      }
+      const modes = ready.map(o => [o.id]);
+      modes.push(ready.map(o => o.id));
+      const curKey = [...this.sim.selectedIds].filter(id => ready.some(o => o.id === id)).sort().join(',');
+      const curIdx = modes.findIndex(m => [...m].sort().join(',') === curKey);
+      const nextIdx = (curIdx + 1) % modes.length;
+      this.sim.selectedIds = [...modes[nextIdx]];
+      this.sim.clearPath();
+      this.syncToPathTail();
+      this.lastBlocked = null;
+      return true;
+    }
+
+    toggleCombineNext() {
+      this.active = true;
+      const ready = this.sim.orders.filter(o => o.status === 'ready');
+      if (ready.length < 2) return false;
+      const currentReady = this.sim.selectedIds.filter(id => ready.some(o => o.id === id));
+      if (currentReady.length < ready.length) {
+        const nextToAdd = ready.find(o => !currentReady.includes(o.id));
+        if (nextToAdd) this.sim.toggleCombineOrder(nextToAdd.id);
+      } else {
+        this.sim.selectSingleOrder(ready[0].id);
+      }
+      this.sim.clearPath();
+      this.syncToPathTail();
+      this.lastBlocked = null;
+      return true;
+    }
+
+    handleKey(key, shiftKey = false) {
+      const k = String(key || '').toLowerCase();
+      if (k === 'r') {
+        this.sim.reset();
+        this.reset(this.active);
+        return { handled: true, preventDefault: true, event: 'reset' };
+      }
+      if (k === 'arrowup') {
+        return { handled: true, preventDefault: true, event: 'move', ...this.stepDirection(0, -1) };
+      }
+      if (k === 'arrowdown') {
+        return { handled: true, preventDefault: true, event: 'move', ...this.stepDirection(0, 1) };
+      }
+      if (k === 'arrowleft') {
+        return { handled: true, preventDefault: true, event: 'move', ...this.stepDirection(-1, 0) };
+      }
+      if (k === 'arrowright') {
+        return { handled: true, preventDefault: true, event: 'move', ...this.stepDirection(1, 0) };
+      }
+      if (k === 'backspace') {
+        return { handled: true, preventDefault: true, event: 'undo', ...this.undoStep() };
+      }
+      if (k === 'c' || k === 'escape') {
+        this.active = true;
+        this.sim.clearPath();
+        this.syncToPathTail();
+        this.lastBlocked = null;
+        return { handled: true, preventDefault: true, event: 'clear' };
+      }
+      if (k === 'tab') {
+        const changed = shiftKey ? this.toggleCombineNext() : this.cycleCargo();
+        return { handled: true, preventDefault: true, event: 'cargo', changed };
+      }
+      if (k === 'q') {
+        const changed = this.toggleCombineNext();
+        return { handled: true, preventDefault: true, event: 'cargo', changed };
+      }
+      if (k === '1' || k === '2' || k === '3') {
+        this.active = true;
+        const ord = this.sim.orders.find(o => o.key === k);
+        if (ord && ord.status === 'ready') {
+          if (shiftKey) this.sim.toggleCombineOrder(ord.id);
+          else this.sim.selectSingleOrder(ord.id);
+          this.sim.clearPath();
+          this.syncToPathTail();
+          this.lastBlocked = null;
+          return { handled: true, preventDefault: false, event: 'cargo', changed: true };
+        }
+        return { handled: true, preventDefault: false, event: 'cargo', changed: false };
+      }
+      if (k === ' ' || k === 'enter') {
+        this.active = true;
+        this.syncToPathTail();
+        if (this.sim.canAdvanceToUpcoming()) {
+          return { handled: true, preventDefault: true, event: 'advance' };
+        }
+        if (this.sim.evaluateRoute().valid) {
+          return { handled: true, preventDefault: true, event: 'dispatch' };
+        }
+        return { handled: true, preventDefault: true, event: 'dispatch_blocked' };
+      }
+      return { handled: false, preventDefault: false, event: null };
+    }
+  }
+
+  // Expose pure engine & keyboard controller for deterministic Node/browser verification
+  if (typeof window !== 'undefined') {
+    window.BlackIceSim = BlackIceSim;
+    window.HarborKeyboardController = HarborKeyboardController;
+  }
+
+  // Exit early if running in a headless JS-only test without DOM canvas
+  if (typeof document === 'undefined' || !document.getElementById('harbor')) {
+    return;
+  }
+
+  // =========================================================================
+  // PROCEDURAL WEB AUDIO SYNTHESIZER (Safe lazy init on first gesture)
+  // =========================================================================
+  class HarborAudio {
+    constructor() {
+      this.ctx = null;
+      this.noiseBuf = null;
+    }
+
+    ensure() {
+      try {
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          this.ctx = new AC();
+        }
+        if (this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+        if (!this.noiseBuf && this.ctx) {
+          const sr = this.ctx.sampleRate;
+          const buf = this.ctx.createBuffer(1, sr * 1.2, sr);
+          const data = buf.getChannelData(0);
+          for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+          this.noiseBuf = buf;
+        }
+        return this.ctx;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    playStepTick(stepIdx) {
+      const ctx = this.ensure();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(340 + stepIdx * 45, now);
+      osc.frequency.exponentialRampToValueAtTime(520 + stepIdx * 55, now + 0.045);
+      gain.gain.setValueAtTime(0.06, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.065);
+    }
+
+    playSledSlide(durationSec) {
+      const ctx = this.ensure();
+      if (!ctx || !this.noiseBuf) return;
+      const now = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      src.loop = true;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1100, now);
+      bp.Q.value = 1.8;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.075, now + 0.08);
+      gain.gain.linearRampToValueAtTime(0.06, now + Math.max(0.12, durationSec - 0.1));
+      gain.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
+      src.connect(bp).connect(gain).connect(ctx.destination);
+      src.start(now);
+      src.stop(now + durationSec + 0.02);
+    }
+
+    playIceCreak() {
+      const ctx = this.ensure();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(145, now);
+      osc.frequency.linearRampToValueAtTime(95, now + 0.14);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 420;
+      gain.gain.setValueAtTime(0.06, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.connect(lp).connect(gain).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.17);
+    }
+
+    playIceFracture() {
+      const ctx = this.ensure();
+      if (!ctx || !this.noiseBuf) return;
+      const now = ctx.currentTime;
+      // Sharp crystalline snap
+      const snapSrc = ctx.createBufferSource();
+      snapSrc.buffer = this.noiseBuf;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(1400, now);
+      const snapGain = ctx.createGain();
+      snapGain.gain.setValueAtTime(0.28, now);
+      snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      snapSrc.connect(hp).connect(snapGain).connect(ctx.destination);
+      snapSrc.start(now);
+      snapSrc.stop(now + 0.24);
+
+      // Deep sub shear + water plunge
+      const sub = ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(125, now);
+      sub.frequency.exponentialRampToValueAtTime(34, now + 0.36);
+      const subGain = ctx.createGain();
+      subGain.gain.setValueAtTime(0.32, now);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      sub.connect(subGain).connect(ctx.destination);
+      sub.start(now);
+      sub.stop(now + 0.4);
+
+      // Ice shard tinkle
+      [1950, 2580].forEach((freq, idx) => {
+        const ping = ctx.createOscillator();
+        const pg = ctx.createGain();
+        ping.type = 'sine';
+        ping.frequency.setValueAtTime(freq, now + 0.05 + idx * 0.05);
+        pg.gain.setValueAtTime(0.04, now + 0.05 + idx * 0.05);
+        pg.gain.exponentialRampToValueAtTime(0.001, now + 0.18 + idx * 0.05);
+        ping.connect(pg).connect(ctx.destination);
+        ping.start(now + 0.05 + idx * 0.05);
+        ping.stop(now + 0.24 + idx * 0.05);
+      });
+    }
+
+    playBell(onTime) {
+      const ctx = this.ensure();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const freqs = onTime ? [523.25, 659.25, 783.99] : [260, 196];
+      freqs.forEach((f, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = onTime ? 'sine' : 'triangle';
+        osc.frequency.setValueAtTime(f, now + idx * 0.06);
+        gain.gain.setValueAtTime(0.09, now + idx * 0.06);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45 + idx * 0.06);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(now + idx * 0.06);
+        osc.stop(now + 0.5 + idx * 0.06);
+      });
+    }
+  }
+
+  // =========================================================================
+  // GAME CONTROLLER & CANVAS 2D HARBOR RENDERER
+  // =========================================================================
+  const sim = new BlackIceSim();
+  const kbd = new HarborKeyboardController(sim);
+  const audio = new HarborAudio();
+
+  const canvas = document.getElementById('harbor');
+  const ctx = canvas.getContext('2d');
+  const orderListEl = document.getElementById('order-list');
+  const turnPillEl = document.getElementById('turn-pill');
+  const routeSummaryEl = document.getElementById('route-summary');
+  const btnClear = document.getElementById('btn-clear');
+  const btnDispatch = document.getElementById('btn-dispatch');
+  const btnReset = document.getElementById('btn-reset');
+  const outcomeBannerEl = document.getElementById('outcome-banner');
+  const outcomeTitleEl = document.getElementById('outcome-title');
+  const outcomeDescEl = document.getElementById('outcome-desc');
+  const hintBoxEl = document.getElementById('hint-box');
+
+  // Visual state
+  const visual = {
+    width: 1280,
+    height: 720,
+    dpr: 1,
+    tileSize: 100,
+    gridX: 320,
+    gridY: 80,
+    time: 0,
+    shake: 0,
+    hoverCell: null,
+    isDrawing: false,
+    sledPos: { c: 1, r: 2 },
+    sledAngle: 0,
+    sledAnim: null,       // Active sled transit state
+    tileDisplayCap: {},   // key "c,r" -> displayed cap (updates as sled clears each tile)
+    fractures: [],        // Active falling/shearing ice slab effects
+    particles: [],        // Snow spray, water splash, ice shards
+    ripples: [],          // Water rings where ice broke
+    flashes: [],          // Highlight rings on first fracture
+    blockedFlash: null    // Transient blocked-step feedback { c, r, reason, life, maxLife }
+  };
+
+  function syncVisualCapsFromSim() {
+    visual.tileDisplayCap = {};
+    for (let r = 0; r < sim.ROWS; r++) {
+      for (let c = 0; c < sim.COLS; c++) {
+        const t = sim.getTile(c, r);
+        visual.tileDisplayCap[`${c},${r}`] = { cap: t.cap, broken: t.broken };
+      }
+    }
+  }
+  syncVisualCapsFromSim();
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    visual.width = w;
+    visual.height = h;
+    visual.dpr = dpr;
+
+    // Leave clean room on left for manifest (300px) and bottom for bar (88px)
+    const availW = Math.max(360, w - 330);
+    const availH = Math.max(300, h - 120);
+    const tile = Math.floor(Math.min(availW / sim.COLS, availH / sim.ROWS));
+    visual.tileSize = Math.max(64, Math.min(126, tile));
+    const totalW = visual.tileSize * sim.COLS;
+    const totalH = visual.tileSize * sim.ROWS;
+    visual.gridX = Math.floor(305 + (availW - totalW) * 0.46);
+    visual.gridY = Math.floor(24 + (availH - totalH) * 0.5);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function cellCenter(c, r) {
+    return {
+      x: visual.gridX + (c + 0.5) * visual.tileSize,
+      y: visual.gridY + (r + 0.5) * visual.tileSize
+    };
+  }
+
+  function screenToCell(px, py) {
+    const c = Math.floor((px - visual.gridX) / visual.tileSize);
+    const r = Math.floor((py - visual.gridY) / visual.tileSize);
+    if (c < 0 || c >= sim.COLS || r < 0 || r >= sim.ROWS) return null;
+    return { c, r };
+  }
+
+  // =========================================================================
+  // FRACTURE & PARTICLE SPAWNERS
+  // =========================================================================
+  function spawnFracture(c, r, isFirst) {
+    const { x, y } = cellCenter(c, r);
+    const s = visual.tileSize;
+    visual.shake = Math.max(visual.shake, isFirst ? 10 : 7);
+    audio.playIceFracture();
+
+    // 4 jagged tilting ice slabs plunging into the water
+    const offsets = [
+      { ox: -0.22, oy: -0.22, vx: -18, vy: -14, rot: -0.9 },
+      { ox:  0.22, oy: -0.20, vx:  22, vy: -12, rot:  0.8 },
+      { ox: -0.20, oy:  0.22, vx: -16, vy:  18, rot:  1.1 },
+      { ox:  0.22, oy:  0.22, vx:  20, vy:  16, rot: -1.0 }
+    ];
+    for (const o of offsets) {
+      visual.fractures.push({
+        x: x + o.ox * s,
+        y: y + o.oy * s,
+        vx: o.vx,
+        vy: o.vy,
+        size: s * 0.42,
+        angle: Math.random() * 0.5,
+        vAngle: o.rot,
+        life: 0,
+        maxLife: 1.05
+      });
+    }
+
+    // Water rings
+    visual.ripples.push({ x, y, r: s * 0.18, maxR: s * 0.85, life: 0, maxLife: 1.1 });
+    if (isFirst) {
+      visual.flashes.push({ x, y, life: 0, maxLife: 0.75 });
+    }
+
+    // Splash & ice shard spray
+    for (let i = 0; i < 24; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 40 + Math.random() * 140;
+      const isIce = i % 2 === 0;
+      visual.particles.push({
+        x: x + (Math.random() - 0.5) * s * 0.4,
+        y: y + (Math.random() - 0.5) * s * 0.4,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 35,
+        size: isIce ? (3 + Math.random() * 5) : (2 + Math.random() * 3.5),
+        color: isIce ? '#d9f6ff' : '#96dfff',
+        gravity: isIce ? 210 : 120,
+        life: 0,
+        maxLife: 0.45 + Math.random() * 0.45
+      });
+    }
+  }
+
+  function spawnSnowSpray(x, y) {
+    for (let i = 0; i < 3; i++) {
+      visual.particles.push({
+        x: x + (Math.random() - 0.5) * 14,
+        y: y + (Math.random() - 0.5) * 14,
+        vx: (Math.random() - 0.5) * 34,
+        vy: -10 - Math.random() * 24,
+        size: 2 + Math.random() * 2.5,
+        color: 'rgba(232, 248, 255, 0.85)',
+        gravity: 35,
+        life: 0,
+        maxLife: 0.35 + Math.random() * 0.25
+      });
+    }
+  }
+
+  // =========================================================================
+  // DISPATCH & ANIMATION DRIVER
+  // =========================================================================
+  function triggerDispatch() {
+    if (visual.sledAnim) return;
+    audio.ensure();
+
+    if (sim.canAdvanceToUpcoming()) {
+      sim.advanceToNextReadyOrder();
+      kbd.syncToPathTail();
+      visual.blockedFlash = null;
+      audio.playBell(true);
+      updateHUD();
+      return;
+    }
+
+    const evalRes = sim.evaluateRoute();
+    if (!evalRes.valid) return;
+
+    // Snapshot pre-dispatch capacities for visual lag behind runners
+    const preCapMap = {};
+    for (let r = 0; r < sim.ROWS; r++) {
+      for (let c = 0; c < sim.COLS; c++) {
+        const t = sim.getTile(c, r);
+        preCapMap[`${c},${r}`] = { cap: t.cap, broken: t.broken };
+      }
+    }
+    const hadAnyBrokenBefore = Object.values(preCapMap).some(v => v.broken);
+
+    const res = sim.dispatch();
+    if (!res.ok) return;
+    kbd.syncToPathTail();
+    visual.blockedFlash = null;
+
+    // Restore visual caps to pre-dispatch values until sled clears each tile
+    visual.tileDisplayCap = preCapMap;
+    const stepDuration = 0.42;
+    const segCount = res.path.length - 1;
+    audio.playSledSlide(segCount * stepDuration);
+
+    visual.sledAnim = {
+      path: res.path,
+      wear: res.wear,
+      delivered: res.delivered,
+      weight: res.weight,
+      elapsed: 0,
+      stepDuration,
+      clearedStep: 0,
+      firstFractureFired: hadAnyBrokenBefore
+    };
+    updateHUD();
+  }
+
+  function resetAll(keepKeyboardActive = false) {
+    audio.ensure();
+    sim.reset();
+    kbd.reset(keepKeyboardActive);
+    visual.sledAnim = null;
+    visual.sledPos = { c: 1, r: 2 };
+    visual.sledAngle = 0;
+    visual.fractures = [];
+    visual.particles = [];
+    visual.ripples = [];
+    visual.flashes = [];
+    visual.blockedFlash = null;
+    visual.shake = 0;
+    visual.isDrawing = false;
+    syncVisualCapsFromSim();
+    updateHUD();
+  }
+
+  // =========================================================================
+  // INPUT HANDLERS (Mouse Trace + Keyboard)
+  // =========================================================================
+  canvas.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    if (visual.sledAnim) return;
+    sim.clearPath();
+    kbd.syncToPathTail();
+    visual.blockedFlash = null;
+    updateHUD();
+  });
+
+  canvas.addEventListener('pointerdown', e => {
+    audio.ensure();
+    if (visual.sledAnim) return;
+    kbd.active = false;
+    visual.blockedFlash = null;
+    if (e.button === 2) {
+      sim.clearPath();
+      kbd.syncToPathTail();
+      updateHUD();
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
+    const cell = screenToCell(e.clientX - rect.left, e.clientY - rect.top);
+    if (!cell) return;
+
+    // Clicking the Depot restarts trace cleanly
+    if (cell.c === 1 && cell.r === 2) {
+      sim.clearPath();
+      kbd.syncToPathTail();
+      visual.isDrawing = true;
+      audio.playStepTick(0);
+      updateHUD();
+      return;
+    }
+
+    // If route already ends on clicked pier tile, dispatch immediately!
+    const last = sim.plannedPath[sim.plannedPath.length - 1];
+    const clickedTile = sim.getTile(cell.c, cell.r);
+    if (sim.isPathComplete() && clickedTile && clickedTile.type === 'pier' && last.c === cell.c && last.r === cell.r) {
+      triggerDispatch();
+      return;
+    }
+
+    // Clicking an existing node in the planned path trims to it & begins drawing
+    const existingIdx = sim.plannedPath.findIndex(p => p.c === cell.c && p.r === cell.r);
+    if (existingIdx >= 0) {
+      sim.plannedPath = sim.plannedPath.slice(0, existingIdx + 1);
+      kbd.syncToPathTail();
+      visual.isDrawing = true;
+      audio.playStepTick(existingIdx);
+      updateHUD();
+      return;
+    }
+
+    // Otherwise try extending from current path tail
+    visual.isDrawing = true;
+    const step = sim.extendPathTo(cell.c, cell.r);
+    if (step.changed) {
+      kbd.syncToPathTail();
+      audio.playStepTick(sim.plannedPath.length);
+      updateHUD();
+    }
+  });
+
+  window.addEventListener('pointermove', e => {
+    const rect = canvas.getBoundingClientRect();
+    const cell = screenToCell(e.clientX - rect.left, e.clientY - rect.top);
+    visual.hoverCell = cell;
+    if (!visual.isDrawing || visual.sledAnim || !cell) return;
+    const last = sim.plannedPath[sim.plannedPath.length - 1];
+    if (last && last.c === cell.c && last.r === cell.r) return;
+    const res = sim.extendPathTo(cell.c, cell.r);
+    if (res.changed) {
+      kbd.syncToPathTail();
+      audio.playStepTick(sim.plannedPath.length);
+      updateHUD();
+    }
+  });
+
+  window.addEventListener('pointerup', () => {
+    visual.isDrawing = false;
+  });
+
+  btnClear.addEventListener('click', ev => {
+    ev.currentTarget.blur();
+    audio.ensure();
+    if (visual.sledAnim) return;
+    sim.clearPath();
+    kbd.syncToPathTail();
+    visual.blockedFlash = null;
+    updateHUD();
+  });
+  btnDispatch.addEventListener('click', ev => {
+    ev.currentTarget.blur();
+    triggerDispatch();
+  });
+  btnReset.addEventListener('click', ev => {
+    ev.currentTarget.blur();
+    resetAll(false);
+  });
+
+  window.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === 'r') {
+      e.preventDefault();
+      resetAll(true);
+      return;
+    }
+    if (visual.sledAnim) {
+      if (k === ' ' || k === 'enter' || k === 'tab' || k.startsWith('arrow')) e.preventDefault();
+      return;
+    }
+    const res = kbd.handleKey(e.key, e.shiftKey);
+    if (!res.handled) return;
+    if (res.preventDefault) e.preventDefault();
+    audio.ensure();
+
+    if (res.event === 'move') {
+      if (res.changed) {
+        visual.blockedFlash = null;
+        audio.playStepTick(sim.plannedPath.length);
+      } else {
+        visual.blockedFlash = { c: res.c, r: res.r, reason: res.reason || 'Blocked', life: 0, maxLife: 0.65 };
+        audio.playIceCreak();
+      }
+      updateHUD();
+    } else if (res.event === 'undo') {
+      visual.blockedFlash = null;
+      if (res.changed) audio.playStepTick(sim.plannedPath.length);
+      updateHUD();
+    } else if (res.event === 'clear') {
+      visual.blockedFlash = null;
+      updateHUD();
+    } else if (res.event === 'cargo') {
+      visual.blockedFlash = null;
+      if (res.changed) audio.playStepTick(1);
+      updateHUD();
+    } else if (res.event === 'advance' || res.event === 'dispatch') {
+      triggerDispatch();
+    } else if (res.event === 'dispatch_blocked') {
+      visual.blockedFlash = {
+        c: kbd.cursor.c,
+        r: kbd.cursor.r,
+        reason: sim.evaluateRoute().reason || 'Trace route to East Pier',
+        life: 0,
+        maxLife: 0.75
+      };
+      audio.playIceCreak();
+      updateHUD();
+    }
+  });
+
+  // =========================================================================
+  // DOM HUD RENDERER
+  // =========================================================================
+  function updateHUD() {
+    turnPillEl.textContent = `TURN ${sim.turn}`;
+
+    // Render Order Manifest Cards
+    orderListEl.innerHTML = '';
+    for (const o of sim.orders) {
+      const card = document.createElement('div');
+      const isSelected = sim.selectedIds.includes(o.id) && o.status === 'ready';
+      card.className = 'order-card' +
+        (isSelected ? ' selected' : '') +
+        (o.status === 'upcoming' ? ' locked' : '') +
+        (o.status === 'delivered' ? ' done' : '') +
+        (o.status === 'late' ? ' late' : '');
+
+      let tagHtml = '';
+      if (o.status === 'ready') tagHtml = `<span class="status-tag tag-ready">Ready</span>`;
+      else if (o.status === 'upcoming') tagHtml = `<span class="status-tag tag-preview">Arrives T${o.readyTurn}</span>`;
+      else if (o.status === 'delivered') tagHtml = `<span class="status-tag tag-ok">T${o.deliveredTurn} ✓</span>`;
+      else tagHtml = `<span class="status-tag tag-late">Late T${o.deliveredTurn}</span>`;
+
+      const dueText = o.status === 'upcoming'
+        ? `Preview · Due T${o.dueTurn}`
+        : `Due Turn ${o.dueTurn}`;
+
+      card.innerHTML = `
+        <div class="order-top">
+          <span class="order-name"><span class="hotkey">${o.key}</span>${o.name}</span>
+          ${tagHtml}
+        </div>
+        <div class="order-meta">
+          <span>${dueText}</span>
+          <span class="wt-badge ${o.weight >= 2 ? 'heavy' : ''}">WT ${o.weight}</span>
+        </div>
+      `;
+
+      if (o.status === 'ready') {
+        card.addEventListener('click', ev => {
+          audio.ensure();
+          if (visual.sledAnim) return;
+          if (ev.shiftKey) sim.toggleCombineOrder(o.id);
+          else sim.selectSingleOrder(o.id);
+          sim.clearPath();
+          kbd.syncToPathTail();
+          visual.blockedFlash = null;
+          audio.playStepTick(1);
+          updateHUD();
+        });
+
+        // Explicit '+ Load' button when another ready order is active so combining is discoverable
+        const readyOthers = sim.orders.filter(x => x.status === 'ready' && x.id !== o.id);
+        if (readyOthers.length > 0 && !isSelected && sim.selectedIds.length > 0) {
+          const addBtn = document.createElement('button');
+          addBtn.className = 'add-btn';
+          addBtn.textContent = '+ Combine';
+          addBtn.title = 'Load together onto this sled (Shift+Click / Tab / Q)';
+          addBtn.addEventListener('click', ev => {
+            ev.stopPropagation();
+            ev.currentTarget.blur();
+            audio.ensure();
+            if (visual.sledAnim) return;
+            sim.toggleCombineOrder(o.id);
+            sim.clearPath();
+            kbd.syncToPathTail();
+            visual.blockedFlash = null;
+            audio.playStepTick(2);
+            updateHUD();
+          });
+          card.appendChild(addBtn);
+        }
+      }
+      orderListEl.appendChild(card);
+    }
+
+    // Bottom bar & Dispatch button state
+    btnDispatch.className = 'act';
+    if (visual.sledAnim) {
+      btnDispatch.disabled = true;
+      btnDispatch.textContent = 'Sled En Route...';
+      routeSummaryEl.innerHTML = `<span class="metric">Crossing harbor ice · <b>Wt ${visual.sledAnim.weight}</b></span>`;
+    } else if (sim.canAdvanceToUpcoming()) {
+      const nextReadyTurn = Math.min(...sim.orders.filter(o => o.status === 'upcoming').map(o => o.readyTurn));
+      btnDispatch.disabled = false;
+      btnDispatch.classList.add('wait-ship');
+      btnDispatch.textContent = `Wait to T${nextReadyTurn} [Space]`;
+      routeSummaryEl.innerHTML = `<span class="metric warn">Supply ship arriving at <b>Turn ${nextReadyTurn}</b> for Order 3 (Cryo-Cells, Wt 2, Due T9)</span>`;
+    } else {
+      const outcome = sim.getOutcome();
+      if (outcome.finished) {
+        btnDispatch.disabled = true;
+        btnDispatch.textContent = 'Shift Complete';
+        routeSummaryEl.innerHTML = outcome.allOnTime
+          ? `<span class="metric ok"><b>3/3 Orders Cleared On Time!</b> Press R to replay.</span>`
+          : `<span class="metric danger"><b>${outcome.onTimeCount}/3 On Time</b> — Fast ice lost before Order 3. Press R to retry.</span>`;
+      } else {
+        const evalRes = sim.evaluateRoute();
+        const selNames = sim.getSelectedOrders().map(o => o.name).join(' + ');
+        const selWt = sim.getSelectedWeight();
+        if (!evalRes.complete) {
+          btnDispatch.disabled = true;
+          btnDispatch.textContent = 'Dispatch [Space]';
+          routeSummaryEl.innerHTML = `<span class="metric">Cargo: <b>${selNames || 'None'} (Wt ${selWt})</b></span>
+            <span class="metric">Trace ice path from Depot to East Pier</span>`;
+        } else {
+          btnDispatch.disabled = false;
+          btnDispatch.textContent = evalRes.breaksCount > 0 ? 'Dispatch (Breaks Ice)' : 'Dispatch [Space]';
+          if (evalRes.breaksCount > 0) btnDispatch.classList.add('warn-break');
+
+          const arrClass = evalRes.onTime ? 'ok' : 'danger';
+          const dueTag = evalRes.onTime ? `≤ T${evalRes.maxDue} ✓` : `> T${evalRes.maxDue} LATE!`;
+          const iceNote = evalRes.breaksCount > 0
+            ? `<span class="metric warn"><b>${evalRes.breaksCount} tile(s) → 0 (SHEARS BEHIND SLED)</b></span>`
+            : `<span class="metric">Min Ice Left: <b>${Math.min(...evalRes.wear.map(w => w.after))}</b></span>`;
+
+          routeSummaryEl.innerHTML = `
+            <span class="metric"><b>${evalRes.turns} Turns</b></span>
+            <span class="metric ${arrClass}">Arrives <b>T${evalRes.projectedArrival} (${dueTag})</b></span>
+            ${iceNote}
+          `;
+        }
+      }
+    }
+
+    // Outcome Banner
+    const outcome = sim.getOutcome();
+    if (outcome.finished && !visual.sledAnim) {
+      outcomeBannerEl.classList.add('visible');
+      if (outcome.allOnTime) {
+        outcomeTitleEl.textContent = 'Harbor Cleared · 3/3 On Time';
+        outcomeTitleEl.style.color = '#5ee6a8';
+        outcomeDescEl.textContent = `All cargo delivered by Turn ${outcome.finalTurn}. Sending Parts via the south pack ice preserved the fast crossing for Cryo-Cells!`;
+      } else {
+        outcomeTitleEl.textContent = `Shift Ended · ${outcome.onTimeCount}/3 On Time`;
+        outcomeTitleEl.style.color = '#ff5a63';
+        outcomeDescEl.textContent = `Fast ice shattered before Order 3 arrived at Turn 7, forcing the 5-turn detour (Arrived T${outcome.finalTurn} > T9). Press R to try another schedule.`;
+      }
+    } else {
+      outcomeBannerEl.classList.remove('visible');
+    }
+
+    // Contextual hint
+    const controlsLine = `<div style="margin-top:4px;color:#89b8d1;font-size:10px;">Arrows: Trace · Backspace: Undo · Enter/Space: Dispatch · 1-3/Tab: Cargo · R: Reset</div>`;
+    if (sim.canAdvanceToUpcoming()) {
+      hintBoxEl.innerHTML = `Orders 1 & 2 cleared! Fast ice left: <b>${sim.getFastCapacityRemaining()}/3</b>. Press <b>Enter / Space</b> to receive Order 3 at Turn 7.${controlsLine}`;
+    } else if (sim.turn === 0) {
+      hintBoxEl.innerHTML = `Trace with <b>Mouse</b> or <b>Arrows</b> from <b>Depot</b> to <b>East Pier</b>. Weight subtracts from tile capacity; <b>0</b> shears behind sled.${controlsLine}`;
+    } else {
+      hintBoxEl.innerHTML = `Fast Ice Left: <b>${sim.getFastCapacityRemaining()}/3</b>. Inspect capacity & wear before dispatch.${controlsLine}`;
+    }
+  }
+  updateHUD();
+
+  // =========================================================================
+  // MAIN ANIMATION & RENDER LOOP
+  // =========================================================================
+  let lastTs = performance.now();
+
+  function stepSimulationVisuals(dt) {
+    visual.time += dt;
+    visual.shake = Math.max(0, visual.shake - dt * 26);
+
+    // Update active sled transit
+    if (visual.sledAnim) {
+      const anim = visual.sledAnim;
+      anim.elapsed += dt;
+      const totalSegs = anim.path.length - 1;
+      const progress = anim.elapsed / anim.stepDuration;
+      const curSeg = Math.min(totalSegs - 1, Math.floor(progress));
+      const segT = Math.min(1, progress - curSeg);
+
+      const pA = anim.path[curSeg];
+      const pB = anim.path[curSeg + 1];
+      visual.sledPos = {
+        c: pA.c + (pB.c - pA.c) * segT,
+        r: pA.r + (pB.r - pA.r) * segT
+      };
+      visual.sledAngle = Math.atan2(pB.r - pA.r, pB.c - pA.c);
+
+      const worldPos = cellCenter(visual.sledPos.c, visual.sledPos.r);
+      if (Math.random() < 0.55) spawnSnowSpray(worldPos.x, worldPos.y);
+
+      // Reveal ice wear / fracture the moment the sled clears each step
+      while (anim.clearedStep < Math.min(totalSegs, Math.floor(progress))) {
+        anim.clearedStep++;
+        const clearedCell = anim.path[anim.clearedStep - 1];
+        const wearInfo = anim.wear.find(w => w.c === clearedCell.c && w.r === clearedCell.r);
+        if (wearInfo) {
+          visual.tileDisplayCap[`${wearInfo.c},${wearInfo.r}`] = {
+            cap: wearInfo.after,
+            broken: wearInfo.willBreak
+          };
+          if (wearInfo.willBreak) {
+            spawnFracture(wearInfo.c, wearInfo.r, !anim.firstFractureFired);
+            anim.firstFractureFired = true;
+          } else {
+            audio.playIceCreak();
+          }
+        }
+      }
+
+      if (progress >= totalSegs) {
+        // Also apply final tile if any (though last tile in path is pier)
+        syncVisualCapsFromSim();
+        const allOk = anim.delivered.every(d => d.onTime);
+        audio.playBell(allOk);
+        visual.sledAnim = null;
+        visual.sledPos = { c: 1, r: 2 };
+        visual.sledAngle = 0;
+        kbd.syncToPathTail();
+        updateHUD();
+      }
+    } else {
+      visual.sledPos = { c: 1, r: 2 };
+      visual.sledAngle = 0;
+    }
+
+    if (visual.blockedFlash) {
+      visual.blockedFlash.life += dt;
+      if (visual.blockedFlash.life >= visual.blockedFlash.maxLife) {
+        visual.blockedFlash = null;
+      }
+    }
+
+    // Update fractures
+    for (let i = visual.fractures.length - 1; i >= 0; i--) {
+      const f = visual.fractures[i];
+      f.life += dt;
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+      f.angle += f.vAngle * dt;
+      if (f.life >= f.maxLife) visual.fractures.splice(i, 1);
+    }
+
+    // Update ripples & flashes
+    for (let i = visual.ripples.length - 1; i >= 0; i--) {
+      const rp = visual.ripples[i];
+      rp.life += dt;
+      if (rp.life >= rp.maxLife) visual.ripples.splice(i, 1);
+    }
+    for (let i = visual.flashes.length - 1; i >= 0; i--) {
+      const fl = visual.flashes[i];
+      fl.life += dt;
+      if (fl.life >= fl.maxLife) visual.flashes.splice(i, 1);
+    }
+
+    // Update particles
+    for (let i = visual.particles.length - 1; i >= 0; i--) {
+      const p = visual.particles[i];
+      p.life += dt;
+      p.vy += p.gravity * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.life >= p.maxLife) visual.particles.splice(i, 1);
+    }
+  }
+
+  function render() {
+    const { width: w, height: h, dpr, tileSize: s, gridX: gx, gridY: gy, time } = visual;
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    // Arctic harbor dark-water backdrop
+    const bgGrad = ctx.createLinearGradient(0, 0, w, h);
+    bgGrad.addColorStop(0, '#07121d');
+    bgGrad.addColorStop(0.5, '#091826');
+    bgGrad.addColorStop(1, '#061019');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle animated current streaks across open water
+    ctx.strokeStyle = 'rgba(110, 185, 225, 0.06)';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 16; i++) {
+      const wy = ((i * 73 + 30) % h);
+      const wx = ((time * (14 + (i % 4) * 5) + i * 190) % (w + 180)) - 180;
+      ctx.beginPath();
+      ctx.moveTo(wx, wy);
+      ctx.lineTo(wx + 95, wy);
+      ctx.stroke();
+    }
+
+    // Apply micro camera shake on fracture
+    if (visual.shake > 0.1) {
+      ctx.translate((Math.random() - 0.5) * visual.shake, (Math.random() - 0.5) * visual.shake);
+    }
+
+    // Evaluate route preview for wear overlays
+    const evalPreview = sim.evaluateRoute();
+    const wearLookup = {};
+    if (evalPreview && evalPreview.wear) {
+      for (const item of evalPreview.wear) {
+        wearLookup[`${item.c},${item.r}`] = item;
+      }
+    }
+
+    // Draw Harbor Grid Cells
+    for (let r = 0; r < sim.ROWS; r++) {
+      for (let c = 0; c < sim.COLS; c++) {
+        const tile = sim.getTile(c, r);
+        const x = gx + c * s;
+        const y = gy + r * s;
+        const disp = visual.tileDisplayCap[`${c},${r}`] || { cap: tile.cap, broken: tile.broken };
+
+        if (tile.type === 'water') {
+          drawWaterTile(x, y, s, c, r, time);
+        } else if (tile.type === 'land') {
+          drawLandTile(x, y, s, c, r, time);
+        } else if (tile.type === 'depot') {
+          drawDepotTile(x, y, s, time);
+        } else if (tile.type === 'pier') {
+          drawPierTile(x, y, s, c, r, time);
+        } else if (tile.type === 'wreck') {
+          drawWreckTile(x, y, s, c, r);
+        } else if (tile.type === 'ice') {
+          if (disp.broken || disp.cap <= 0) {
+            drawBrokenIceTile(x, y, s, c, r, time);
+          } else {
+            drawIceTile(x, y, s, tile, disp.cap, wearLookup[`${c},${r}`], time);
+          }
+        }
+      }
+    }
+
+    // Draw harbor shipping channel buoys
+    drawChannelBuoy(gx + 2.15 * s, gy + 1.75 * s, '#ff5964', time);
+    drawChannelBuoy(gx + 3.85 * s, gy + 1.75 * s, '#4ef2a1', time + 1.4);
+
+    // Draw incoming Order 3 supply boat silhouette on north-west shore if upcoming
+    const cryo = sim.orders.find(o => o.id === 'cryo');
+    if (cryo && cryo.status === 'upcoming') {
+      drawIncomingShip(gx + 1.45 * s, gy + 0.6 * s, s, cryo.readyTurn - sim.turn, time);
+    }
+
+    // Draw water ripples & fracture chunks
+    for (const rp of visual.ripples) {
+      const t = rp.life / rp.maxLife;
+      const rad = rp.r + (rp.maxR - rp.r) * t;
+      ctx.strokeStyle = `rgba(170, 232, 255, ${(1 - t) * 0.55})`;
+      ctx.lineWidth = 2.5 * (1 - t);
+      ctx.beginPath();
+      ctx.arc(rp.x, rp.y, rad, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    for (const f of visual.fractures) {
+      const t = f.life / f.maxLife;
+      const scale = Math.max(0.25, 1 - t * 0.65);
+      const alpha = Math.max(0, 1 - t);
+      ctx.save();
+      ctx.translate(f.x, f.y + t * 18);
+      ctx.rotate(f.angle);
+      ctx.scale(scale, scale);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = '#8adcf8';
+      ctx.strokeStyle = '#dff7ff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-f.size * 0.5, -f.size * 0.35);
+      ctx.lineTo(f.size * 0.4, -f.size * 0.5);
+      ctx.lineTo(f.size * 0.5, f.size * 0.35);
+      ctx.lineTo(-f.size * 0.35, f.size * 0.48);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // First-fracture close highlight ring
+    for (const fl of visual.flashes) {
+      const t = fl.life / fl.maxLife;
+      ctx.strokeStyle = `rgba(255, 196, 92, ${(1 - t) * 0.9})`;
+      ctx.lineWidth = 4 * (1 - t);
+      ctx.beginPath();
+      ctx.arc(fl.x, fl.y, s * (0.45 + t * 0.55), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Draw planned route path (if not currently animating)
+    if (!visual.sledAnim && sim.plannedPath.length > 1) {
+      drawPlannedRoute(sim.plannedPath, evalPreview, time);
+    }
+
+    // Draw hover cursor highlight
+    if (visual.hoverCell && !visual.sledAnim) {
+      drawHoverOverlay(visual.hoverCell, s);
+    }
+
+    // Draw keyboard route cursor & transient blocked-step feedback
+    if (kbd.active && !visual.sledAnim) {
+      drawKeyboardCursor(kbd.cursor, s, evalPreview, time);
+    }
+    if (visual.blockedFlash && !visual.sledAnim) {
+      drawBlockedFlash(visual.blockedFlash, s);
+    }
+
+    // Draw Sled (either idle at Depot with loaded crates, or sliding along route)
+    const sledWorld = cellCenter(visual.sledPos.c, visual.sledPos.r);
+    const activeWt = visual.sledAnim ? visual.sledAnim.weight : sim.getSelectedWeight();
+    drawSled(sledWorld.x, sledWorld.y, s, visual.sledAngle, activeWt, Boolean(visual.sledAnim));
+
+    // Draw Particles
+    for (const p of visual.particles) {
+      const alpha = Math.max(0, 1 - p.life / p.maxLife);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x - p.size * 0.5, p.y - p.size * 0.5, p.size, p.size);
+    }
+    ctx.globalAlpha = 1;
+
+    // Route zone labels directly in harbor space (minimal diegetic callouts)
+    ctx.font = '700 11px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(186, 232, 250, 0.72)';
+    ctx.fillText('FAST CROSSING · 2 TURNS', gx + 3 * s, gy + 2 * s - 8);
+    ctx.fillStyle = 'rgba(165, 206, 224, 0.65)';
+    ctx.fillText('SOUTH PACK ICE DETOUR · 5 TURNS', gx + 3 * s, gy + 5 * s + 16);
+
+    ctx.restore();
+  }
+
+  function drawWaterTile(x, y, s, c, r, time) {
+    ctx.fillStyle = '#071421';
+    ctx.fillRect(x, y, s, s);
+    ctx.strokeStyle = 'rgba(80, 150, 190, 0.12)';
+    ctx.lineWidth = 1;
+    const waveY = y + s * 0.5 + Math.sin(time * 1.8 + c + r) * 3;
+    ctx.beginPath();
+    ctx.moveTo(x + s * 0.2, waveY);
+    ctx.lineTo(x + s * 0.75, waveY);
+    ctx.stroke();
+  }
+
+  function drawLandTile(x, y, s, c, r, time) {
+    ctx.fillStyle = '#182634';
+    ctx.fillRect(x, y, s, s);
+    // Snow cap edge on east shoreline
+    ctx.fillStyle = '#293f52';
+    ctx.fillRect(x + 6, y + 6, s - 14, s - 12);
+    ctx.fillStyle = '#cce3f0';
+    ctx.fillRect(x + s - 8, y, 8, s);
+    // Salvage crates / warehouse props on shore
+    if (r === 2) {
+      ctx.fillStyle = '#3c4f61';
+      ctx.fillRect(x + 12, y + 14, s * 0.56, s * 0.68);
+      ctx.fillStyle = '#d48a46';
+      ctx.fillRect(x + 18, y + 22, 16, 14);
+      // Warm shore lantern
+      const glow = 0.35 + Math.sin(time * 3.5) * 0.06;
+      const rad = ctx.createRadialGradient(x + s - 14, y + s * 0.5, 2, x + s - 14, y + s * 0.5, s * 0.45);
+      rad.addColorStop(0, `rgba(255, 198, 94, ${glow})`);
+      rad.addColorStop(1, 'rgba(255, 198, 94, 0)');
+      ctx.fillStyle = rad;
+      ctx.fillRect(x, y, s, s);
+    }
+  }
+
+  function drawDepotTile(x, y, s, time) {
+    drawWaterTile(x, y, s, 1, 2, time);
+    // Timber loading quay
+    ctx.fillStyle = '#533c2a';
+    ctx.fillRect(x + 4, y + 8, s - 8, s - 16);
+    ctx.strokeStyle = '#75563e';
+    ctx.lineWidth = 2;
+    for (let i = 1; i < 5; i++) {
+      const py = y + 8 + ((s - 16) * i) / 5;
+      ctx.beginPath();
+      ctx.moveTo(x + 6, py);
+      ctx.lineTo(x + s - 6, py);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#9be7ff';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 4, y + 8, s - 8, s - 16);
+
+    ctx.fillStyle = '#ffe5a3';
+    ctx.font = '800 10px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('DEPOT', x + s * 0.5, y + s - 12);
+  }
+
+  function drawPierTile(x, y, s, c, r, time) {
+    drawWaterTile(x, y, s, c, r, time);
+    ctx.fillStyle = '#48382c';
+    ctx.fillRect(x + 6, y + 6, s - 12, s - 12);
+    ctx.strokeStyle = '#6c5644';
+    ctx.lineWidth = 2;
+    for (let i = 1; i < 4; i++) {
+      const px = x + 6 + ((s - 12) * i) / 4;
+      ctx.beginPath();
+      ctx.moveTo(px, y + 8);
+      ctx.lineTo(px, y + s - 8);
+      ctx.stroke();
+    }
+    // Crane gantry & beacon on top pier tile
+    if (r === 2) {
+      ctx.strokeStyle = '#d99a4e';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x + s * 0.65, y + s * 0.72);
+      ctx.lineTo(x + s * 0.35, y + s * 0.25);
+      ctx.stroke();
+      const pulse = 0.55 + Math.sin(time * 4) * 0.25;
+      ctx.fillStyle = `rgba(94, 230, 168, ${pulse})`;
+      ctx.beginPath();
+      ctx.arc(x + s * 0.35, y + s * 0.25, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(94, 230, 168, 0.75)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 6, y + 6, s - 12, s - 12);
+    ctx.fillStyle = '#9ef5cb';
+    ctx.font = '800 10px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(r === 2 ? 'EAST PIER' : 'BERTH 2', x + s * 0.5, y + s - 11);
+  }
+
+  function drawWreckTile(x, y, s, c, r) {
+    drawWaterTile(x, y, s, c, r, 0);
+    // Rusted grounded icebreaker hull spanning (2,3)-(3,3)
+    ctx.save();
+    ctx.fillStyle = '#3b2d2b';
+    ctx.strokeStyle = '#6b4942';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    if (c === 2) {
+      ctx.moveTo(x + 10, y + s * 0.52);
+      ctx.lineTo(x + s * 0.45, y + 14);
+      ctx.lineTo(x + s, y + 16);
+      ctx.lineTo(x + s, y + s - 14);
+      ctx.lineTo(x + s * 0.35, y + s - 16);
+    } else {
+      ctx.moveTo(x, y + 16);
+      ctx.lineTo(x + s * 0.72, y + 18);
+      ctx.lineTo(x + s - 10, y + s * 0.48);
+      ctx.lineTo(x + s * 0.7, y + s - 18);
+      ctx.lineTo(x, y + s - 14);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Snow drift on deck
+    ctx.fillStyle = 'rgba(210, 234, 248, 0.28)';
+    ctx.fillRect(x + 16, y + s * 0.34, s - 28, s * 0.24);
+    ctx.restore();
+  }
+
+  function drawBrokenIceTile(x, y, s, c, r, time) {
+    drawWaterTile(x, y, s, c, r, time);
+    // Jagged rim remnants & bobbing ice chips
+    ctx.strokeStyle = 'rgba(130, 210, 240, 0.32)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x + 3, y + 3, s - 6, s - 6);
+    ctx.fillStyle = 'rgba(155, 226, 250, 0.38)';
+    const bob = Math.sin(time * 2.4 + c * 2) * 2.5;
+    ctx.beginPath();
+    ctx.moveTo(x + s * 0.26, y + s * 0.38 + bob);
+    ctx.lineTo(x + s * 0.42, y + s * 0.30 + bob);
+    ctx.lineTo(x + s * 0.45, y + s * 0.48 + bob);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(255, 110, 118, 0.72)';
+    ctx.font = '800 10px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('BROKEN', x + s * 0.5, y + s * 0.56);
+  }
+
+  function drawIceTile(x, y, s, tile, displayCap, wearPreview, time) {
+    const isFast = tile.zone === 'fast';
+    const pad = 3;
+    const tx = x + pad, ty = y + pad, ts = s - pad * 2;
+
+    // Ice slab base color shifts slightly darker as damaged
+    const dmgRatio = 1 - displayCap / tile.maxCap;
+    const grad = ctx.createLinearGradient(tx, ty, tx + ts, ty + ts);
+    if (isFast) {
+      grad.addColorStop(0, dmgRatio > 0.3 ? '#66b9d9' : '#9ee7ff');
+      grad.addColorStop(1, dmgRatio > 0.3 ? '#4389aa' : '#6bc7e8');
+    } else {
+      grad.addColorStop(0, '#bfe7f7');
+      grad.addColorStop(1, '#85bdd8');
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(tx, ty, ts, ts);
+
+    // Beveled crystalline border
+    ctx.strokeStyle = isFast ? '#d6f7ff' : '#e4f6ff';
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(tx, ty, ts, ts);
+
+    // Stress cracks proportional to damage (especially visible on fast crossing!)
+    const cracks = tile.maxCap - displayCap;
+    if (cracks > 0) {
+      ctx.strokeStyle = 'rgba(11, 32, 51, 0.78)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(tx + 8, ty + 14);
+      ctx.lineTo(tx + ts * 0.44, ty + ts * 0.45);
+      ctx.lineTo(tx + ts - 12, ty + ts * 0.36);
+      if (cracks >= 2) {
+        ctx.moveTo(tx + ts * 0.44, ty + ts * 0.45);
+        ctx.lineTo(tx + ts * 0.32, ty + ts - 10);
+        ctx.moveTo(tx + ts * 0.62, ty + 8);
+        ctx.lineTo(tx + ts * 0.44, ty + ts * 0.45);
+      }
+      ctx.stroke();
+    }
+
+    // Highlight border if projected to wear or break on current route
+    if (wearPreview) {
+      const pulse = 0.55 + Math.sin(time * 6) * 0.25;
+      ctx.strokeStyle = wearPreview.willBreak
+        ? `rgba(255, 158, 59, ${pulse + 0.2})`
+        : 'rgba(94, 230, 168, 0.85)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(tx + 2, ty + 2, ts - 4, ts - 4);
+    }
+
+    // Diegetic capacity pips & numeral
+    ctx.fillStyle = 'rgba(7, 22, 36, 0.78)';
+    ctx.fillRect(tx + 6, ty + 6, isFast ? 34 : 38, 18);
+    ctx.font = '800 11px "Segoe UI", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = wearPreview
+      ? (wearPreview.willBreak ? '#ffb347' : '#7ef9ff')
+      : '#e8f7ff';
+    const label = wearPreview ? `${displayCap}→${wearPreview.after}` : `CAP ${displayCap}`;
+    ctx.fillText(label, tx + 9, ty + 19);
+
+    if (wearPreview && wearPreview.willBreak) {
+      ctx.fillStyle = 'rgba(25, 12, 6, 0.82)';
+      ctx.fillRect(tx + 6, ty + ts - 20, ts - 12, 15);
+      ctx.fillStyle = '#ffb347';
+      ctx.font = '800 9px "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('BREAKS BEHIND', tx + ts * 0.5, ty + ts - 9);
+    }
+  }
+
+  function drawChannelBuoy(x, y, color, time) {
+    const bob = Math.sin(time * 2.5) * 2;
+    ctx.fillStyle = '#203142';
+    ctx.beginPath();
+    ctx.arc(x, y + bob, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y + bob - 2, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawIncomingShip(x, y, s, turnsAway, time) {
+    const bob = Math.sin(time * 2.1) * 2.5;
+    ctx.save();
+    ctx.translate(x, y + bob);
+    ctx.fillStyle = '#2c3d4f';
+    ctx.strokeStyle = '#7ea6c4';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.35, 8);
+    ctx.lineTo(s * 0.22, 8);
+    ctx.lineTo(s * 0.38, -2);
+    ctx.lineTo(-s * 0.28, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffb347';
+    ctx.font = '800 10px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`ORDER 3 SHIP · T-${Math.max(1, turnsAway)}`, 0, -10);
+    ctx.restore();
+  }
+
+  function drawPlannedRoute(path, evalPreview, time) {
+    ctx.save();
+    const color = !evalPreview.complete
+      ? 'rgba(155, 231, 255, 0.72)'
+      : (!evalPreview.onTime ? '#ff5a63' : (evalPreview.breaksCount > 0 ? '#ffb347' : '#5ee6a8'));
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.setLineDash([10, 8]);
+    ctx.lineDashOffset = -time * 36;
+
+    ctx.beginPath();
+    path.forEach((p, i) => {
+      const pt = cellCenter(p.c, p.r);
+      if (i === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Arrowhead on final point
+    const last = cellCenter(path[path.length - 1].c, path[path.length - 1].r);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(last.x, last.y, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawHoverOverlay(cell, s) {
+    const x = visual.gridX + cell.c * s;
+    const y = visual.gridY + cell.r * s;
+    const wt = sim.getSelectedWeight();
+    const check = sim.canStepTo(cell.c, cell.r, wt, sim.plannedPath);
+    ctx.save();
+    ctx.strokeStyle = check.ok ? 'rgba(255, 255, 255, 0.7)' : 'rgba(255, 90, 99, 0.4)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 4, y + 4, s - 8, s - 8);
+    ctx.restore();
+  }
+
+  function drawKeyboardCursor(cell, s, evalPreview, time) {
+    if (!cell) return;
+    const x = visual.gridX + cell.c * s;
+    const y = visual.gridY + cell.r * s;
+    const pulse = Math.sin(time * 5.5) * 1.6;
+    const pad = 4 + pulse * 0.5;
+    const len = Math.max(10, s * 0.22);
+    const complete = Boolean(evalPreview && evalPreview.complete);
+    const color = complete
+      ? (evalPreview.breaksCount > 0 ? '#ffb347' : '#5ee6a8')
+      : '#9be7ff';
+
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'square';
+
+    // Subtle fill highlight
+    ctx.fillStyle = complete ? 'rgba(94, 230, 168, 0.12)' : 'rgba(155, 231, 255, 0.10)';
+    ctx.fillRect(x + pad, y + pad, s - pad * 2, s - pad * 2);
+
+    // 4 crisp corner brackets
+    const x0 = x + pad, y0 = y + pad, x1 = x + s - pad, y1 = y + s - pad;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0 + len); ctx.lineTo(x0, y0); ctx.lineTo(x0 + len, y0);
+    ctx.moveTo(x1 - len, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + len);
+    ctx.moveTo(x0, y1 - len); ctx.lineTo(x0, y1); ctx.lineTo(x0 + len, y1);
+    ctx.moveTo(x1 - len, y1); ctx.lineTo(x1, y1); ctx.lineTo(x1, y1 - len);
+    ctx.stroke();
+
+    // Diegetic prompt badge when ready to dispatch at East Pier
+    if (complete && evalPreview.valid) {
+      const label = 'ENTER / SPACE';
+      ctx.font = '800 9px "Segoe UI", sans-serif';
+      const tw = ctx.measureText(label).width + 10;
+      const bx = x + s * 0.5 - tw * 0.5;
+      const by = y - 16;
+      ctx.fillStyle = 'rgba(7, 16, 25, 0.92)';
+      ctx.fillRect(bx, by, tw, 14);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(bx, by, tw, 14);
+      ctx.fillStyle = color;
+      ctx.textAlign = 'center';
+      ctx.fillText(label, x + s * 0.5, by + 10);
+    }
+    ctx.restore();
+  }
+
+  function drawBlockedFlash(flash, s) {
+    if (flash.c < 0 || flash.c >= sim.COLS || flash.r < 0 || flash.r >= sim.ROWS) return;
+    const x = visual.gridX + flash.c * s;
+    const y = visual.gridY + flash.r * s;
+    const alpha = Math.max(0, 1 - flash.life / flash.maxLife);
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 90, 99, ${alpha * 0.95})`;
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(x + 5, y + 5, s - 10, s - 10);
+    ctx.setLineDash([]);
+
+    if (flash.reason) {
+      ctx.font = '700 10px "Segoe UI", sans-serif';
+      const tw = ctx.measureText(flash.reason).width + 12;
+      const bx = x + s * 0.5 - tw * 0.5;
+      const by = y + s * 0.5 - 9;
+      ctx.fillStyle = `rgba(24, 10, 14, ${alpha * 0.9})`;
+      ctx.fillRect(bx, by, tw, 18);
+      ctx.fillStyle = `rgba(255, 160, 165, ${alpha})`;
+      ctx.textAlign = 'center';
+      ctx.fillText(flash.reason, x + s * 0.5, by + 13);
+    }
+    ctx.restore();
+  }
+
+  function drawSled(x, y, s, angle, weight, isMoving) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    const scale = s / 100;
+    ctx.scale(scale, scale);
+
+    // Shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.fillRect(-20, -11, 42, 24);
+
+    // Steel runners
+    ctx.strokeStyle = '#d5ecfa';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-22, -11); ctx.lineTo(20, -11);
+    ctx.moveTo(-22,  11); ctx.lineTo(20,  11);
+    ctx.stroke();
+
+    // Sled deck
+    ctx.fillStyle = '#6f4b30';
+    ctx.fillRect(-16, -9, 32, 18);
+
+    // Cargo crates scaled to weight
+    if (weight >= 1) {
+      ctx.fillStyle = '#5ee6a8';
+      ctx.fillRect(-12, -6, 11, 12);
+    }
+    if (weight >= 2) {
+      ctx.fillStyle = '#ffb347';
+      ctx.fillRect(1, -6, 12, 12);
+    }
+    if (weight >= 3) {
+      ctx.fillStyle = '#ff6b6b';
+      ctx.fillRect(-5, -4, 10, 8);
+    }
+
+    // Front headlamp glow
+    ctx.fillStyle = isMoving ? '#fff3b0' : '#ffd166';
+    ctx.beginPath();
+    ctx.arc(17, 0, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function loop(ts) {
+    const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+    lastTs = ts;
+    stepSimulationVisuals(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

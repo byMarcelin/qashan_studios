@@ -1,0 +1,1109 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brake Tax</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #090c12;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+</style>
+<canvas aria-label="Brake Tax"></canvas>
+<script type="module">
+  import { createGame } from '../../base/runtime.js';
+
+  const START_S = 110;
+  const FINISH_S = 3710;
+  const RACE_DIST = FINISH_S - START_S; // 3600 units -> ~20s at 180 u/s
+  const CRUISE_SPEED = 180;
+  const MAX_OFFSET = 105;
+  const PULSE_DELTA = 72;
+  const OFFSET_DECAY = 1.65;
+  const COOLDOWN = 0.52;
+  const SCRAPE_DURATION = 0.58;
+
+  const LANE1_Y = 162;
+  const DIVIDER_Y = 270;
+  const LANE2_Y = 378;
+  const BEND_AMP = 44;
+  const BEND_WIDTH = 76;
+
+  const P1_COLOR = '#38bdf8';
+  const P1_BRIGHT = '#bae6fd';
+  const P2_COLOR = '#fb7185';
+  const P2_BRIGHT = '#fecdd3';
+  const FLARE_COLOR = '#fb923c';
+
+  // Equal length (3600u) and bend count (7 each):
+  // One close pair right at opening (275 vs 340), then staggered apexes.
+  const P1_BENDS_TEMPLATE = [
+    { s: 275, safeSpeed: 160, dir: -1, kind: 'tight' },
+    { s: 790, safeSpeed: 166, dir: 1, kind: 'med' },
+    { s: 1360, safeSpeed: 156, dir: -1, kind: 'tight' },
+    { s: 1820, safeSpeed: 186, dir: 1, kind: 'fast' },
+    { s: 2420, safeSpeed: 156, dir: -1, kind: 'tight' },
+    { s: 2940, safeSpeed: 166, dir: 1, kind: 'med' },
+    { s: 3420, safeSpeed: 156, dir: -1, kind: 'tight' },
+  ];
+
+  const P2_BENDS_TEMPLATE = [
+    { s: 340, safeSpeed: 186, dir: 1, kind: 'fast' },
+    { s: 1040, safeSpeed: 156, dir: -1, kind: 'tight' },
+    { s: 1580, safeSpeed: 166, dir: 1, kind: 'med' },
+    { s: 2080, safeSpeed: 156, dir: -1, kind: 'tight' },
+    { s: 2660, safeSpeed: 156, dir: 1, kind: 'tight' },
+    { s: 3160, safeSpeed: 166, dir: -1, kind: 'med' },
+    { s: 3530, safeSpeed: 156, dir: 1, kind: 'tight' },
+  ];
+
+  let preferredTwoHuman = false;
+  const modePillBounds = { x: 754, y: 12, w: 190, h: 30 };
+
+  function clamp(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
+  }
+
+  function cloneBends(template) {
+    return template.map((b, i) => ({
+      id: i,
+      s: b.s,
+      safeSpeed: b.safeSpeed,
+      dir: b.dir,
+      kind: b.kind,
+      checked: false,
+      result: null,
+      flash: 0,
+    }));
+  }
+
+  function buildAiPlan(bends) {
+    // Rival skips the opening sweeper (so P1 braking can force a scrape)
+    // and brakes at 4 of the remaining 6 bends with a modest delay.
+    const candidates = [2, 3, 5, 6];
+    for (let i = candidates.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+    }
+    const chosen = new Set([1, 4, candidates[0], candidates[1]]);
+    return bends.map((b, idx) => ({
+      brake: chosen.has(idx),
+      lead: 28 + Math.random() * 26,
+      triggered: false,
+    }));
+  }
+
+  function createCart(who, laneY, template) {
+    const bends = cloneBends(template);
+    return {
+      who,
+      laneY,
+      bends,
+      s: START_S,
+      currentSpeed: CRUISE_SPEED,
+      cooldown: 0,
+      brakeTimer: 0,
+      contractTimer: 0,
+      flareTimer: 0,
+      scrapeTimer: 0,
+      cleanFlash: 0,
+      cleanCount: 0,
+      scrapeCount: 0,
+      finished: false,
+      finishTime: null,
+      coastSpeed: 0,
+      trail: [],
+    };
+  }
+
+  function trackPoint(laneY, bends, s) {
+    let offsetY = 0;
+    let dyDs = 0;
+    for (let i = 0; i < bends.length; i++) {
+      const b = bends[i];
+      const ds = s - b.s;
+      if (Math.abs(ds) > BEND_WIDTH * 3.2) continue;
+      const g = Math.exp(-(ds * ds) / (BEND_WIDTH * BEND_WIDTH));
+      const amp = b.dir * BEND_AMP;
+      offsetY += amp * g;
+      dyDs += amp * g * (-2 * ds / (BEND_WIDTH * BEND_WIDTH));
+    }
+    return {
+      x: s,
+      y: laneY + offsetY,
+      angle: Math.atan2(dyDs, 1),
+    };
+  }
+
+  function spawnParticles(state, x, y, color, count, speedMin, speedMax, spread = Math.PI * 2, baseAngle = 0) {
+    for (let i = 0; i < count; i++) {
+      const a = baseAngle + (Math.random() - 0.5) * spread;
+      const sp = speedMin + Math.random() * (speedMax - speedMin);
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        life: 0.25 + Math.random() * 0.28,
+        maxLife: 0.53,
+        size: 1.8 + Math.random() * 2.6,
+        color,
+      });
+    }
+  }
+
+  function spawnCallout(state, x, y, text, color) {
+    state.callouts.push({
+      x,
+      y,
+      text,
+      color,
+      life: 0.85,
+      maxLife: 0.85,
+    });
+  }
+
+  function spawnRing(state, x, y, color, maxRadius = 40) {
+    state.rings.push({
+      x,
+      y,
+      color,
+      radius: 6,
+      maxRadius,
+      life: 0.34,
+      maxLife: 0.34,
+    });
+  }
+
+  function aiShouldBrake(state) {
+    const p2 = state.p2;
+    for (let i = 0; i < p2.bends.length; i++) {
+      const b = p2.bends[i];
+      const plan = state.aiPlan[i];
+      if (!plan.brake || plan.triggered || b.checked) continue;
+      if (p2.s >= b.s - plan.lead && p2.s < b.s) {
+        plan.triggered = true;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function pointInRect(px, py, r) {
+    return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
+  }
+
+  function triggerSingleTransfer(state, fromCart, toCart, api) {
+    fromCart.cooldown = COOLDOWN;
+    fromCart.brakeTimer = 0.34;
+    fromCart.contractTimer = 0.48;
+    toCart.flareTimer = 0.58;
+    state.dividerFlash = 0.32;
+
+    const fromPt = trackPoint(fromCart.laneY, fromCart.bends, fromCart.s);
+    const toPt = trackPoint(toCart.laneY, toCart.bends, toCart.s);
+    state.streaks.push({
+      kind: 'transfer',
+      fromX: fromPt.x,
+      fromY: fromPt.y,
+      toWho: toCart.who,
+      toX: toPt.x,
+      toY: toPt.y,
+      t: 0,
+      duration: 0.24,
+      color: fromCart.who === 1 ? P1_BRIGHT : P2_BRIGHT,
+      trailColor: FLARE_COLOR,
+    });
+    spawnRing(state, fromPt.x, fromPt.y, '#ef4444', 28);
+    api.sound('click');
+  }
+
+  function triggerCancel(state, api) {
+    state.p1.cooldown = COOLDOWN;
+    state.p2.cooldown = COOLDOWN;
+    state.p1.brakeTimer = 0.26;
+    state.p2.brakeTimer = 0.26;
+    state.p1.contractTimer = 0.16;
+    state.p2.contractTimer = 0.16;
+    state.dividerFlash = 0.4;
+
+    const pt1 = trackPoint(state.p1.laneY, state.p1.bends, state.p1.s);
+    const pt2 = trackPoint(state.p2.laneY, state.p2.bends, state.p2.s);
+    const midX = (pt1.x + pt2.x) * 0.5;
+    state.streaks.push({
+      kind: 'cancel',
+      fromX: pt1.x,
+      fromY: pt1.y,
+      toX: midX,
+      toY: DIVIDER_Y,
+      t: 0,
+      duration: 0.16,
+      color: P1_BRIGHT,
+      trailColor: '#ffffff',
+    });
+    state.streaks.push({
+      kind: 'cancel',
+      fromX: pt2.x,
+      fromY: pt2.y,
+      toX: midX,
+      toY: DIVIDER_Y,
+      t: 0,
+      duration: 0.16,
+      color: P2_BRIGHT,
+      trailColor: '#ffffff',
+    });
+    spawnRing(state, midX, DIVIDER_Y, '#fef08a', 44);
+    spawnParticles(state, midX, DIVIDER_Y, '#fef08a', 14, 70, 210);
+    spawnCallout(state, midX, DIVIDER_Y - 12, 'CANCEL!', '#fef08a');
+    api.sound('click');
+  }
+
+  function advanceCart(state, cart, dt, api) {
+    cart.cooldown = Math.max(0, cart.cooldown - dt);
+    cart.brakeTimer = Math.max(0, cart.brakeTimer - dt);
+    cart.contractTimer = Math.max(0, cart.contractTimer - dt);
+    cart.flareTimer = Math.max(0, cart.flareTimer - dt);
+    cart.cleanFlash = Math.max(0, cart.cleanFlash - dt);
+
+    for (let i = 0; i < cart.bends.length; i++) {
+      if (cart.bends[i].flash > 0) cart.bends[i].flash = Math.max(0, cart.bends[i].flash - dt);
+    }
+
+    if (cart.scrapeTimer > 0) {
+      cart.scrapeTimer = Math.max(0, cart.scrapeTimer - dt);
+      cart.currentSpeed = 0;
+      const pt = trackPoint(cart.laneY, cart.bends, cart.s);
+      if (Math.random() < 0.75) {
+        spawnParticles(state, pt.x, pt.y, '#fbbf24', 2, 40, 140, Math.PI, Math.PI);
+      }
+      return;
+    }
+
+    let speed;
+    if (cart.finished) {
+      cart.coastSpeed *= Math.exp(-2.8 * dt);
+      speed = cart.coastSpeed;
+    } else {
+      speed = CRUISE_SPEED + (cart.who === 1 ? state.speedOffset : -state.speedOffset);
+    }
+    cart.currentSpeed = speed;
+    cart.s += speed * dt;
+
+    if (!cart.finished) {
+      for (let i = 0; i < cart.bends.length; i++) {
+        const b = cart.bends[i];
+        if (!b.checked && cart.s >= b.s) {
+          b.checked = true;
+          b.flash = 0.55;
+          if (speed > b.safeSpeed) {
+            b.result = 'scrape';
+            cart.scrapeCount += 1;
+            cart.s = b.s;
+            cart.scrapeTimer = SCRAPE_DURATION;
+            cart.currentSpeed = 0;
+            const pt = trackPoint(cart.laneY, cart.bends, b.s);
+            state.scars.push({ x: pt.x, y: pt.y + b.dir * 16, dir: b.dir });
+            spawnParticles(state, pt.x, pt.y, '#f97316', 18, 80, 250, Math.PI * 1.4, Math.PI);
+            spawnParticles(state, pt.x, pt.y, '#fef08a', 8, 90, 220, Math.PI * 1.4, Math.PI);
+            spawnRing(state, pt.x, pt.y, '#ef4444', 42);
+            spawnCallout(state, pt.x, pt.y - (cart.who === 1 ? 48 : 30), 'SCRAPE!', '#fb7185');
+            api.hitstop(0.055);
+            api.shake(7, 0.22);
+            api.sound('hit');
+            return;
+          } else {
+            b.result = 'clean';
+            cart.cleanCount += 1;
+            cart.cleanFlash = 0.35;
+            const pt = trackPoint(cart.laneY, cart.bends, b.s);
+            spawnRing(state, pt.x, pt.y, '#34d399', 32);
+            spawnCallout(state, pt.x, pt.y - (cart.who === 1 ? 48 : 30), 'CLEAN', '#34d399');
+            api.sound('score');
+          }
+        }
+      }
+
+      if (cart.s >= FINISH_S) {
+        cart.finished = true;
+        cart.finishTime = state.elapsed;
+        cart.coastSpeed = speed;
+        const pt = trackPoint(cart.laneY, cart.bends, FINISH_S);
+        spawnRing(state, pt.x, pt.y, cart.who === 1 ? P1_COLOR : P2_COLOR, 64);
+        if (state.winner === null) {
+          state.winner = cart.who;
+          spawnParticles(
+            state,
+            pt.x,
+            pt.y,
+            cart.who === 1 ? P1_COLOR : P2_COLOR,
+            26,
+            90,
+            280
+          );
+          api.sound(cart.who === 1 || state.twoHuman ? 'score' : 'fail');
+        }
+      }
+    }
+  }
+
+  function recordTrail(cart) {
+    const pt = trackPoint(cart.laneY, cart.bends, cart.s);
+    cart.trail.push({
+      x: pt.x,
+      y: pt.y,
+      speed: cart.currentSpeed,
+      contract: cart.contractTimer > 0,
+      flare: cart.flareTimer > 0,
+      scrape: cart.scrapeTimer > 0,
+    });
+    if (cart.trail.length > 44) cart.trail.shift();
+  }
+
+  function updateCamera(state, dt) {
+    const minS = Math.min(state.p1.s, state.p2.s);
+    const maxS = Math.max(state.p1.s, state.p2.s);
+    const span = maxS - minS;
+    const targetZoom = span > 520 ? clamp(680 / (span + 180), 0.58, 1) : 1;
+    const viewWorldWidth = 960 / targetZoom;
+    const focusMid = (minS + maxS) * 0.5;
+    const targetCamX = clamp(focusMid - viewWorldWidth * 0.34, 0, FINISH_S + 160 - viewWorldWidth);
+
+    const k = 1 - Math.exp(-8 * dt);
+    state.camZoom += (targetZoom - state.camZoom) * k;
+    state.camX += (targetCamX - state.camX) * k;
+  }
+
+  function drawRoundedRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+  }
+
+  function drawTrackLane(ctx, state, laneY, bends, accent, isP1) {
+    const leftS = state.camX - 120;
+    const rightS = state.camX + 960 / state.camZoom + 120;
+    const step = 12;
+
+    // Outer shoulder / asphalt ribbon
+    ctx.beginPath();
+    for (let s = leftS; s <= rightS; s += step) {
+      const pt = trackPoint(laneY, bends, s);
+      if (s === leftS) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#151e2e';
+    ctx.lineWidth = 66;
+    ctx.stroke();
+
+    // Crisp lane borders
+    for (const side of [-33, 33]) {
+      ctx.beginPath();
+      for (let s = leftS; s <= rightS; s += step) {
+        const pt = trackPoint(laneY, bends, s);
+        const nx = -Math.sin(pt.angle) * side;
+        const ny = Math.cos(pt.angle) * side;
+        if (s === leftS) ctx.moveTo(pt.x + nx, pt.y + ny);
+        else ctx.lineTo(pt.x + nx, pt.y + ny);
+      }
+      ctx.strokeStyle = isP1 ? '#264463' : '#582838';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+
+    // Center guide dashes
+    ctx.save();
+    ctx.setLineDash([14, 18]);
+    ctx.beginPath();
+    for (let s = leftS; s <= rightS; s += step) {
+      const pt = trackPoint(laneY, bends, s);
+      if (s === leftS) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.strokeStyle = isP1 ? 'rgba(56, 189, 248, 0.22)' : 'rgba(251, 113, 133, 0.22)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    // Bends: apex rumble curb, gate line, and speed-limit badge
+    const cart = isP1 ? state.p1 : state.p2;
+    for (let i = 0; i < bends.length; i++) {
+      const b = bends[i];
+      if (b.s < leftS - 60 || b.s > rightS + 60) continue;
+
+      const apex = trackPoint(laneY, bends, b.s);
+      const isDanger = !b.checked && cart.currentSpeed > b.safeSpeed;
+      const gateColor =
+        b.result === 'clean'
+          ? '#34d399'
+          : b.result === 'scrape'
+            ? '#ef4444'
+            : isDanger
+              ? '#f59e0b'
+              : b.kind === 'fast'
+                ? '#34d399'
+                : '#38bdf8';
+
+      // Outer rumble curb along bend peak
+      ctx.beginPath();
+      for (let ds = -54; ds <= 54; ds += 9) {
+        const p = trackPoint(laneY, bends, b.s + ds);
+        const curbOffset = b.dir * 31;
+        const cx = p.x - Math.sin(p.angle) * curbOffset;
+        const cy = p.y + Math.cos(p.angle) * curbOffset;
+        if (ds === -54) ctx.moveTo(cx, cy);
+        else ctx.lineTo(cx, cy);
+      }
+      ctx.strokeStyle = b.result === 'scrape' ? '#ef4444' : b.kind === 'fast' ? '#10b981' : '#f43f5e';
+      ctx.lineWidth = 6;
+      ctx.stroke();
+
+      // Apex checkpoint gate line across lane
+      const nx = -Math.sin(apex.angle) * 31;
+      const ny = Math.cos(apex.angle) * 31;
+      ctx.beginPath();
+      ctx.moveTo(apex.x - nx, apex.y - ny);
+      ctx.lineTo(apex.x + nx, apex.y + ny);
+      ctx.strokeStyle = gateColor;
+      ctx.lineWidth = b.flash > 0 ? 4.5 : 2.5;
+      ctx.stroke();
+
+      // Speed limit badge on inside of curve
+      const badgeY = apex.y - b.dir * 46;
+      ctx.fillStyle = '#0d1320';
+      ctx.strokeStyle = gateColor;
+      ctx.lineWidth = 1.8;
+      drawRoundedRect(ctx, apex.x - 24, badgeY - 11, 48, 22, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = gateColor;
+      ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`≤${b.safeSpeed}`, apex.x, badgeY + 0.5);
+    }
+  }
+
+  function drawTrail(ctx, cart) {
+    const pts = cart.trail;
+    if (pts.length < 2) return;
+
+    const isP1 = cart.who === 1;
+    const baseColor = isP1 ? [56, 189, 248] : [251, 113, 133];
+    const flareColor = [251, 146, 60];
+    const contractColor = [99, 102, 241];
+
+    // Contracted trail is shorter; flared trail uses full buffer and blooms wider
+    const maxCount = cart.contractTimer > 0 ? 11 : cart.flareTimer > 0 ? pts.length : 26;
+    const startIdx = Math.max(0, pts.length - maxCount);
+
+    for (let i = startIdx + 1; i < pts.length; i++) {
+      const p0 = pts[i - 1];
+      const p1 = pts[i];
+      const frac = (i - startIdx) / Math.max(1, pts.length - 1 - startIdx);
+
+      let rgb = baseColor;
+      let width = 7 * frac;
+      let alpha = 0.52 * frac;
+
+      if (cart.contractTimer > 0) {
+        rgb = contractColor;
+        width = 4.2 * frac;
+        alpha = 0.65 * frac;
+      } else if (cart.flareTimer > 0 || p1.speed > CRUISE_SPEED + 18) {
+        rgb = flareColor;
+        width = (13 + Math.sin(i * 0.9) * 2.2) * frac;
+        alpha = 0.78 * frac;
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.strokeStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.2, width);
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      if (cart.flareTimer > 0) {
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.strokeStyle = `rgba(254, 240, 138, ${(0.45 * frac).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1, width * 0.36);
+        ctx.stroke();
+      }
+    }
+  }
+
+  function drawCart(ctx, state, cart) {
+    const pt = trackPoint(cart.laneY, cart.bends, cart.s);
+    const isP1 = cart.who === 1;
+    const bodyColor = isP1 ? P1_COLOR : P2_COLOR;
+    const brightColor = isP1 ? P1_BRIGHT : P2_BRIGHT;
+    const jitter = cart.scrapeTimer > 0 ? Math.sin(state.elapsed * 75) * 0.14 : 0;
+
+    ctx.save();
+    ctx.translate(pt.x, pt.y);
+    ctx.rotate(pt.angle + jitter);
+
+    // Flaring speed aura when boosted
+    if (cart.flareTimer > 0 || cart.currentSpeed > CRUISE_SPEED + 22) {
+      const grad = ctx.createRadialGradient(-8, 0, 4, -8, 0, 34);
+      grad.addColorStop(0, 'rgba(251, 146, 60, 0.55)');
+      grad.addColorStop(1, 'rgba(251, 146, 60, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(-8, 0, 34, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Contracting compression ring when braking
+    if (cart.contractTimer > 0) {
+      ctx.strokeStyle = 'rgba(165, 180, 252, 0.8)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 20 + cart.contractTimer * 14, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Brake light glow cone behind rear
+    if (cart.brakeTimer > 0) {
+      const bloom = ctx.createRadialGradient(-19, 0, 2, -22, 0, 26);
+      bloom.addColorStop(0, 'rgba(255, 80, 80, 0.95)');
+      bloom.addColorStop(1, 'rgba(239, 68, 68, 0)');
+      ctx.fillStyle = bloom;
+      ctx.beginPath();
+      ctx.arc(-20, 0, 26, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Wheels
+    ctx.fillStyle = '#0b0f17';
+    for (const [wx, wy] of [[-11, -11], [10, -11], [-11, 7], [10, 7]]) {
+      drawRoundedRect(ctx, wx - 4, wy, 9, 4, 1.5);
+      ctx.fill();
+    }
+
+    // Main chassis
+    ctx.fillStyle = bodyColor;
+    ctx.strokeStyle = '#090d16';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(19, 0);
+    ctx.lineTo(12, -9);
+    ctx.lineTo(-15, -9);
+    ctx.lineTo(-18, -5);
+    ctx.lineTo(-18, 5);
+    ctx.lineTo(-15, 9);
+    ctx.lineTo(12, 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Canopy stripe
+    ctx.fillStyle = '#0f172a';
+    drawRoundedRect(ctx, -5, -4.5, 13, 9, 3);
+    ctx.fill();
+    ctx.fillStyle = brightColor;
+    drawRoundedRect(ctx, 2, -2.5, 5, 5, 1.5);
+    ctx.fill();
+
+    // Brake light strip on rear bumper
+    ctx.fillStyle = cart.brakeTimer > 0 ? '#ff3b3b' : '#4c1d24';
+    drawRoundedRect(ctx, -19.5, -6, 3.5, 12, 1.5);
+    ctx.fill();
+    if (cart.brakeTimer > 0) {
+      ctx.fillStyle = '#fff1f2';
+      drawRoundedRect(ctx, -19, -4, 2, 8, 1);
+      ctx.fill();
+    }
+
+    ctx.restore();
+
+    // Floating tag & live speed above/below cart
+    const tagY = pt.y + (isP1 ? -28 : 29);
+    const label = isP1 ? 'P1' : state.twoHuman ? 'P2' : 'RIVAL';
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = brightColor;
+    ctx.fillText(`${label} · ${Math.round(cart.currentSpeed)}`, pt.x, tagY);
+  }
+
+  function drawStreaks(ctx, state) {
+    for (let i = 0; i < state.streaks.length; i++) {
+      const st = state.streaks[i];
+      const u = clamp(st.t / st.duration, 0, 1);
+      let targetX = st.toX;
+      let targetY = st.toY;
+      if (st.kind === 'transfer') {
+        const dest = st.toWho === 1 ? state.p1 : state.p2;
+        const destPt = trackPoint(dest.laneY, dest.bends, dest.s);
+        targetX = destPt.x;
+        targetY = destPt.y;
+      }
+
+      // Smooth arc across the divider
+      const ease = 1 - Math.pow(1 - u, 2);
+      const x = st.fromX + (targetX - st.fromX) * ease;
+      const y = st.fromY + (targetY - st.fromY) * ease;
+      const tailU = Math.max(0, u - 0.34);
+      const tailEase = 1 - Math.pow(1 - tailU, 2);
+      const tx = st.fromX + (targetX - st.fromX) * tailEase;
+      const ty = st.fromY + (targetY - st.fromY) * tailEase;
+
+      const grad = ctx.createLinearGradient(tx, ty, x, y);
+      grad.addColorStop(0, 'rgba(251, 146, 60, 0)');
+      grad.addColorStop(0.5, st.trailColor);
+      grad.addColorStop(1, '#ffffff');
+
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(x, y);
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 6.5;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawHud(ctx, state) {
+    // Top bar backdrop
+    ctx.fillStyle = 'rgba(9, 13, 22, 0.9)';
+    ctx.fillRect(0, 0, 960, 54);
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, 54);
+    ctx.lineTo(960, 54);
+    ctx.stroke();
+
+    // P1 HUD (left)
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 14px system-ui, sans-serif';
+    ctx.fillStyle = P1_COLOR;
+    ctx.fillText('P1  [S]', 18, 20);
+    ctx.font = '700 12px ui-monospace, monospace';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(`${Math.round(state.p1.currentSpeed)} u/s`, 96, 20);
+
+    // P1 cooldown bar
+    const p1Ready = 1 - state.p1.cooldown / COOLDOWN;
+    ctx.fillStyle = '#1e293b';
+    drawRoundedRect(ctx, 18, 33, 146, 8, 4);
+    ctx.fill();
+    ctx.fillStyle = p1Ready >= 0.99 ? P1_COLOR : '#64748b';
+    drawRoundedRect(ctx, 18, 33, 146 * clamp(p1Ready, 0, 1), 8, 4);
+    ctx.fill();
+
+    // Center shared speed-offset balance gauge + timer
+    const cx = 480;
+    ctx.textAlign = 'center';
+    ctx.font = '700 12px ui-monospace, monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(`CRUISE ${CRUISE_SPEED} · ${state.elapsed.toFixed(1)}s`, cx, 16);
+
+    const gaugeW = 240;
+    const gaugeX = cx - gaugeW / 2;
+    ctx.fillStyle = '#141c2b';
+    ctx.strokeStyle = '#293548';
+    ctx.lineWidth = 1;
+    drawRoundedRect(ctx, gaugeX, 29, gaugeW, 13, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    // Center zero tick
+    ctx.strokeStyle = '#64748b';
+    ctx.beginPath();
+    ctx.moveTo(cx, 27);
+    ctx.lineTo(cx, 44);
+    ctx.stroke();
+
+    // Offset bar from center (negative = P1 braked -> P2 surged right; positive = P2 braked -> P1 surged left)
+    const norm = clamp(-state.speedOffset / MAX_OFFSET, -1, 1);
+    const barW = Math.abs(norm) * (gaugeW * 0.48);
+    if (barW > 1) {
+      ctx.fillStyle = norm > 0 ? FLARE_COLOR : P1_COLOR;
+      const bx = norm > 0 ? cx : cx - barW;
+      drawRoundedRect(ctx, bx, 31, barW, 9, 4);
+      ctx.fill();
+    }
+
+    // P2 / Rival HUD (right)
+    const p2Label = state.twoHuman ? 'P2  [↓]' : 'RIVAL';
+    ctx.textAlign = 'right';
+    ctx.font = '800 14px system-ui, sans-serif';
+    ctx.fillStyle = P2_COLOR;
+    ctx.fillText(p2Label, 736, 20);
+    ctx.font = '700 12px ui-monospace, monospace';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(`${Math.round(state.p2.currentSpeed)} u/s`, 666, 20);
+
+    const p2Ready = 1 - state.p2.cooldown / COOLDOWN;
+    ctx.fillStyle = '#1e293b';
+    drawRoundedRect(ctx, 616, 33, 120, 8, 4);
+    ctx.fill();
+    ctx.fillStyle = p2Ready >= 0.99 ? P2_COLOR : '#64748b';
+    drawRoundedRect(ctx, 616, 33, 120 * clamp(p2Ready, 0, 1), 8, 4);
+    ctx.fill();
+
+    // Mode toggle pill [P]
+    ctx.fillStyle = state.twoHuman ? 'rgba(251, 113, 133, 0.16)' : 'rgba(56, 189, 248, 0.12)';
+    ctx.strokeStyle = state.twoHuman ? P2_COLOR : '#334155';
+    ctx.lineWidth = 1.5;
+    drawRoundedRect(ctx, modePillBounds.x, modePillBounds.y, modePillBounds.w, modePillBounds.h, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(
+      state.twoHuman ? '[P] MODE: 2 HUMANS' : '[P] MODE: VS RIVAL',
+      modePillBounds.x + modePillBounds.w / 2,
+      modePillBounds.y + modePillBounds.h / 2 + 0.5
+    );
+
+    // Bottom progress mini-map + controls hint
+    ctx.fillStyle = 'rgba(9, 13, 22, 0.9)';
+    ctx.fillRect(0, 488, 960, 52);
+    ctx.strokeStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.moveTo(0, 488);
+    ctx.lineTo(960, 488);
+    ctx.stroke();
+
+    const mapX = 44;
+    const mapW = 872;
+    ctx.fillStyle = '#172033';
+    drawRoundedRect(ctx, mapX, 498, mapW, 14, 7);
+    ctx.fill();
+
+    // Bend ticks on mini-map
+    for (const b of state.p1.bends) {
+      const tx = mapX + ((b.s - START_S) / RACE_DIST) * mapW;
+      ctx.fillStyle = b.result === 'clean' ? '#34d399' : b.result === 'scrape' ? '#ef4444' : 'rgba(56,189,248,0.5)';
+      ctx.fillRect(tx - 1, 498, 2, 6);
+    }
+    for (const b of state.p2.bends) {
+      const tx = mapX + ((b.s - START_S) / RACE_DIST) * mapW;
+      ctx.fillStyle = b.result === 'clean' ? '#34d399' : b.result === 'scrape' ? '#ef4444' : 'rgba(251,113,133,0.5)';
+      ctx.fillRect(tx - 1, 506, 2, 6);
+    }
+
+    const p1MapX = mapX + clamp((state.p1.s - START_S) / RACE_DIST, 0, 1) * mapW;
+    const p2MapX = mapX + clamp((state.p2.s - START_S) / RACE_DIST, 0, 1) * mapW;
+    ctx.fillStyle = P1_COLOR;
+    ctx.beginPath();
+    ctx.arc(p1MapX, 501, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = P2_COLOR;
+    ctx.beginPath();
+    ctx.arc(p2MapX, 509, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.textAlign = 'center';
+    ctx.font = '600 12px system-ui, sans-serif';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(
+      'P1: tap S to brake · P2: tap Down (2P) · Braking sends speed to rival · P: 2P mode · R: reset',
+      480,
+      527
+    );
+  }
+
+  function drawFinishOverlay(ctx, state) {
+    if (state.winner === null) return;
+    const w = 440;
+    const h = 152;
+    const x = (960 - w) / 2;
+    const y = (540 - h) / 2;
+
+    ctx.fillStyle = 'rgba(11, 16, 28, 0.92)';
+    ctx.strokeStyle = state.winner === 1 ? P1_COLOR : P2_COLOR;
+    ctx.lineWidth = 2.5;
+    drawRoundedRect(ctx, x, y, w, h, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    const title =
+      state.winner === 1
+        ? 'P1 WINS!'
+        : state.twoHuman
+          ? 'P2 WINS!'
+          : 'RIVAL WINS!';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 30px system-ui, sans-serif';
+    ctx.fillStyle = state.winner === 1 ? P1_BRIGHT : P2_BRIGHT;
+    ctx.fillText(title, 480, y + 40);
+
+    const t1 = state.p1.finishTime !== null ? `${state.p1.finishTime.toFixed(2)}s` : 'running';
+    const t2 = state.p2.finishTime !== null ? `${state.p2.finishTime.toFixed(2)}s` : 'running';
+    ctx.font = '600 14px ui-monospace, monospace';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(
+      `P1 ${t1} (${state.p1.cleanCount} clean, ${state.p1.scrapeCount} scrape)`,
+      480,
+      y + 78
+    );
+    ctx.fillText(
+      `${state.twoHuman ? 'P2' : 'RIVAL'} ${t2} (${state.p2.cleanCount} clean, ${state.p2.scrapeCount} scrape)`,
+      480,
+      y + 100
+    );
+
+    ctx.font = '600 13px system-ui, sans-serif';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('Press R for instant rematch · P to toggle 2P', 480, y + 128);
+  }
+
+  createGame({
+    canvas: document.querySelector('canvas'),
+    width: 960,
+    height: 540,
+    start() {
+      const p1 = createCart(1, LANE1_Y, P1_BENDS_TEMPLATE);
+      const p2 = createCart(2, LANE2_Y, P2_BENDS_TEMPLATE);
+      const state = {
+        twoHuman: preferredTwoHuman,
+        elapsed: 0,
+        speedOffset: 0,
+        dividerFlash: 0,
+        winner: null,
+        p1,
+        p2,
+        aiPlan: buildAiPlan(p2.bends),
+        streaks: [],
+        particles: [],
+        rings: [],
+        callouts: [],
+        scars: [],
+        camX: 0,
+        camZoom: 1,
+      };
+      recordTrail(p1);
+      recordTrail(p2);
+      window.__BRAKE_TAX__ = { getState: () => state };
+      return state;
+    },
+    update(state, dt, api) {
+      if (api.pressed('KeyP') || (api.pointer.pressed && pointInRect(api.pointer.x, api.pointer.y, modePillBounds))) {
+        preferredTwoHuman = !preferredTwoHuman;
+        state.twoHuman = preferredTwoHuman;
+        api.sound('click');
+      }
+
+      state.dividerFlash = Math.max(0, state.dividerFlash - dt);
+
+      if (state.winner === null) {
+        state.elapsed += dt;
+
+        const p1Can = !state.p1.finished && state.p1.scrapeTimer <= 0 && state.p1.cooldown <= 0;
+        const p2Can = !state.p2.finished && state.p2.scrapeTimer <= 0 && state.p2.cooldown <= 0;
+
+        const p1Tap = p1Can && api.pressed('KeyS');
+        const p2Tap = p2Can && (state.twoHuman ? api.pressed('ArrowDown') : aiShouldBrake(state));
+
+        if (p1Tap && p2Tap) {
+          // Apply simultaneous taps together so they cancel symmetrically
+          triggerCancel(state, api);
+        } else if (p1Tap) {
+          state.speedOffset = clamp(state.speedOffset - PULSE_DELTA, -MAX_OFFSET, MAX_OFFSET);
+          triggerSingleTransfer(state, state.p1, state.p2, api);
+        } else if (p2Tap) {
+          state.speedOffset = clamp(state.speedOffset + PULSE_DELTA, -MAX_OFFSET, MAX_OFFSET);
+          triggerSingleTransfer(state, state.p2, state.p1, api);
+        }
+
+        state.speedOffset *= Math.exp(-OFFSET_DECAY * dt);
+        if (Math.abs(state.speedOffset) < 0.05) state.speedOffset = 0;
+      }
+
+      advanceCart(state, state.p1, dt, api);
+      advanceCart(state, state.p2, dt, api);
+      recordTrail(state.p1);
+      recordTrail(state.p2);
+
+      // Update active lane-jumping streaks
+      for (let i = state.streaks.length - 1; i >= 0; i--) {
+        const st = state.streaks[i];
+        st.t += dt;
+        if (st.t >= st.duration) {
+          if (st.kind === 'transfer') {
+            const dest = st.toWho === 1 ? state.p1 : state.p2;
+            const destPt = trackPoint(dest.laneY, dest.bends, dest.s);
+            spawnRing(state, destPt.x, destPt.y, FLARE_COLOR, 36);
+            spawnParticles(state, destPt.x, destPt.y, FLARE_COLOR, 10, 50, 170);
+          }
+          state.streaks.splice(i, 1);
+        }
+      }
+
+      for (let i = state.particles.length - 1; i >= 0; i--) {
+        const p = state.particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vx *= Math.exp(-4 * dt);
+        p.vy *= Math.exp(-4 * dt);
+        p.life -= dt;
+        if (p.life <= 0) state.particles.splice(i, 1);
+      }
+
+      for (let i = state.rings.length - 1; i >= 0; i--) {
+        const r = state.rings[i];
+        r.life -= dt;
+        const u = 1 - clamp(r.life / r.maxLife, 0, 1);
+        r.radius = 6 + (r.maxRadius - 6) * u;
+        if (r.life <= 0) state.rings.splice(i, 1);
+      }
+
+      for (let i = state.callouts.length - 1; i >= 0; i--) {
+        const c = state.callouts[i];
+        c.y -= 24 * dt;
+        c.life -= dt;
+        if (c.life <= 0) state.callouts.splice(i, 1);
+      }
+
+      updateCamera(state, dt);
+    },
+    draw(state, ctx) {
+      ctx.fillStyle = '#0c111b';
+      ctx.fillRect(0, 0, 960, 540);
+
+      ctx.save();
+      // World transform anchored around vertical center
+      ctx.translate(0, 270);
+      ctx.scale(state.camZoom, state.camZoom);
+      ctx.translate(-state.camX, -270);
+
+      // Subtle background speed grid
+      const leftGrid = Math.floor((state.camX - 100) / 120) * 120;
+      const rightGrid = state.camX + 960 / state.camZoom + 120;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
+      ctx.lineWidth = 1;
+      for (let gx = leftGrid; gx <= rightGrid; gx += 120) {
+        ctx.beginPath();
+        ctx.moveTo(gx, 54);
+        ctx.lineTo(gx, 488);
+        ctx.stroke();
+      }
+
+      // Start & Finish lines
+      for (const markerX of [START_S, FINISH_S]) {
+        const isFinish = markerX === FINISH_S;
+        ctx.strokeStyle = isFinish ? '#facc15' : 'rgba(148, 163, 184, 0.32)';
+        ctx.lineWidth = isFinish ? 4 : 2;
+        ctx.beginPath();
+        ctx.moveTo(markerX, 82);
+        ctx.lineTo(markerX, 458);
+        ctx.stroke();
+        if (isFinish) {
+          for (let row = 0; row < 18; row++) {
+            ctx.fillStyle = row % 2 === 0 ? '#f8fafc' : '#0f172a';
+            ctx.fillRect(markerX - 6, 84 + row * 21, 6, 10.5);
+            ctx.fillStyle = row % 2 === 1 ? '#f8fafc' : '#0f172a';
+            ctx.fillRect(markerX, 84 + row * 21, 6, 10.5);
+          }
+        }
+      }
+
+      // Lanes
+      drawTrackLane(ctx, state, LANE1_Y, state.p1.bends, P1_COLOR, true);
+      drawTrackLane(ctx, state, LANE2_Y, state.p2.bends, P2_COLOR, false);
+
+      // Center divider rail
+      ctx.save();
+      ctx.setLineDash([18, 14]);
+      ctx.beginPath();
+      ctx.moveTo(leftGrid, DIVIDER_Y);
+      ctx.lineTo(rightGrid, DIVIDER_Y);
+      ctx.strokeStyle =
+        state.dividerFlash > 0
+          ? `rgba(251, 191, 36, ${(0.35 + state.dividerFlash * 1.8).toFixed(2)})`
+          : 'rgba(100, 116, 139, 0.45)';
+      ctx.lineWidth = state.dividerFlash > 0 ? 4 : 2;
+      ctx.stroke();
+      ctx.restore();
+
+      // Scrape scars
+      for (let i = 0; i < state.scars.length; i++) {
+        const sc = state.scars[i];
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.5)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(sc.x - 18, sc.y);
+        ctx.lineTo(sc.x + 18, sc.y);
+        ctx.stroke();
+      }
+
+      // Trails
+      drawTrail(ctx, state.p1);
+      drawTrail(ctx, state.p2);
+
+      // Rings
+      for (let i = 0; i < state.rings.length; i++) {
+        const r = state.rings[i];
+        ctx.globalAlpha = clamp(r.life / r.maxLife, 0, 1);
+        ctx.strokeStyle = r.color;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // Lane-jumping streaks
+      drawStreaks(ctx, state);
+
+      // Carts
+      drawCart(ctx, state, state.p1);
+      drawCart(ctx, state, state.p2);
+
+      // Particles
+      for (let i = 0; i < state.particles.length; i++) {
+        const p = state.particles[i];
+        ctx.globalAlpha = clamp(p.life / p.maxLife, 0, 1);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // Callouts
+      for (let i = 0; i < state.callouts.length; i++) {
+        const c = state.callouts[i];
+        ctx.globalAlpha = clamp(c.life / c.maxLife, 0, 1);
+        ctx.font = '800 13px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = c.color;
+        ctx.fillText(c.text, c.x, c.y);
+      }
+      ctx.globalAlpha = 1;
+
+      ctx.restore();
+
+      drawHud(ctx, state);
+      drawFinishOverlay(ctx, state);
+    },
+  });
+</script>
+</html>

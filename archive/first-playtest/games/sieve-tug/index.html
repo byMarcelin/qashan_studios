@@ -1,0 +1,1396 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Sieve Tug</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #090c12; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+<canvas aria-label="Sieve Tug"></canvas>
+<script type="module">
+  import { createGame } from '../../base/runtime.js';
+
+  const W = 960;
+  const H = 540;
+
+  // Handle bounds & resting positions
+  const LX_MIN = 125;
+  const LX_REST = 205;
+  const LX_MAX = 210;
+  const RX_MIN = 750;
+  const RX_REST = 755;
+  const RX_MAX = 835;
+  const Y_MIN = 95;
+  const Y_MID = 210;
+  const Y_MAX = 325;
+
+  const REST_SPAN = RX_REST - LX_REST; // 550
+  const MIN_SPAN = RX_MIN - LX_MAX;   // 540
+  const MAX_SPAN = RX_MAX - LX_MIN;   // 710
+
+  // Jar & chute geometry (all holes u in [0.16, 0.84] stay inside [218, 742] even at MAX_SPAN)
+  const JAR_LEFT = 218;
+  const JAR_RIGHT = 742;
+  const JAR_RIM_Y = 396;
+  const JAR_NECK_Y = 426;
+  const JAR_BODY_LEFT = 286;
+  const JAR_BODY_RIGHT = 674;
+  const JAR_FLOOR_Y = 514;
+
+  // Perforated holes along strip
+  const HOLE_COUNT = 9;
+  const HOLE_US = Array.from({ length: HOLE_COUNT }, (_, i) => 0.16 + (i * 0.68) / (HOLE_COUNT - 1));
+
+  // Thresholds: single handle max span is 630 => stretch = (630 - 540) / 170 = 0.529
+  // holeRadius = 11.5 + stretch * 11.5 => single-handle max holeRadius = 17.59
+  // Large gold passRadius = 18.8, Steel bolt passRadius = 19.2 => both require BOTH handles!
+  const WIDE_STRETCH = 0.64;
+
+  const PARTICLE_SPECS = {
+    small: { radius: 8.5, passRadius: 10.0, slopeScale: 1.0, friction: 2.4 },
+    large: { radius: 15.5, passRadius: 18.8, slopeScale: 0.92, friction: 2.7 },
+    bolt:  { radius: 16.5, passRadius: 19.2, slopeScale: 1.12, friction: 2.2 },
+  };
+
+  const TARGET_GOLD = 6;
+  const TARGET_LARGE = 3;
+  const ROUND_SECONDS = 30.0;
+
+  let twoPlayerMode = false;
+  let procAudio = null;
+
+  function ensureProcAudio() {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!procAudio) procAudio = new Ctx();
+    if (procAudio.state !== 'running') procAudio.resume().catch(() => {});
+    return procAudio;
+  }
+
+  window.addEventListener('keydown', ensureProcAudio, { passive: true });
+  window.addEventListener('pointerdown', ensureProcAudio, { passive: true });
+
+  function playTwang(stretch, strength = 1) {
+    const ac = procAudio;
+    if (!ac || ac.state !== 'running') return;
+    const t = ac.currentTime;
+    const baseFreq = 135 + stretch * 185;
+    const osc = ac.createOscillator();
+    const over = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.type = 'triangle';
+    over.type = 'sine';
+    osc.frequency.setValueAtTime(baseFreq * (1 + 0.08 * strength), t);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.96, t + 0.22);
+    over.frequency.setValueAtTime(baseFreq * 2.02, t);
+    over.frequency.exponentialRampToValueAtTime(baseFreq * 1.98, t + 0.16);
+    const vol = Math.min(0.14, 0.06 * strength);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.exponentialRampToValueAtTime(vol, t + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.24);
+    osc.connect(gain);
+    over.connect(gain);
+    gain.connect(ac.destination);
+    osc.start(t);
+    over.start(t);
+    osc.stop(t + 0.25);
+    over.stop(t + 0.25);
+  }
+
+  function playGoldChime(count, isLarge) {
+    const ac = procAudio;
+    if (!ac || ac.state !== 'running') return;
+    const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
+    const freq = scale[Math.min(count, scale.length - 1)] * (isLarge ? 0.75 : 1.0);
+    const t = ac.currentTime;
+    const osc = ac.createOscillator();
+    const chime = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.type = 'sine';
+    chime.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, t);
+    chime.frequency.setValueAtTime(freq * 2, t);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.exponentialRampToValueAtTime(isLarge ? 0.14 : 0.09, t + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0008, t + (isLarge ? 0.34 : 0.22));
+    osc.connect(gain);
+    chime.connect(gain);
+    gain.connect(ac.destination);
+    osc.start(t);
+    chime.start(t);
+    osc.stop(t + 0.36);
+    chime.stop(t + 0.36);
+  }
+
+  function playRejectClang(isBolt) {
+    const ac = procAudio;
+    if (!ac || ac.state !== 'running') return;
+    const t = ac.currentTime;
+    const f = isBolt ? 320 : 240;
+    const osc1 = ac.createOscillator();
+    const osc2 = ac.createOscillator();
+    const gain = ac.createGain();
+    osc1.type = isBolt ? 'square' : 'triangle';
+    osc2.type = 'triangle';
+    osc1.frequency.setValueAtTime(f, t);
+    osc1.frequency.exponentialRampToValueAtTime(f * 0.65, t + 0.14);
+    osc2.frequency.setValueAtTime(f * 1.43, t);
+    osc2.frequency.exponentialRampToValueAtTime(f * 0.92, t + 0.14);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.exponentialRampToValueAtTime(isBolt ? 0.09 : 0.05, t + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.16);
+    osc1.connect(gain);
+    osc2.connect(gain);
+    gain.connect(ac.destination);
+    osc1.start(t);
+    osc2.start(t);
+    osc1.stop(t + 0.17);
+    osc2.stop(t + 0.17);
+  }
+
+  function playBatchClearSound() {
+    const ac = procAudio;
+    if (!ac || ac.state !== 'running') return;
+    const notes = [440, 554.37, 659.25];
+    const t0 = ac.currentTime;
+    notes.forEach((f, idx) => {
+      const t = t0 + idx * 0.055;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.exponentialRampToValueAtTime(0.09, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.22);
+      osc.connect(gain).connect(ac.destination);
+      osc.start(t);
+      osc.stop(t + 0.24);
+    });
+  }
+
+  function playWinFanfare() {
+    const ac = procAudio;
+    if (!ac || ac.state !== 'running') return;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    const t0 = ac.currentTime;
+    notes.forEach((f, idx) => {
+      const t = t0 + idx * 0.07;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.exponentialRampToValueAtTime(0.11, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.45);
+      osc.connect(gain).connect(ac.destination);
+      osc.start(t);
+      osc.stop(t + 0.46);
+    });
+  }
+
+  function playFoulBoom() {
+    const ac = procAudio;
+    if (!ac || ac.state !== 'running') return;
+    const t = ac.currentTime;
+    const osc = ac.createOscillator();
+    const sub = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.type = 'sawtooth';
+    sub.type = 'sine';
+    osc.frequency.setValueAtTime(160, t);
+    osc.frequency.exponentialRampToValueAtTime(48, t + 0.36);
+    sub.frequency.setValueAtTime(95, t);
+    sub.frequency.exponentialRampToValueAtTime(34, t + 0.36);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.exponentialRampToValueAtTime(0.14, t + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.38);
+    osc.connect(gain);
+    sub.connect(gain);
+    gain.connect(ac.destination);
+    osc.start(t);
+    sub.start(t);
+    osc.stop(t + 0.4);
+    sub.stop(t + 0.4);
+  }
+
+  function clamp(v, min, max) {
+    return Math.max(min, Math.min(max, v));
+  }
+
+  function getStretch(lx, rx) {
+    return clamp((rx - lx - MIN_SPAN) / (MAX_SPAN - MIN_SPAN), 0, 1);
+  }
+
+  function getHoleRadius(stretch) {
+    return 11.5 + stretch * 11.5;
+  }
+
+  function stripPoint(state, u) {
+    const wave = Math.sin(Math.PI * clamp(u, 0, 1)) * state.meshWave;
+    const x = state.lx + (state.rx - state.lx) * u;
+    const y = state.ly + (state.ry - state.ly) * u + wave;
+    return { x, y };
+  }
+
+  function makeItem(kind, u, onStrip, dropYOffset = 0) {
+    const spec = PARTICLE_SPECS[kind];
+    return {
+      kind,
+      u,
+      vu: 0,
+      radius: spec.radius,
+      passRadius: spec.passRadius,
+      slopeScale: spec.slopeScale,
+      friction: spec.friction,
+      onStrip,
+      x: 0,
+      y: dropYOffset,
+      vy: 0,
+      rot: (u * 13.7) % (Math.PI * 2),
+      settleGrace: onStrip ? 0 : 0.16,
+      wobble: 0,
+    };
+  }
+
+  function createBatchItems(batchNum) {
+    if (batchNum === 1) {
+      // Opening shot: large gold near middle, small gold nearby, steel bolt at right lip
+      return [
+        makeItem('small', 0.29, true),
+        makeItem('large', 0.50, true),
+        makeItem('small', 0.63, true),
+        makeItem('bolt', 0.84, true),
+      ];
+    }
+    if (batchNum === 2) {
+      // Bolt near left lip + 2 large gold + 1 small gold
+      return [
+        makeItem('bolt', 0.16, true, -42),
+        makeItem('large', 0.42, true, -52),
+        makeItem('large', 0.58, true, -46),
+        makeItem('small', 0.72, true, -58),
+      ];
+    }
+    if (batchNum === 3) {
+      // Two large gold + bolt on right lip
+      return [
+        makeItem('small', 0.30, true, -90),
+        makeItem('large', 0.42, true, -75),
+        makeItem('large', 0.58, true, -105),
+        makeItem('bolt', 0.84, true, -85),
+      ];
+    }
+    // Subsequent batches alternate bolt sides and provide plenty of gold
+    const boltRight = batchNum % 2 === 1;
+    return [
+      makeItem('bolt', boltRight ? 0.84 : 0.16, true, -80),
+      makeItem('large', boltRight ? 0.38 : 0.62, true, -95),
+      makeItem('large', 0.50, true, -115),
+      makeItem('small', boltRight ? 0.26 : 0.74, true, -70),
+    ];
+  }
+
+  function spawnBatch(state, batchNum) {
+    const items = createBatchItems(batchNum);
+    for (const item of items) {
+      if (!item.onStrip) {
+        const pt = stripPoint(state, item.u);
+        item.x = pt.x;
+        item.y = pt.y + item.y;
+      } else {
+        const pt = stripPoint(state, item.u);
+        item.x = pt.x;
+        item.y = pt.y - item.radius * 0.7;
+      }
+      state.items.push(item);
+    }
+  }
+
+  function spawnGoldRain(state, x, y, count, speed = 1) {
+    for (let i = 0; i < count; i++) {
+      state.goldRain.push({
+        x: x + (Math.random() - 0.5) * 26,
+        y: y + (Math.random() - 0.5) * 10,
+        vx: (Math.random() - 0.5) * 58 * speed,
+        vy: (65 + Math.random() * 140) * speed,
+        size: 1.8 + Math.random() * 2.8,
+        life: 0.7 + Math.random() * 0.6,
+        maxLife: 1.3,
+        hue: Math.random() < 0.35 ? '#fff3b0' : '#fbbf24',
+      });
+    }
+  }
+
+  function spawnSparks(state, x, y, color, count) {
+    for (let i = 0; i < count; i++) {
+      const ang = -Math.PI * Math.random();
+      const spd = 70 + Math.random() * 170;
+      state.sparks.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 30,
+        size: 2 + Math.random() * 2.5,
+        life: 0.35 + Math.random() * 0.25,
+        maxLife: 0.6,
+        color,
+      });
+    }
+  }
+
+  function addPopup(state, text, x, y, color) {
+    state.popups.push({ text, x, y, vy: -38, color, life: 0.95, maxLife: 0.95 });
+  }
+
+  function sampleP1History(history, targetTime) {
+    if (history.length === 0) return { lx: LX_REST, ly: Y_MID };
+    if (targetTime <= history[0].t) return history[0];
+    for (let i = 1; i < history.length; i++) {
+      if (history[i].t >= targetTime) {
+        const a = history[i - 1];
+        const b = history[i];
+        const span = Math.max(0.0001, b.t - a.t);
+        const alpha = clamp((targetTime - a.t) / span, 0, 1);
+        return {
+          lx: a.lx + (b.lx - a.lx) * alpha,
+          ly: a.ly + (b.ly - a.ly) * alpha,
+        };
+      }
+    }
+    return history[history.length - 1];
+  }
+
+  function moveToward(cur, target, maxStep) {
+    const diff = target - cur;
+    if (Math.abs(diff) <= maxStep) return target;
+    return cur + Math.sign(diff) * maxStep;
+  }
+
+  function initBatchDrop(batchNum) {
+    const raw = createBatchItems(batchNum);
+    return raw.map((item) => {
+      if (batchNum === 1) return item;
+      item.onStrip = false;
+      item.y = -30 + item.y * 0.4;
+      return item;
+    });
+  }
+
+  function start(api) {
+    const state = {
+      elapsed: 0,
+      timeLeft: ROUND_SECONDS,
+      lx: LX_REST,
+      ly: Y_MID,
+      rx: RX_REST,
+      ry: Y_MID,
+      p1History: [{ t: 0, lx: LX_REST, ly: Y_MID }],
+      prevWide: false,
+      twangCooldown: 0,
+      meshWave: 0,
+      meshWaveVel: 0,
+      batch: 1,
+      batchWait: 0,
+      pendingBatch: null,
+      items: [],
+      falling: [],
+      jarContents: [],
+      goldCount: 0,
+      largeCount: 0,
+      rejectedBolts: 0,
+      lostGold: 0,
+      jarGlow: 0.25,
+      foulFlash: 0,
+      goldRain: [],
+      sparks: [],
+      popups: [],
+      status: 'playing', // 'playing' | 'won' | 'lost'
+      outcome: '',
+      outcomeDetail: '',
+    };
+
+    // Opening batch starts directly on the strip
+    const opening = initBatchDrop(1);
+    for (const item of opening) {
+      const pt = stripPoint(state, item.u);
+      item.x = pt.x;
+      item.y = pt.y - item.radius * 0.72;
+      state.items.push(item);
+    }
+    return state;
+  }
+
+  function updateEffects(state, dt) {
+    state.foulFlash = Math.max(0, state.foulFlash - dt * 1.6);
+    state.jarGlow += (Math.min(1, 0.22 + state.goldCount * 0.13) - state.jarGlow) * Math.min(1, dt * 6);
+    state.twangCooldown = Math.max(0, state.twangCooldown - dt);
+
+    // Damped spring for mesh vibration
+    const springAcc = -320 * state.meshWave - 11 * state.meshWaveVel;
+    state.meshWaveVel += springAcc * dt;
+    state.meshWave += state.meshWaveVel * dt;
+
+    for (let i = state.goldRain.length - 1; i >= 0; i--) {
+      const p = state.goldRain[i];
+      p.vy += 320 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.life -= dt;
+      if (p.y > JAR_FLOOR_Y - 6 && p.x > JAR_BODY_LEFT + 6 && p.x < JAR_BODY_RIGHT - 6) {
+        p.vy *= -0.25;
+        p.y = JAR_FLOOR_Y - 6;
+      }
+      if (p.life <= 0 || p.y > H + 20) state.goldRain.splice(i, 1);
+    }
+
+    for (let i = state.sparks.length - 1; i >= 0; i--) {
+      const s = state.sparks[i];
+      s.vy += 420 * dt;
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.life -= dt;
+      if (s.life <= 0) state.sparks.splice(i, 1);
+    }
+
+    for (let i = state.popups.length - 1; i >= 0; i--) {
+      const pop = state.popups[i];
+      pop.y += pop.vy * dt;
+      pop.life -= dt;
+      if (pop.life <= 0) state.popups.splice(i, 1);
+    }
+  }
+
+  function update(state, dt, api) {
+    if (api.pressed('KeyP')) {
+      twoPlayerMode = !twoPlayerMode;
+      api.sound('click');
+      addPopup(
+        state,
+        twoPlayerMode ? '2P CO-OP ENABLED' : 'SOLO ASSIST ENABLED',
+        W / 2,
+        118,
+        twoPlayerMode ? '#fb923c' : '#38bdf8',
+      );
+    }
+
+    updateEffects(state, dt);
+
+    if (state.status !== 'playing') {
+      // Gentle ambient gold sparkle on win
+      if (state.status === 'won' && Math.random() < dt * 18) {
+        spawnGoldRain(state, JAR_BODY_LEFT + 30 + Math.random() * (JAR_BODY_RIGHT - JAR_BODY_LEFT - 60), 140, 1, 0.8);
+      }
+      return;
+    }
+
+    state.elapsed += dt;
+    state.timeLeft = Math.max(0, state.timeLeft - dt);
+    if (state.timeLeft <= 0) {
+      state.status = 'lost';
+      state.outcome = 'TIME UP!';
+      state.outcomeDetail = `Caught ${state.goldCount}/${TARGET_GOLD} gold (${state.largeCount}/${TARGET_LARGE} large) in 30s`;
+      api.sound('fail');
+      api.hitstop(0.08);
+      api.shake(7, 0.24);
+      playFoulBoom();
+      return;
+    }
+
+    const prevStretch = getStretch(state.lx, state.rx);
+
+    // P1 left handle (WASD)
+    const vSpeed = 285;
+    const hSpeed = 245;
+    if (api.down('KeyW')) state.ly -= vSpeed * dt;
+    if (api.down('KeyS')) state.ly += vSpeed * dt;
+    state.ly = clamp(state.ly, Y_MIN, Y_MAX);
+
+    let p1H = 0;
+    if (api.down('KeyA')) p1H -= 1;
+    if (api.down('KeyD')) p1H += 1;
+    if (p1H !== 0) {
+      state.lx += p1H * hSpeed * dt;
+    } else {
+      // Elastic tug return toward resting position
+      state.lx = moveToward(state.lx, LX_REST, 115 * dt);
+    }
+    state.lx = clamp(state.lx, LX_MIN, LX_MAX);
+
+    // Record P1 history for delayed solo assist
+    state.p1History.push({ t: state.elapsed, lx: state.lx, ly: state.ly });
+    while (state.p1History.length > 2 && state.elapsed - state.p1History[0].t > 1.2) {
+      state.p1History.shift();
+    }
+
+    // P2 right handle (Arrows in 2P mode, delayed helper in Solo mode)
+    if (twoPlayerMode) {
+      if (api.down('ArrowUp')) state.ry -= vSpeed * dt;
+      if (api.down('ArrowDown')) state.ry += vSpeed * dt;
+      state.ry = clamp(state.ry, Y_MIN, Y_MAX);
+
+      let p2H = 0;
+      if (api.down('ArrowLeft')) p2H -= 1;
+      if (api.down('ArrowRight')) p2H += 1;
+      if (p2H !== 0) {
+        state.rx += p2H * hSpeed * dt;
+      } else {
+        state.rx = moveToward(state.rx, RX_REST, 115 * dt);
+      }
+      state.rx = clamp(state.rx, RX_MIN, RX_MAX);
+    } else {
+      const delayed = sampleP1History(state.p1History, state.elapsed - 0.23);
+      const outwardStretch = Math.max(0, LX_REST - delayed.lx);
+      const targetRx = clamp(RX_REST + outwardStretch, RX_MIN, RX_MAX);
+      // Loosely follow P1 height at 25% gain so P1 keeps full tilt authority
+      const targetRy = clamp(Y_MID + 0.25 * (delayed.ly - Y_MID), Y_MIN, Y_MAX);
+      state.rx = moveToward(state.rx, targetRx, 260 * dt);
+      state.ry = moveToward(state.ry, targetRy, 220 * dt);
+    }
+
+    const stretch = getStretch(state.lx, state.rx);
+    const holeRadius = getHoleRadius(stretch);
+    const isWide = stretch >= WIDE_STRETCH;
+
+    // Mesh twang when crossing wide threshold or rapid stretch change
+    if (isWide !== state.prevWide) {
+      state.prevWide = isWide;
+      state.meshWaveVel += (isWide ? 1 : -1) * 145;
+      playTwang(stretch, isWide ? 1.3 : 0.9);
+      api.sound('click');
+    } else if (Math.abs(stretch - prevStretch) > 0.025 && state.twangCooldown <= 0) {
+      state.twangCooldown = 0.16;
+      playTwang(stretch, 0.45);
+    }
+
+    // Handle pending next batch countdown
+    if (state.batchWait > 0) {
+      state.batchWait -= dt;
+      if (state.batchWait <= 0) {
+        state.batchWait = 0;
+        const incoming = initBatchDrop(state.batch);
+        for (const item of incoming) {
+          const pt = stripPoint(state, item.u);
+          item.x = pt.x;
+          item.y = pt.y - 48 - (item.u * 12);
+          item.vy = 140;
+          state.items.push(item);
+        }
+      }
+    }
+
+    const dx = state.rx - state.lx;
+    const dy = state.ry - state.ly;
+    const stripLen = Math.hypot(dx, dy);
+    const sinTilt = dy / stripLen;
+
+    // Update active items on or landing onto strip
+    for (let i = state.items.length - 1; i >= 0; i--) {
+      const item = state.items[i];
+
+      if (!item.onStrip) {
+        item.vy += 760 * dt;
+        item.y += item.vy * dt;
+        const pt = stripPoint(state, item.u);
+        item.x = pt.x;
+        if (item.y >= pt.y - item.radius * 0.72) {
+          item.y = pt.y - item.radius * 0.72;
+          item.vy = 0;
+          item.onStrip = true;
+          item.settleGrace = 0.16;
+          state.meshWaveVel += 95;
+          playTwang(stretch, 0.7);
+        }
+        continue;
+      }
+
+      if (item.settleGrace > 0) item.settleGrace = Math.max(0, item.settleGrace - dt);
+
+      // Slide along tilted strip
+      const effectiveTilt = Math.abs(dy) > 6 ? sinTilt : 0;
+      const accel = 2400 * item.slopeScale * effectiveTilt;
+      item.vu += accel * dt;
+      item.vu *= Math.exp(-item.friction * dt);
+      item.u += (item.vu * dt) / stripLen;
+      item.rot += (item.vu * dt) / Math.max(10, item.radius);
+
+      const pt = stripPoint(state, item.u);
+      item.x = pt.x;
+      item.y = pt.y - item.radius * 0.72;
+
+      // Did it slide off left or right lip into a reject chute?
+      if (item.u < 0 || item.u > 1) {
+        const toRight = item.u > 1;
+        state.items.splice(i, 1);
+        state.meshWaveVel -= 85;
+        playRejectClang(item.kind === 'bolt');
+        const exitVx = (toRight ? 1 : -1) * Math.max(115, Math.abs(item.vu) + 85);
+        state.falling.push({
+          kind: item.kind,
+          radius: item.radius,
+          x: toRight ? state.rx + 4 : state.lx - 4,
+          y: toRight ? state.ry : state.ly,
+          vx: exitVx,
+          vy: 30,
+          rot: item.rot,
+          target: 'chute',
+          chuteSide: toRight ? 1 : -1,
+        });
+        if (item.kind === 'bolt') {
+          state.rejectedBolts += 1;
+          spawnSparks(state, toRight ? state.rx : state.lx, toRight ? state.ry : state.ly, '#94a3b8', 8);
+          addPopup(state, 'BOLT REJECTED!', toRight ? state.rx - 20 : state.lx + 20, (toRight ? state.ry : state.ly) - 24, '#86efac');
+        } else {
+          state.lostGold += 1;
+          addPopup(state, 'GOLD LOST', toRight ? state.rx - 14 : state.lx + 14, (toRight ? state.ry : state.ly) - 24, '#fca5a5');
+        }
+        continue;
+      }
+
+      // Check perforated holes
+      if (item.settleGrace <= 0) {
+        let nearestU = HOLE_US[0];
+        let bestDist = Infinity;
+        for (const hU of HOLE_US) {
+          const d = Math.abs(item.u - hU) * stripLen;
+          if (d < bestDist) {
+            bestDist = d;
+            nearestU = hU;
+          }
+        }
+
+        if (holeRadius >= item.passRadius) {
+          if (bestDist < holeRadius * 1.1) {
+            // Subtle pull toward hole lip
+            const dir = Math.sign(nearestU - item.u);
+            item.vu += dir * 320 * dt;
+          }
+          if (bestDist <= holeRadius * 0.78) {
+            // Drop through mesh hole into jar!
+            state.items.splice(i, 1);
+            state.meshWaveVel += 120;
+            playTwang(stretch, 1.0);
+            if (item.kind !== 'bolt') {
+              spawnGoldRain(state, item.x, pt.y + 8, item.kind === 'large' ? 16 : 9, 1.0);
+            } else {
+              spawnSparks(state, item.x, pt.y + 8, '#f87171', 10);
+            }
+            state.falling.push({
+              kind: item.kind,
+              radius: item.radius,
+              x: clamp(item.x, JAR_LEFT + 18, JAR_RIGHT - 18),
+              y: pt.y + 10,
+              vx: item.vu * 0.12,
+              vy: 135,
+              rot: item.rot,
+              target: 'jar',
+            });
+          }
+        } else if (bestDist < holeRadius * 0.6) {
+          // Slight rattle visual when large item passes over narrow hole
+          item.wobble = Math.sin(state.elapsed * 40) * 1.5;
+        } else {
+          item.wobble = 0;
+        }
+      }
+    }
+
+    // Update falling items (jar-bound or chute-bound)
+    for (let i = state.falling.length - 1; i >= 0; i--) {
+      const f = state.falling[i];
+      f.vy += 940 * dt;
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+      f.rot += (f.vx * 0.02 + 2.5) * dt;
+
+      if (f.target === 'jar') {
+        // Funnel into jar body
+        if (f.y > JAR_RIM_Y) {
+          f.x = clamp(f.x, JAR_BODY_LEFT + f.radius + 6, JAR_BODY_RIGHT - f.radius - 6);
+        }
+        if (f.kind !== 'bolt' && Math.random() < dt * 28) {
+          spawnGoldRain(state, f.x, f.y, 1, 0.5);
+        }
+        if (f.y >= JAR_NECK_Y + 26) {
+          state.falling.splice(i, 1);
+          if (f.kind === 'bolt') {
+            state.status = 'lost';
+            state.outcome = 'FOUL! BOLT IN JAR';
+            state.outcomeDetail = 'Tilt the steel bolt into a chute before stretching wide!';
+            state.foulFlash = 1.0;
+            state.jarContents.push({ kind: 'bolt', x: f.x, y: JAR_FLOOR_Y - 18, radius: f.radius, rot: f.rot });
+            spawnSparks(state, f.x, JAR_NECK_Y + 20, '#ef4444', 22);
+            api.sound('fail');
+            api.hitstop(0.11);
+            api.shake(10, 0.28);
+            playFoulBoom();
+            return;
+          }
+
+          // Caught gold in jar!
+          state.goldCount += 1;
+          if (f.kind === 'large') state.largeCount += 1;
+          state.jarGlow = 1.0;
+          const pileIndex = state.jarContents.length;
+          const colX = JAR_BODY_LEFT + 34 + ((pileIndex * 63) % (JAR_BODY_RIGHT - JAR_BODY_LEFT - 68));
+          const rowY = JAR_FLOOR_Y - f.radius - 4 - Math.floor(pileIndex / 6) * 14;
+          state.jarContents.push({ kind: f.kind, x: colX, y: rowY, radius: f.radius, rot: f.rot });
+          spawnGoldRain(state, f.x, JAR_NECK_Y + 12, f.kind === 'large' ? 22 : 12, 1.25);
+          playGoldChime(state.goldCount - 1, f.kind === 'large');
+          api.sound(f.kind === 'large' ? 'score' : 'click');
+          addPopup(
+            state,
+            f.kind === 'large' ? '+LARGE GOLD!' : '+GOLD',
+            f.x,
+            JAR_NECK_Y + 6,
+            f.kind === 'large' ? '#fde047' : '#fcd34d',
+          );
+
+          if (state.goldCount >= TARGET_GOLD && state.largeCount >= TARGET_LARGE) {
+            state.status = 'won';
+            state.outcome = 'QUOTA MET! YOU WIN!';
+            state.outcomeDetail = `Collected ${state.goldCount} gold (${state.largeCount} large) with ${state.timeLeft.toFixed(1)}s left!`;
+            spawnGoldRain(state, W / 2, 220, 48, 1.4);
+            api.sound('score');
+            api.hitstop(0.08);
+            api.shake(6, 0.22);
+            playWinFanfare();
+            return;
+          }
+        }
+      } else {
+        // Chute-bound item slides down angled outer reject chute and vanishes into bin
+        if (f.y > 410 && ((f.chuteSide < 0 && f.x < 195) || (f.chuteSide > 0 && f.x > 765))) {
+          f.vx *= 0.96;
+        }
+        if (f.y > H + 30 || f.x < -30 || f.x > W + 30) {
+          state.falling.splice(i, 1);
+        }
+      }
+    }
+
+    // Batch clear check: no items left on strip and no jar-bound items mid-air
+    if (
+      state.status === 'playing' &&
+      state.batchWait <= 0 &&
+      state.items.length === 0 &&
+      !state.falling.some((f) => f.target === 'jar')
+    ) {
+      state.batch += 1;
+      state.batchWait = 0.45;
+      api.hitstop(0.05);
+      api.shake(4.5, 0.15);
+      api.sound('score');
+      playBatchClearSound();
+      spawnGoldRain(state, W / 2, 240, 20, 1.1);
+      addPopup(state, `BATCH ${state.batch - 1} CLEAR!`, W / 2, 165, '#93c5fd');
+    }
+  }
+
+  function drawGoldNugget(ctx, x, y, radius, rot, isLarge) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+
+    // Subtle warm glow
+    const grad = ctx.createRadialGradient(0, 0, radius * 0.2, 0, 0, radius * 1.45);
+    grad.addColorStop(0, isLarge ? 'rgba(253, 224, 71, 0.38)' : 'rgba(252, 211, 77, 0.25)');
+    grad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 1.45, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Faceted nugget silhouette
+    const pts = isLarge
+      ? [
+          [0.95, -0.25], [0.55, -0.88], [-0.25, -0.95], [-0.9, -0.45],
+          [-0.95, 0.35], [-0.4, 0.92], [0.45, 0.88], [0.92, 0.4],
+        ]
+      : [
+          [0.92, -0.2], [0.35, -0.9], [-0.5, -0.82], [-0.95, 0.05],
+          [-0.45, 0.88], [0.5, 0.85],
+        ];
+    ctx.beginPath();
+    pts.forEach(([px, py], idx) => {
+      if (idx === 0) ctx.moveTo(px * radius, py * radius);
+      else ctx.lineTo(px * radius, py * radius);
+    });
+    ctx.closePath();
+
+    const bodyGrad = ctx.createLinearGradient(-radius, -radius, radius, radius);
+    bodyGrad.addColorStop(0, '#fef08a');
+    bodyGrad.addColorStop(0.45, '#f59e0b');
+    bodyGrad.addColorStop(1, '#b45309');
+    ctx.fillStyle = bodyGrad;
+    ctx.fill();
+    ctx.lineWidth = isLarge ? 2.2 : 1.5;
+    ctx.strokeStyle = '#78350f';
+    ctx.stroke();
+
+    // Top highlight facet
+    ctx.fillStyle = '#fef9c3';
+    ctx.beginPath();
+    ctx.moveTo(-radius * 0.45, -radius * 0.45);
+    ctx.lineTo(radius * 0.32, -radius * 0.58);
+    ctx.lineTo(radius * 0.15, -radius * 0.05);
+    ctx.lineTo(-radius * 0.5, radius * 0.08);
+    ctx.closePath();
+    ctx.fill();
+
+    if (isLarge) {
+      // Star glint for quick visual distinction
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-radius * 0.25, -radius * 0.32, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawSteelBolt(ctx, x, y, radius, rot, dangerWide) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+
+    if (dangerWide) {
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.26)';
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * 1.45, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Hexagonal bolt head + short threaded shank
+    ctx.fillStyle = '#475569';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2;
+
+    // Threaded shank
+    ctx.beginPath();
+    ctx.roundRect(-radius * 0.36, -radius * 0.15, radius * 1.15, radius * 0.62, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // Thread grooves
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1.5;
+    for (let tx = 0; tx <= 3; tx++) {
+      const gx = -radius * 0.05 + tx * (radius * 0.23);
+      ctx.beginPath();
+      ctx.moveTo(gx, -radius * 0.12);
+      ctx.lineTo(gx - 2, radius * 0.44);
+      ctx.stroke();
+    }
+
+    // Hex head
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 + Math.PI / 6;
+      const hx = -radius * 0.28 + Math.cos(a) * radius * 0.68;
+      const hy = -radius * 0.08 + Math.sin(a) * radius * 0.68;
+      if (i === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.closePath();
+    const headGrad = ctx.createLinearGradient(-radius, -radius, radius * 0.4, radius * 0.6);
+    headGrad.addColorStop(0, '#cbd5e1');
+    headGrad.addColorStop(0.55, '#64748b');
+    headGrad.addColorStop(1, '#334155');
+    ctx.fillStyle = headGrad;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = dangerWide ? '#fca5a5' : '#0f172a';
+    ctx.stroke();
+
+    // Nut ring highlight
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.arc(-radius * 0.28, -radius * 0.08, radius * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawItem(ctx, item, dangerWide) {
+    if (item.kind === 'bolt') {
+      drawSteelBolt(ctx, item.x + (item.wobble || 0), item.y, item.radius, item.rot, dangerWide);
+    } else {
+      drawGoldNugget(ctx, item.x + (item.wobble || 0), item.y, item.radius, item.rot, item.kind === 'large');
+    }
+  }
+
+  function drawRejectChutes(ctx, state) {
+    // Left reject chute (x: 18 .. JAR_LEFT) & Right reject chute (JAR_RIGHT .. W - 18)
+    for (const side of [-1, 1]) {
+      const innerX = side < 0 ? JAR_LEFT : JAR_RIGHT;
+      const outerX = side < 0 ? 18 : W - 18;
+      const midX = side < 0 ? 116 : W - 116;
+
+      ctx.save();
+      const grad = ctx.createLinearGradient(innerX, 396, outerX, 520);
+      grad.addColorStop(0, '#334155');
+      grad.addColorStop(1, '#111827');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(innerX, JAR_RIM_Y + 6);
+      ctx.lineTo(outerX, 466);
+      ctx.lineTo(outerX, H - 10);
+      ctx.lineTo(innerX - side * 24, H - 10);
+      ctx.lineTo(innerX - side * 24, JAR_RIM_Y + 34);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // Lip rail guiding outward
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(innerX, JAR_RIM_Y + 2);
+      ctx.lineTo(outerX + side * 2, 462);
+      ctx.stroke();
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '700 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('REJECT CHUTE', midX, 492);
+      ctx.restore();
+    }
+  }
+
+  function drawLitJar(ctx, state) {
+    const cx = W / 2;
+    ctx.save();
+
+    // Ambient warm radial glow (or crimson flash on foul)
+    const glowRadius = 260;
+    const glow = ctx.createRadialGradient(cx, 468, 25, cx, 468, glowRadius);
+    if (state.foulFlash > 0.05 || state.outcome === 'FOUL! BOLT IN JAR') {
+      const a = Math.max(state.foulFlash, state.outcome === 'FOUL! BOLT IN JAR' ? 0.55 : 0);
+      glow.addColorStop(0, `rgba(239, 68, 68, ${0.48 * a})`);
+      glow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    } else {
+      const intensity = state.jarGlow;
+      glow.addColorStop(0, `rgba(253, 224, 71, ${0.35 + intensity * 0.4})`);
+      glow.addColorStop(0.55, `rgba(245, 158, 11, ${0.14 + intensity * 0.2})`);
+      glow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    }
+    ctx.fillStyle = glow;
+    ctx.fillRect(160, 290, 640, 250);
+
+    // Jar body & funnel glass interior
+    ctx.beginPath();
+    ctx.moveTo(JAR_LEFT, JAR_RIM_Y);
+    ctx.lineTo(JAR_BODY_LEFT, JAR_NECK_Y);
+    ctx.lineTo(JAR_BODY_LEFT, JAR_FLOOR_Y - 14);
+    ctx.quadraticCurveTo(JAR_BODY_LEFT, JAR_FLOOR_Y + 6, JAR_BODY_LEFT + 20, JAR_FLOOR_Y + 6);
+    ctx.lineTo(JAR_BODY_RIGHT - 20, JAR_FLOOR_Y + 6);
+    ctx.quadraticCurveTo(JAR_BODY_RIGHT, JAR_FLOOR_Y + 6, JAR_BODY_RIGHT, JAR_FLOOR_Y - 14);
+    ctx.lineTo(JAR_BODY_RIGHT, JAR_NECK_Y);
+    ctx.lineTo(JAR_RIGHT, JAR_RIM_Y);
+    ctx.closePath();
+
+    const glassBg = ctx.createLinearGradient(0, JAR_RIM_Y, 0, JAR_FLOOR_Y);
+    glassBg.addColorStop(0, 'rgba(56, 189, 248, 0.08)');
+    glassBg.addColorStop(0.5, 'rgba(251, 191, 36, 0.09)');
+    glassBg.addColorStop(1, `rgba(251, 191, 36, ${0.14 + state.jarGlow * 0.22})`);
+    ctx.fillStyle = glassBg;
+    ctx.fill();
+
+    // Clip contents inside jar
+    ctx.save();
+    ctx.clip();
+    for (const c of state.jarContents) {
+      if (c.kind === 'bolt') {
+        drawSteelBolt(ctx, c.x, c.y, c.radius, c.rot, true);
+      } else {
+        drawGoldNugget(ctx, c.x, c.y, c.radius, c.rot, c.kind === 'large');
+      }
+    }
+    ctx.restore();
+
+    // Glass rim & outer stroke
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = state.foulFlash > 0.1 || state.outcome === 'FOUL! BOLT IN JAR'
+      ? '#f87171'
+      : 'rgba(186, 230, 253, 0.62)';
+    ctx.stroke();
+
+    // Specular glass reflections
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(JAR_BODY_LEFT + 14, JAR_NECK_Y + 12);
+    ctx.lineTo(JAR_BODY_LEFT + 14, JAR_FLOOR_Y - 18);
+    ctx.stroke();
+
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(JAR_BODY_RIGHT - 12, JAR_NECK_Y + 16);
+    ctx.lineTo(JAR_BODY_RIGHT - 12, JAR_FLOOR_Y - 26);
+    ctx.stroke();
+
+    // Jar catch label cleanly below jar floor
+    ctx.fillStyle = 'rgba(254, 243, 199, 0.85)';
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`LIT JAR  ·  GOLD ${state.goldCount}/${TARGET_GOLD}  (${state.largeCount}/${TARGET_LARGE} LARGE)`, cx, H - 8);
+    ctx.restore();
+  }
+
+  function drawSieveAndHandles(ctx, state, stretch, holeRadius) {
+    const isWide = stretch >= WIDE_STRETCH;
+    const dx = state.rx - state.lx;
+    const dy = state.ry - state.ly;
+    const len = Math.hypot(dx, dy);
+    const angle = Math.atan2(dy, dx);
+
+    // Draw connecting perforated strip
+    ctx.save();
+    const beltHalfH = 15 - stretch * 2.5;
+    const segments = 24;
+
+    // Back / bottom thickness of strip
+    ctx.beginPath();
+    for (let i = 0; i <= segments; i++) {
+      const u = i / segments;
+      const p = stripPoint(state, u);
+      if (i === 0) ctx.moveTo(p.x, p.y - beltHalfH);
+      else ctx.lineTo(p.x, p.y - beltHalfH);
+    }
+    for (let i = segments; i >= 0; i--) {
+      const u = i / segments;
+      const p = stripPoint(state, u);
+      ctx.lineTo(p.x, p.y + beltHalfH);
+    }
+    ctx.closePath();
+
+    const stripGrad = ctx.createLinearGradient(state.lx, state.ly - 20, state.lx, state.ly + 20);
+    stripGrad.addColorStop(0, isWide ? '#785a28' : '#475569');
+    stripGrad.addColorStop(0.5, isWide ? '#926d30' : '#334155');
+    stripGrad.addColorStop(1, '#1e293b');
+    ctx.fillStyle = stripGrad;
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = isWide ? '#fbbf24' : '#64748b';
+    ctx.stroke();
+
+    // Reinforced end collars (0..0.09 and 0.91..1.0)
+    ctx.fillStyle = '#1e293b';
+    for (const [u0, u1] of [[0, 0.08], [0.92, 1.0]]) {
+      const a = stripPoint(state, u0);
+      const b = stripPoint(state, u1);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y - beltHalfH);
+      ctx.lineTo(b.x, b.y - beltHalfH);
+      ctx.lineTo(b.x, b.y + beltHalfH);
+      ctx.lineTo(a.x, a.y + beltHalfH);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Visible perforated holes along strip!
+    for (const hU of HOLE_US) {
+      const p = stripPoint(state, hU);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(angle);
+
+      const rxHole = holeRadius * 0.95;
+      const ryHole = Math.min(beltHalfH - 1.5, holeRadius * 0.56);
+
+      // Dark see-through hole interior
+      ctx.fillStyle = '#090d16';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rxHole, ryHole, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Inner warm jar-light bleed through the open holes
+      ctx.fillStyle = isWide ? 'rgba(251, 191, 36, 0.28)' : 'rgba(56, 189, 248, 0.14)';
+      ctx.beginPath();
+      ctx.ellipse(0, 2, rxHole * 0.72, ryHole * 0.65, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Aperture ring
+      ctx.lineWidth = isWide ? 2.2 : 1.6;
+      ctx.strokeStyle = isWide ? '#fde047' : '#94a3b8';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rxHole, ryHole, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // Draw Left Handle (P1) & Right Handle (P2 / Helper)
+    drawHandle(ctx, state.lx, state.ly, 'left', '#38bdf8', 'P1', 'WASD', false);
+    drawHandle(
+      ctx,
+      state.rx,
+      state.ry,
+      'right',
+      '#fb923c',
+      twoPlayerMode ? 'P2' : 'BOT',
+      twoPlayerMode ? 'ARROWS' : 'ASSIST',
+      !twoPlayerMode,
+    );
+
+    // Compact aperture gauge directly above jar rim
+    const meterW = 240;
+    const meterH = 10;
+    const mx = W / 2 - meterW / 2;
+    const my = 356;
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.beginPath();
+    ctx.roundRect(mx - 4, my - 4, meterW + 8, meterH + 8, 6);
+    ctx.fill();
+
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(mx, my, meterW, meterH);
+    ctx.fillStyle = isWide ? '#fbbf24' : '#38bdf8';
+    ctx.fillRect(mx, my, meterW * stretch, meterH);
+
+    // Wide threshold tick
+    const tickX = mx + meterW * WIDE_STRETCH;
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(tickX - 1.5, my - 3, 3, meterH + 6);
+
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = isWide ? '#fde047' : '#cbd5e1';
+    ctx.fillText(
+      isWide ? 'HOLES: WIDE (LARGE GOLD + BOLTS PASS!)' : 'HOLES: NARROW (SMALL GOLD ONLY)',
+      W / 2,
+      my - 8,
+    );
+    ctx.restore();
+  }
+
+  function drawHandle(ctx, x, y, side, color, tag, sub, isBot) {
+    ctx.save();
+    ctx.translate(x, y);
+
+    if (isBot) {
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.65)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(side === 'left' ? -14 : 14, 0, 26, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    const dir = side === 'left' ? -1 : 1;
+    // Clamp bracket
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(dir < 0 ? -28 : -4, -18, 32, 36, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Grip bar
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(dir < 0 ? -24 : 12, -12, 12, 24, 4);
+    ctx.fill();
+
+    // Label
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 12px system-ui, sans-serif';
+    ctx.fillText(tag, dir * 14, -26);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.fillText(sub, dir * 14, 34);
+    ctx.restore();
+  }
+
+  function drawHUD(ctx, state) {
+    ctx.save();
+    // Top bar background
+    ctx.fillStyle = 'rgba(10, 14, 23, 0.84)';
+    ctx.fillRect(0, 0, W, 56);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, 56);
+    ctx.lineTo(W, 56);
+    ctx.stroke();
+
+    // Gold & Large Gold counters (left)
+    ctx.textAlign = 'left';
+    ctx.font = '800 18px system-ui, sans-serif';
+    ctx.fillStyle = '#fde047';
+    ctx.fillText(`GOLD ${state.goldCount}/${TARGET_GOLD}`, 22, 26);
+    ctx.font = '700 13px system-ui, sans-serif';
+    ctx.fillStyle = state.largeCount >= TARGET_LARGE ? '#86efac' : '#fcd34d';
+    ctx.fillText(`LARGE ${state.largeCount}/${TARGET_LARGE}  ·  BATCH ${state.batch}`, 22, 46);
+
+    // Timer (center)
+    const urgent = state.timeLeft <= 7.0 && state.status === 'playing';
+    ctx.textAlign = 'center';
+    ctx.font = '800 26px system-ui, sans-serif';
+    ctx.fillStyle = urgent ? '#f87171' : '#f8fafc';
+    ctx.fillText(`${state.timeLeft.toFixed(1)}s`, W / 2, 33);
+
+    // Timer progress bar
+    const barW = 140;
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(W / 2 - barW / 2, 42, barW, 5);
+    ctx.fillStyle = urgent ? '#ef4444' : '#38bdf8';
+    ctx.fillRect(W / 2 - barW / 2, 42, barW * (state.timeLeft / ROUND_SECONDS), 5);
+
+    // Mode & Controls (right)
+    ctx.textAlign = 'right';
+    ctx.font = '800 14px system-ui, sans-serif';
+    ctx.fillStyle = twoPlayerMode ? '#fb923c' : '#38bdf8';
+    ctx.fillText(twoPlayerMode ? 'MODE: 2P CO-OP' : 'MODE: SOLO ASSIST', W - 20, 24);
+    ctx.font = '600 12px system-ui, sans-serif';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText('P1: WASD  ·  P2: ARROWS  ·  P: Toggle Mode  ·  R: Reset', W - 20, 44);
+    ctx.restore();
+  }
+
+  function drawIncomingTelegraph(ctx, state) {
+    if (state.batchWait <= 0) return;
+    const boltRight = state.batch % 2 === 1;
+    const warnX = boltRight ? state.lx + (state.rx - state.lx) * 0.84 : state.lx + (state.rx - state.lx) * 0.16;
+    ctx.save();
+    ctx.fillStyle = '#f87171';
+    ctx.font = '800 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('▼ BOLT NEXT', warnX, 82);
+    ctx.restore();
+  }
+
+  function drawOverlay(ctx, state) {
+    if (state.status === 'playing') return;
+    const won = state.status === 'won';
+    ctx.save();
+    ctx.fillStyle = 'rgba(7, 10, 18, 0.66)';
+    ctx.fillRect(0, 56, W, H - 56);
+
+    const cardW = 460;
+    const cardH = 178;
+    const cx = W / 2 - cardW / 2;
+    const cy = 128;
+
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = won ? '#fbbf24' : '#f87171';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(cx, cy, cardW, cardH, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.font = '800 30px system-ui, sans-serif';
+    ctx.fillStyle = won ? '#fde047' : '#fca5a5';
+    ctx.fillText(state.outcome, W / 2, cy + 54);
+
+    ctx.font = '600 15px system-ui, sans-serif';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(state.outcomeDetail, W / 2, cy + 92);
+
+    ctx.font = '700 14px system-ui, sans-serif';
+    ctx.fillStyle = '#93c5fd';
+    ctx.fillText('Press R to Retry Opening Batch  ·  Press P to Toggle Mode', W / 2, cy + 138);
+    ctx.restore();
+  }
+
+  function draw(state, ctx) {
+    // Backdrop gradient
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#0c121e');
+    bg.addColorStop(1, '#161f30');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle overhead workshop beams + warm center spotlight
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 56, W, 12);
+    const spot = ctx.createRadialGradient(W / 2, 120, 40, W / 2, 260, 420);
+    spot.addColorStop(0, 'rgba(251, 191, 36, 0.08)');
+    spot.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    ctx.fillStyle = spot;
+    ctx.fillRect(0, 56, W, H - 56);
+
+    const stretch = getStretch(state.lx, state.rx);
+    const holeRadius = getHoleRadius(stretch);
+    const isWide = stretch >= WIDE_STRETCH;
+
+    drawRejectChutes(ctx, state);
+    drawLitJar(ctx, state);
+
+    // Gold rain behind/around strip & jar
+    for (const g of state.goldRain) {
+      ctx.globalAlpha = clamp(g.life / 0.4, 0, 1);
+      ctx.fillStyle = g.hue;
+      ctx.beginPath();
+      ctx.arc(g.x, g.y, g.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    drawSieveAndHandles(ctx, state, stretch, holeRadius);
+    drawIncomingTelegraph(ctx, state);
+
+    // Draw falling items and strip items
+    for (const f of state.falling) drawItem(ctx, f, isWide);
+    for (const item of state.items) drawItem(ctx, item, isWide);
+
+    // Sparks
+    for (const s of state.sparks) {
+      ctx.globalAlpha = clamp(s.life / s.maxLife, 0, 1);
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Floating popups
+    for (const pop of state.popups) {
+      ctx.globalAlpha = clamp(pop.life / 0.35, 0, 1);
+      ctx.font = '800 14px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = pop.color;
+      ctx.fillText(pop.text, pop.x, pop.y);
+    }
+    ctx.globalAlpha = 1;
+
+    // Brief subtle instruction footer on batch 1 before any score
+    if (state.status === 'playing' && state.batch === 1 && state.elapsed < 6.0 && state.goldCount === 0) {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.font = '600 13px system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+      ctx.fillText(
+        'Tilt first (W) to dump the bolt into the right chute, then pull outward (A) to drop large gold!',
+        W / 2,
+        82,
+      );
+      ctx.restore();
+    }
+
+    drawHUD(ctx, state);
+    drawOverlay(ctx, state);
+  }
+
+  createGame({
+    canvas: document.querySelector('canvas'),
+    width: W,
+    height: H,
+    start,
+    update,
+    draw,
+  });
+</script>
+</html>

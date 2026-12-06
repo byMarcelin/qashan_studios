@@ -1,0 +1,1188 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Air Mail</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #090c12;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    outline: none;
+  }
+</style>
+<canvas aria-label="Air Mail"></canvas>
+<script type="module">
+  import { createGame } from '../../base/runtime.js';
+
+  const ARENA = {
+    wallX: 430,
+    wallHalf: 13,
+    slotY: 242,
+    slotHalfH: 31,
+    maxSlotAngle: 0.58,
+    floorY: 488,
+    rightWallX: 936,
+    leftWallX: 24,
+    basketY: 468,
+    basketHalfW: 48,
+    basketMinX: 492,
+    basketMaxX: 888,
+    cradleX: 135,
+    cradleY: 332,
+    gravityLeft: 520,
+    gravityRight: 560,
+    roundTime: 25,
+    winCatches: 4,
+    loseDrops: 2,
+    comboWindow: 5.5,
+  };
+
+  const PALETTES = [
+    { fill: '#ff7d5c', shade: '#cc482c', lit: '#ffe4cf', stripe: '#ffd166' },
+    { fill: '#4fd6c4', shade: '#1e8f86', lit: '#dcfff9', stripe: '#ffe66d' },
+    { fill: '#ffb84d', shade: '#c97914', lit: '#fff3c9', stripe: '#ff6b6b' },
+    { fill: '#8ce06c', shade: '#48992f', lit: '#ecffd9', stripe: '#4cc9f0' },
+  ];
+
+  // Dedicated lightweight WebAudio context for procedural pneumatic air pops.
+  let popAudio = null;
+  let popNoiseBuffer = null;
+
+  function unlockPopAudio() {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!popAudio) {
+      popAudio = new Ctx();
+      const length = Math.floor(popAudio.sampleRate * 0.25);
+      popNoiseBuffer = popAudio.createBuffer(1, length, popAudio.sampleRate);
+      const data = popNoiseBuffer.getChannelData(0);
+      for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+    }
+    if (popAudio.state !== 'running') popAudio.resume().catch(() => {});
+  }
+
+  window.addEventListener('keydown', unlockPopAudio, { passive: true });
+  window.addEventListener('pointerdown', unlockPopAudio, { passive: true });
+
+  function playAirPop(kind) {
+    if (!popAudio || popAudio.state !== 'running') return;
+    const now = popAudio.currentTime;
+
+    if (kind === 'launch' || kind === 'expand' || kind === 'catch') {
+      const osc = popAudio.createOscillator();
+      const gain = popAudio.createGain();
+      const isExpand = kind === 'expand';
+      const isCatch = kind === 'catch';
+      osc.type = isCatch ? 'triangle' : 'sine';
+      const f0 = isExpand ? 190 : isCatch ? 260 : 140;
+      const f1 = isExpand ? 540 : isCatch ? 420 : 310;
+      const dur = isExpand ? 0.11 : isCatch ? 0.13 : 0.09;
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(f1, now + dur * 0.55);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 0.85, now + dur);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(isExpand ? 0.16 : 0.12, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(gain).connect(popAudio.destination);
+      osc.start(now);
+      osc.stop(now + dur);
+    }
+
+    if (popNoiseBuffer) {
+      const src = popAudio.createBufferSource();
+      src.buffer = popNoiseBuffer;
+      const filter = popAudio.createBiquadFilter();
+      filter.type = kind === 'crash' ? 'lowpass' : 'bandpass';
+      filter.frequency.setValueAtTime(
+        kind === 'squeeze' ? 1700 : kind === 'crash' ? 420 : 1150,
+        now
+      );
+      filter.Q.value = kind === 'squeeze' ? 2.4 : 1.2;
+
+      const gain = popAudio.createGain();
+      const dur = kind === 'crash' ? 0.18 : 0.10;
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(kind === 'crash' ? 0.18 : 0.09, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+      src.connect(filter).connect(gain).connect(popAudio.destination);
+      src.start(now);
+      src.stop(now + dur);
+    }
+  }
+
+  function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+  }
+
+  function launchSpeed(power) {
+    return 520 + clamp(power, 0, 1) * 400;
+  }
+
+  function makePalette(index) {
+    return PALETTES[index % PALETTES.length];
+  }
+
+  function predictSlotEntry(aimAngle, power) {
+    const speed = launchSpeed(power);
+    const vx = Math.cos(aimAngle) * speed;
+    const vy0 = Math.sin(aimAngle) * speed;
+    const dx = ARENA.wallX - ARENA.cradleX;
+    const t = dx / Math.max(80, vx);
+    const yAtWall = ARENA.cradleY + vy0 * t + 0.5 * ARENA.gravityLeft * t * t;
+    const vyAtWall = vy0 + ARENA.gravityLeft * t;
+    const entryAngle = Math.atan2(vyAtWall, vx);
+    const inGap = Math.abs(yAtWall - ARENA.slotY) <= ARENA.slotHalfH;
+    const goodAngle = Math.abs(entryAngle) <= ARENA.maxSlotAngle;
+    return {
+      vx,
+      vy0,
+      t,
+      yAtWall,
+      vyAtWall,
+      entryAngle,
+      accepted: inGap && goodAngle,
+      reason: !inGap ? 'missed' : !goodAngle ? 'angle' : 'ok',
+    };
+  }
+
+  function computeTransmitVelocity(vx, vyEntry) {
+    const vxOut = clamp(105 + (vx - 340) * 0.56, 95, 420);
+    const vyOut = clamp(vyEntry * 0.88, -280, 240);
+    return { vxOut, vyOut };
+  }
+
+  function predictLandingX(x, y, vx, vy) {
+    const catchY = ARENA.basketY - 14;
+    const dy = Math.max(0, catchY - y);
+    const g = ARENA.gravityRight;
+    const disc = Math.max(0, vy * vy + 2 * g * dy);
+    const t = (-vy + Math.sqrt(disc)) / g;
+    let landX = x + vx * t;
+    const minX = ARENA.wallX + ARENA.wallHalf + 26;
+    const maxX = ARENA.rightWallX - 26;
+    if (landX > maxX) {
+      landX = maxX - (landX - maxX) * 0.45;
+    }
+    return clamp(landX, minX, maxX);
+  }
+
+  function spawnParticles(state, x, y, count, color, speedMin, speedMax, sizeBase = 4) {
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = speedMin + Math.random() * (speedMax - speedMin);
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 35,
+        life: 0,
+        maxLife: 0.28 + Math.random() * 0.28,
+        size: sizeBase + Math.random() * 3.5,
+        color,
+      });
+    }
+  }
+
+  function addCallout(state, text, x, y, color) {
+    state.callouts.push({ text, x, y, vy: -42, life: 0, maxLife: 0.95, color });
+  }
+
+  function createGameState() {
+    return {
+      elapsed: 0,
+      timeLeft: ARENA.roundTime,
+      catches: 0,
+      drops: 0,
+      combo: 0,
+      bestCombo: 0,
+      lastCatchTime: -99,
+      outcome: null, // 'win' | 'lose-drops' | 'lose-time' | null
+      soloAssist: true,
+
+      aimAngle: -0.46,
+      power: 0.52,
+      reloadTimer: 0,
+      cradleSquash: 0,
+      nextColorIdx: 1,
+
+      slotFlex: 0.95,
+      slotFlash: 0,
+      slotFlashColor: '#7ef9ff',
+
+      basket: {
+        x: 680,
+        vx: 0,
+        dip: 0,
+        squash: 0,
+        aiDelay: 0,
+        aiTargetX: 680,
+        aiTrackingId: null,
+      },
+
+      // Start with an oversized parcel visibly flattened halfway through the mail slot.
+      introParcel: {
+        progress: 0.5,
+        phase: 'wedged', // 'wedged' -> 'clearing' -> 'popped'
+        timer: 0,
+        x: ARENA.wallX,
+        y: ARENA.slotY,
+        vx: 185,
+        vy: -110,
+        scaleX: 1,
+        scaleY: 1,
+        alpha: 1,
+        palette: makePalette(0),
+      },
+
+      nextParcelId: 1,
+      parcels: [],
+      particles: [],
+      callouts: [],
+    };
+  }
+
+  function fireParcel(state, api) {
+    const speed = launchSpeed(state.power);
+    const vx = Math.cos(state.aimAngle) * speed;
+    const vy = Math.sin(state.aimAngle) * speed;
+    const palette = makePalette(state.nextColorIdx++);
+    state.parcels.push({
+      id: state.nextParcelId++,
+      phase: 'flyingLeft', // 'flyingLeft' | 'squeezing' | 'fallingRight' | 'rejected'
+      x: ARENA.cradleX + Math.cos(state.aimAngle) * 18,
+      y: ARENA.cradleY + Math.sin(state.aimAngle) * 18,
+      vx,
+      vy,
+      angle: state.aimAngle,
+      spin: 0,
+      scaleX: 1.24,
+      scaleY: 0.80,
+      squeezeT: 0,
+      squeezeEntryY: ARENA.slotY,
+      txVx: 240,
+      txVy: -60,
+      expandTimer: 0,
+      landX: 680,
+      palette,
+      alpha: 1,
+    });
+    state.reloadTimer = 0.34;
+    state.cradleSquash = 1;
+    api.sound('click');
+    playAirPop('launch');
+    spawnParticles(state, ARENA.cradleX + 16, ARENA.cradleY - 6, 8, '#d9f8ff', 60, 170, 3);
+  }
+
+  function updateIntroParcel(state, dt) {
+    const intro = state.introParcel;
+    if (!intro) return;
+    intro.timer += dt;
+    if (intro.phase === 'wedged') {
+      // Hold visibly halfway through the slot for a beat, then squeeze out cleanly.
+      if (intro.timer > 0.22) {
+        intro.progress = clamp(0.5 + (intro.timer - 0.22) * 1.45, 0.5, 1);
+      }
+      if (intro.progress >= 1) {
+        intro.phase = 'clearing';
+        intro.x = ARENA.wallX + 34;
+        intro.y = ARENA.slotY;
+        intro.scaleX = 0.72;
+        intro.scaleY = 1.32;
+        state.slotFlex = 1;
+        playAirPop('expand');
+        spawnParticles(state, ARENA.wallX + 26, ARENA.slotY, 12, '#ffe4cf', 70, 210, 4);
+      }
+    } else if (intro.phase === 'clearing') {
+      intro.x += intro.vx * dt;
+      intro.y += intro.vy * dt;
+      intro.vy += 180 * dt;
+      intro.scaleX += (1 - intro.scaleX) * Math.min(1, dt * 11);
+      intro.scaleY += (1 - intro.scaleY) * Math.min(1, dt * 11);
+      intro.alpha = Math.max(0, intro.alpha - dt * 1.75);
+      if (intro.alpha <= 0) state.introParcel = null;
+    }
+  }
+
+  function updateParcels(state, dt, api) {
+    for (let i = state.parcels.length - 1; i >= 0; i--) {
+      const p = state.parcels[i];
+
+      if (p.phase === 'flyingLeft') {
+        const prevX = p.x;
+        p.x += p.vx * dt;
+        p.vy += ARENA.gravityLeft * dt;
+        p.y += p.vy * dt;
+        p.angle = Math.atan2(p.vy, p.vx);
+        p.scaleX += (1.1 - p.scaleX) * Math.min(1, dt * 9);
+        p.scaleY += (0.92 - p.scaleY) * Math.min(1, dt * 9);
+
+        const noseReach = ARENA.wallX - ARENA.wallHalf - 16;
+        if (p.x >= noseReach && prevX < noseReach + 24) {
+          const tFrac = clamp((noseReach - prevX) / Math.max(1, p.x - prevX), 0, 1);
+          const impactY = p.y - p.vy * dt * (1 - tFrac);
+          const impactAngle = Math.atan2(p.vy, p.vx);
+          const inGap = Math.abs(impactY - ARENA.slotY) <= ARENA.slotHalfH;
+          const goodAngle = Math.abs(impactAngle) <= ARENA.maxSlotAngle;
+
+          if (inGap && goodAngle) {
+            p.phase = 'squeezing';
+            p.squeezeT = 0;
+            p.squeezeEntryY = clamp(impactY, ARENA.slotY - 14, ARENA.slotY + 14);
+            const tx = computeTransmitVelocity(p.vx, p.vy);
+            p.txVx = tx.vxOut;
+            p.txVy = tx.vyOut;
+            p.landX = predictLandingX(ARENA.wallX + 38, p.squeezeEntryY, p.txVx, p.txVy);
+            state.slotFlex = 1;
+            state.slotFlash = 0.25;
+            state.slotFlashColor = '#6ef7c8';
+            playAirPop('squeeze');
+            spawnParticles(state, ARENA.wallX - 10, p.squeezeEntryY, 9, '#b8fff0', 40, 140, 3);
+          } else {
+            p.phase = 'rejected';
+            p.x = noseReach - 2;
+            p.vx = -Math.max(190, Math.abs(p.vx) * 0.56);
+            p.vy = Math.min(p.vy * 0.45, -80) - 95;
+            p.spin = (impactY < ARENA.slotY ? -1 : 1) * 7.5;
+            p.scaleX = 0.52;
+            p.scaleY = 1.48;
+            state.combo = 0;
+            state.slotFlash = 0.35;
+            state.slotFlashColor = '#ff6b6b';
+            api.sound('hit');
+            playAirPop('crash');
+            api.hitstop(0.045);
+            api.shake(6, 0.16);
+            spawnParticles(state, ARENA.wallX - 12, impactY, 14, '#ff8e72', 80, 240, 4);
+            addCallout(
+              state,
+              inGap ? 'BAD ANGLE!' : 'BLOCKED!',
+              ARENA.wallX - 74,
+              clamp(impactY - 24, 70, 420),
+              '#ff8f8f'
+            );
+          }
+        }
+      } else if (p.phase === 'squeezing') {
+        p.squeezeT += dt / 0.18;
+        const t = clamp(p.squeezeT, 0, 1);
+        p.x = ARENA.wallX - 24 + t * 58;
+        p.y = p.squeezeEntryY + (ARENA.slotY - p.squeezeEntryY) * t * 0.6;
+        p.angle = 0;
+        state.slotFlex = Math.max(state.slotFlex, Math.sin(t * Math.PI));
+
+        if (t >= 1) {
+          p.phase = 'fallingRight';
+          p.x = ARENA.wallX + 36;
+          p.vx = p.txVx;
+          p.vy = p.txVy;
+          p.expandTimer = 0.42;
+          p.scaleX = 0.66;
+          p.scaleY = 1.38;
+          p.landX = predictLandingX(p.x, p.y, p.vx, p.vy);
+          playAirPop('expand');
+          spawnParticles(state, p.x, p.y, 12, p.palette.lit, 70, 220, 4);
+        }
+      } else if (p.phase === 'fallingRight') {
+        p.x += p.vx * dt;
+        p.vy += ARENA.gravityRight * dt;
+        p.y += p.vy * dt;
+        p.angle = clamp(Math.atan2(p.vy, p.vx) * 0.45, -0.45, 0.55);
+
+        if (p.expandTimer > 0) {
+          p.expandTimer = Math.max(0, p.expandTimer - dt);
+          const k = 1 - p.expandTimer / 0.42;
+          const spring = Math.exp(-k * 5.2) * Math.cos(k * Math.PI * 3.2);
+          p.scaleX = 1 - 0.34 * spring;
+          p.scaleY = 1 + 0.36 * spring;
+        } else {
+          p.scaleX += (1 - p.scaleX) * Math.min(1, dt * 8);
+          p.scaleY += (1 - p.scaleY) * Math.min(1, dt * 8);
+        }
+
+        // Bounce cleanly off right room wall or partition back face.
+        if (p.x > ARENA.rightWallX - 28) {
+          p.x = ARENA.rightWallX - 28;
+          p.vx = -Math.abs(p.vx) * 0.48;
+          p.scaleX = 0.78;
+          p.scaleY = 1.24;
+          p.landX = predictLandingX(p.x, p.y, p.vx, p.vy);
+          playAirPop('launch');
+        } else if (p.x < ARENA.wallX + ARENA.wallHalf + 26) {
+          p.x = ARENA.wallX + ARENA.wallHalf + 26;
+          p.vx = Math.abs(p.vx) * 0.55;
+        }
+
+        // Check basket catch.
+        const catchTop = ARENA.basketY - 26;
+        const catchBottom = ARENA.basketY + 12;
+        const inBasketX = Math.abs(p.x - state.basket.x) <= ARENA.basketHalfW + 14;
+        if (p.vy > 0 && p.y >= catchTop && p.y <= catchBottom && inBasketX) {
+          state.catches++;
+          if (state.elapsed - state.lastCatchTime <= ARENA.comboWindow) {
+            state.combo++;
+          } else {
+            state.combo = 1;
+          }
+          state.bestCombo = Math.max(state.bestCombo, state.combo);
+          state.lastCatchTime = state.elapsed;
+
+          state.basket.dip = 1;
+          state.basket.squash = 1;
+          api.sound('score');
+          playAirPop('catch');
+          api.hitstop(0.055);
+          api.shake(5, 0.14);
+          spawnParticles(state, state.basket.x, ARENA.basketY - 12, 18, p.palette.lit, 90, 270, 4.5);
+          addCallout(
+            state,
+            state.combo >= 2 ? `CAUGHT! COMBO x${state.combo}` : 'CAUGHT!',
+            state.basket.x,
+            ARENA.basketY - 48,
+            state.combo >= 2 ? '#ffe066' : '#7ef9ff'
+          );
+          state.parcels.splice(i, 1);
+
+          if (state.catches >= ARENA.winCatches) {
+            state.outcome = 'win';
+          }
+          continue;
+        }
+
+        // Check floor drop.
+        if (p.y >= ARENA.floorY - 18) {
+          state.drops++;
+          state.combo = 0;
+          api.sound('fail');
+          playAirPop('crash');
+          api.hitstop(0.065);
+          api.shake(8, 0.22);
+          spawnParticles(state, p.x, ARENA.floorY - 10, 20, '#ff7b7b', 80, 260, 4.5);
+          addCallout(state, 'DROPPED!', p.x, ARENA.floorY - 42, '#ff6b6b');
+          state.parcels.splice(i, 1);
+
+          if (state.drops >= ARENA.loseDrops) {
+            state.outcome = 'lose-drops';
+          }
+        }
+      } else if (p.phase === 'rejected') {
+        p.x += p.vx * dt;
+        p.vy += ARENA.gravityLeft * dt;
+        p.y += p.vy * dt;
+        p.angle += p.spin * dt;
+        p.scaleX += (1 - p.scaleX) * Math.min(1, dt * 8);
+        p.scaleY += (1 - p.scaleY) * Math.min(1, dt * 8);
+
+        if (p.x < ARENA.leftWallX + 24) {
+          p.x = ARENA.leftWallX + 24;
+          p.vx = Math.abs(p.vx) * 0.45;
+        }
+        if (p.y >= ARENA.floorY - 20) {
+          p.y = ARENA.floorY - 20;
+          p.vy = -Math.abs(p.vy) * 0.35;
+          p.vx *= 0.72;
+          p.alpha -= dt * 3.5;
+        }
+        if (p.y > ARENA.floorY - 28 && Math.abs(p.vy) < 45) {
+          p.alpha -= dt * 2.8;
+        }
+        if (p.alpha <= 0) state.parcels.splice(i, 1);
+      }
+    }
+  }
+
+  function updateBasket(state, dt) {
+    const b = state.basket;
+    b.dip = Math.max(0, b.dip - dt * 5.5);
+    b.squash = Math.max(0, b.squash - dt * 4.5);
+
+    if (!state.soloAssist) {
+      let move = 0;
+      if (state.arrowLeft) move -= 1;
+      if (state.arrowRight) move += 1;
+      const targetVx = move * 470;
+      b.vx += (targetVx - b.vx) * Math.min(1, dt * 16);
+      b.x = clamp(b.x + b.vx * dt, ARENA.basketMinX, ARENA.basketMaxX);
+      return;
+    }
+
+    // Solo helper: find soonest landing incoming parcel on receiving side.
+    let targetParcel = null;
+    let lowestTime = Infinity;
+    for (const p of state.parcels) {
+      if (p.phase !== 'fallingRight' && p.phase !== 'squeezing') continue;
+      const timeEst = p.phase === 'squeezing' ? (1 - p.squeezeT) * 0.18 + 1.0 : Math.max(0, (ARENA.basketY - p.y) / Math.max(120, p.vy + 220));
+      if (timeEst < lowestTime) {
+        lowestTime = timeEst;
+        targetParcel = p;
+      }
+    }
+
+    if (targetParcel) {
+      if (b.aiTrackingId !== targetParcel.id) {
+        b.aiTrackingId = targetParcel.id;
+        b.aiDelay = 0.27;
+      }
+      if (b.aiDelay > 0) {
+        b.aiDelay = Math.max(0, b.aiDelay - dt);
+      } else {
+        b.aiTargetX = clamp(targetParcel.landX, ARENA.basketMinX, ARENA.basketMaxX);
+      }
+    } else {
+      b.aiTrackingId = null;
+      b.aiTargetX = 680;
+    }
+
+    const diff = b.aiTargetX - b.x;
+    const maxSpeed = 335;
+    const desiredVx = Math.abs(diff) < 4 ? 0 : clamp(diff * 6.5, -maxSpeed, maxSpeed);
+    b.vx += (desiredVx - b.vx) * Math.min(1, dt * 10);
+    b.x = clamp(b.x + b.vx * dt, ARENA.basketMinX, ARENA.basketMaxX);
+  }
+
+  function updateEffects(state, dt) {
+    state.slotFlex = Math.max(0, state.slotFlex - dt * 3.8);
+    state.slotFlash = Math.max(0, state.slotFlash - dt);
+    state.cradleSquash = Math.max(0, state.cradleSquash - dt * 5);
+
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const pt = state.particles[i];
+      pt.life += dt;
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vy += 260 * dt;
+      if (pt.life >= pt.maxLife) state.particles.splice(i, 1);
+    }
+
+    for (let i = state.callouts.length - 1; i >= 0; i--) {
+      const c = state.callouts[i];
+      c.life += dt;
+      c.y += c.vy * dt;
+      c.vy *= 0.94;
+      if (c.life >= c.maxLife) state.callouts.splice(i, 1);
+    }
+  }
+
+  function drawRoundedCapsule(ctx, length, radius, palette, litAlpha = 1) {
+    const bodyW = Math.max(2, length - radius * 2);
+    const left = -length / 2;
+
+    // Soft drop shadow
+    ctx.fillStyle = 'rgba(7, 12, 22, 0.28)';
+    ctx.beginPath();
+    ctx.roundRect(left + 3, -radius + 5, length, radius * 2, radius);
+    ctx.fill();
+
+    // Base fill
+    ctx.fillStyle = palette.fill;
+    ctx.beginPath();
+    ctx.roundRect(left, -radius, length, radius * 2, radius);
+    ctx.fill();
+
+    // Lower shade band
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(left, -radius, length, radius * 2, radius);
+    ctx.clip();
+
+    ctx.fillStyle = palette.shade;
+    ctx.fillRect(left, radius * 0.25, length, radius);
+
+    // Center postal stripe
+    ctx.fillStyle = palette.stripe;
+    ctx.fillRect(-10, -radius, 20, radius * 2);
+
+    // Top-left lit edge highlight
+    ctx.strokeStyle = palette.lit;
+    ctx.globalAlpha = 0.85 * litAlpha;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(left + 2, -radius + 2, length - 4, radius * 2 - 4, Math.max(4, radius - 2));
+    ctx.stroke();
+
+    // Glossy specular pill
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+    ctx.beginPath();
+    ctx.roundRect(-bodyW * 0.45, -radius * 0.68, Math.max(14, bodyW * 0.65), radius * 0.36, radius * 0.2);
+    ctx.fill();
+    ctx.restore();
+
+    // Crisp outer rim
+    ctx.strokeStyle = '#151d2e';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(left, -radius, length, radius * 2, radius);
+    ctx.stroke();
+
+    // Brass air valve nub on rear end
+    ctx.fillStyle = '#ffd27d';
+    ctx.strokeStyle = '#151d2e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(left - 5, -5, 8, 10, 3);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  function drawPinchedSlotParcel(ctx, x, y, progress, palette) {
+    // Progress 0..1: 0.5 means oversized parcel is flattened halfway through the slot.
+    const totalLen = 136;
+    const centerOffset = (progress - 0.5) * 62;
+    const cx = x + centerOffset;
+    const halfLen = totalLen / 2;
+    const leftX = cx - halfLen;
+    const rightX = cx + halfLen;
+    const waistHalf = 11;
+    const bulbHalf = 42;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(leftX + bulbHalf * 0.6, y - bulbHalf);
+    ctx.bezierCurveTo(
+      x - 24, y - bulbHalf * 1.05,
+      x - 16, y - waistHalf,
+      x, y - waistHalf
+    );
+    ctx.bezierCurveTo(
+      x + 16, y - waistHalf,
+      x + 24, y - bulbHalf * 1.05,
+      rightX - bulbHalf * 0.6, y - bulbHalf
+    );
+    ctx.bezierCurveTo(
+      rightX + 18, y - bulbHalf,
+      rightX + 18, y + bulbHalf,
+      rightX - bulbHalf * 0.6, y + bulbHalf
+    );
+    ctx.bezierCurveTo(
+      x + 24, y + bulbHalf * 1.05,
+      x + 16, y + waistHalf,
+      x, y + waistHalf
+    );
+    ctx.bezierCurveTo(
+      x - 16, y + waistHalf,
+      x - 24, y + bulbHalf * 1.05,
+      leftX + bulbHalf * 0.6, y + bulbHalf
+    );
+    ctx.bezierCurveTo(
+      leftX - 18, y + bulbHalf,
+      leftX - 18, y - bulbHalf,
+      leftX + bulbHalf * 0.6, y - bulbHalf
+    );
+    ctx.closePath();
+
+    ctx.fillStyle = palette.fill;
+    ctx.fill();
+
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = palette.shade;
+    ctx.fillRect(leftX - 24, y + 8, totalLen + 48, bulbHalf + 10);
+    ctx.fillStyle = palette.stripe;
+    ctx.fillRect(x - 8, y - bulbHalf - 8, 16, bulbHalf * 2 + 16);
+    ctx.fillStyle = 'rgba(255,255,255,0.34)';
+    ctx.beginPath();
+    ctx.ellipse(leftX + 26, y - 22, 16, 7, -0.2, 0, Math.PI * 2);
+    ctx.ellipse(rightX - 26, y - 22, 16, 7, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Lit edge and crisp outline
+    ctx.strokeStyle = palette.lit;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.strokeStyle = '#151d2e';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Squeeze stress lines around slot neck
+    ctx.strokeStyle = 'rgba(255, 245, 210, 0.72)';
+    ctx.lineWidth = 2;
+    for (const dir of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(x - 16, y + dir * 21);
+      ctx.lineTo(x + 16, y + dir * 21);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawBackground(ctx, api, state) {
+    const grad = ctx.createLinearGradient(0, 0, 0, api.height);
+    grad.addColorStop(0, '#121b2d');
+    grad.addColorStop(1, '#1a2740');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, api.width, api.height);
+
+    // Subtle sorting room grid & zone tinting
+    ctx.fillStyle = 'rgba(79, 214, 196, 0.035)';
+    ctx.fillRect(0, 0, ARENA.wallX, ARENA.floorY);
+    ctx.fillStyle = 'rgba(255, 184, 77, 0.035)';
+    ctx.fillRect(ARENA.wallX, 0, api.width - ARENA.wallX, ARENA.floorY);
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+    ctx.lineWidth = 1;
+    for (let x = 48; x < api.width; x += 48) {
+      ctx.beginPath();
+      ctx.moveTo(x, 60);
+      ctx.lineTo(x, ARENA.floorY);
+      ctx.stroke();
+    }
+    for (let y = 96; y < ARENA.floorY; y += 48) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(api.width, y);
+      ctx.stroke();
+    }
+
+    // Soft light cone spilling from the mail slot onto the receiving floor
+    const cone = ctx.createLinearGradient(ARENA.wallX, ARENA.slotY, ARENA.rightWallX, ARENA.floorY);
+    cone.addColorStop(0, 'rgba(126, 249, 255, 0.14)');
+    cone.addColorStop(1, 'rgba(126, 249, 255, 0.0)');
+    ctx.fillStyle = cone;
+    ctx.beginPath();
+    ctx.moveTo(ARENA.wallX + 10, ARENA.slotY - 26);
+    ctx.lineTo(ARENA.rightWallX, 130);
+    ctx.lineTo(ARENA.rightWallX, ARENA.floorY);
+    ctx.lineTo(ARENA.wallX + 10, ARENA.slotY + 26);
+    ctx.closePath();
+    ctx.fill();
+
+    // Floor & side trim
+    ctx.fillStyle = '#0e1522';
+    ctx.fillRect(0, ARENA.floorY, api.width, api.height - ARENA.floorY);
+    ctx.fillStyle = '#2c3d5e';
+    ctx.fillRect(0, ARENA.floorY, api.width, 4);
+
+    // Receiving drop-zone rail markers
+    ctx.fillStyle = 'rgba(255, 210, 125, 0.18)';
+    ctx.fillRect(ARENA.basketMinX - 40, ARENA.floorY - 2, ARENA.basketMaxX - ARENA.basketMinX + 80, 3);
+  }
+
+  function drawPartitionAndSlot(ctx, state) {
+    const wx = ARENA.wallX - ARENA.wallHalf;
+    const ww = ARENA.wallHalf * 2;
+    const flexOffset = state.slotFlex * 11;
+    const topEnd = ARENA.slotY - ARENA.slotHalfH - flexOffset;
+    const botStart = ARENA.slotY + ARENA.slotHalfH + flexOffset;
+
+    // Upper and lower partition pillars
+    for (const [y0, h] of [[56, topEnd - 56], [botStart, ARENA.floorY - botStart]]) {
+      ctx.fillStyle = '#25334d';
+      ctx.fillRect(wx, y0, ww, h);
+      // Lit left edge
+      ctx.fillStyle = '#4e6791';
+      ctx.fillRect(wx, y0, 4, h);
+      // Shaded right edge
+      ctx.fillStyle = '#141d2e';
+      ctx.fillRect(wx + ww - 4, y0, 4, h);
+      ctx.strokeStyle = '#0e1420';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(wx, y0, ww, h);
+    }
+
+    // Slot glow aura
+    if (state.slotFlash > 0) {
+      ctx.fillStyle = state.slotFlashColor;
+      ctx.globalAlpha = state.slotFlash * 0.7;
+      ctx.beginPath();
+      ctx.ellipse(ARENA.wallX, ARENA.slotY, 26, ARENA.slotHalfH + 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // Brass pneumatic slot lips
+    for (const [lipY, dir] of [[topEnd, -1], [botStart, 1]]) {
+      ctx.fillStyle = '#e5a94c';
+      ctx.strokeStyle = '#151d2e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(wx - 7, lipY + (dir < 0 ? -12 : 0), ww + 14, 12, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#fff0c4';
+      ctx.fillRect(wx - 4, lipY + (dir < 0 ? -10 : 2), ww + 8, 3);
+    }
+  }
+
+  function drawSenderCradleAndAim(ctx, state) {
+    const cx = ARENA.cradleX;
+    const cy = ARENA.cradleY;
+    const pred = predictSlotEntry(state.aimAngle, state.power);
+
+    // Dotted trajectory preview up to the wall
+    const steps = 12;
+    for (let i = 1; i <= steps; i++) {
+      const t = (pred.t * i) / steps;
+      const px = cx + pred.vx * t;
+      const py = cy + pred.vy0 * t + 0.5 * ARENA.gravityLeft * t * t;
+      if (px > ARENA.wallX - 16) break;
+      ctx.fillStyle = pred.accepted ? 'rgba(126, 249, 255, 0.78)' : 'rgba(255, 125, 110, 0.72)';
+      ctx.beginPath();
+      ctx.arc(px, py, i === steps ? 5 : 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Pneumatic pedestal
+    ctx.fillStyle = '#293957';
+    ctx.strokeStyle = '#121926';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(cx - 32, cy + 28, 64, ARENA.floorY - (cy + 28), 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#4e6896';
+    ctx.fillRect(cx - 28, cy + 32, 8, ARENA.floorY - (cy + 36));
+
+    // Pressure gauge bar on pedestal
+    const gaugeH = 92;
+    const gaugeY = cy + 44;
+    ctx.fillStyle = '#101827';
+    ctx.beginPath();
+    ctx.roundRect(cx - 9, gaugeY, 18, gaugeH, 6);
+    ctx.fill();
+    const fillH = (gaugeH - 6) * state.power;
+    ctx.fillStyle = pred.accepted ? '#5cf2c7' : '#ff8c61';
+    ctx.beginPath();
+    ctx.roundRect(cx - 6, gaugeY + gaugeH - 3 - fillH, 12, fillH, 4);
+    ctx.fill();
+
+    // Tilting nozzle cradle
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(state.aimAngle);
+    const kick = state.cradleSquash * 10;
+    ctx.fillStyle = '#3c5278';
+    ctx.strokeStyle = '#121926';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(-36 - kick, -24, 68, 48, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#7b99cc';
+    ctx.fillRect(-30 - kick, -20, 56, 5);
+    ctx.restore();
+
+    // Loaded parcel ready to squeeze & send
+    if (state.reloadTimer <= 0.12 && !state.outcome) {
+      const grow = clamp(1 - state.reloadTimer / 0.12, 0.35, 1);
+      ctx.save();
+      ctx.translate(cx + Math.cos(state.aimAngle) * 14, cy + Math.sin(state.aimAngle) * 14);
+      ctx.rotate(state.aimAngle);
+      ctx.scale(grow, grow);
+      drawRoundedCapsule(ctx, 84, 30, makePalette(state.nextColorIdx), 1);
+      ctx.restore();
+    }
+  }
+
+  function drawBasket(ctx, state) {
+    const b = state.basket;
+    const bx = b.x;
+    const by = ARENA.basketY + b.dip * 11;
+    const sx = 1 + b.squash * 0.22;
+    const sy = 1 - b.squash * 0.18;
+
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.scale(sx, sy);
+
+    // Shadow on floor
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(0, ARENA.floorY - by, ARENA.basketHalfW * 0.9, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cushion net / woven basket body
+    ctx.fillStyle = '#d98a3c';
+    ctx.strokeStyle = '#151d2e';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(-ARENA.basketHalfW, -10);
+    ctx.lineTo(ARENA.basketHalfW, -10);
+    ctx.lineTo(ARENA.basketHalfW - 14, 18);
+    ctx.lineTo(-ARENA.basketHalfW + 14, 18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Cross-weave lines
+    ctx.strokeStyle = 'rgba(78, 41, 10, 0.45)';
+    ctx.lineWidth = 2;
+    for (let wx = -30; wx <= 30; wx += 15) {
+      ctx.beginPath();
+      ctx.moveTo(wx, -8);
+      ctx.lineTo(wx * 0.78, 16);
+      ctx.stroke();
+    }
+
+    // Lit top padded rim
+    ctx.fillStyle = state.soloAssist ? '#64e8de' : '#ffcf5c';
+    ctx.strokeStyle = '#151d2e';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(-ARENA.basketHalfW - 5, -18, (ARENA.basketHalfW + 5) * 2, 13, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.55;
+    ctx.fillRect(-ARENA.basketHalfW, -16, ARENA.basketHalfW * 2, 3);
+    ctx.globalAlpha = 1;
+
+    // Tiny wheels / hover rail
+    for (const wx of [-24, 24]) {
+      ctx.fillStyle = '#40567d';
+      ctx.strokeStyle = '#151d2e';
+      ctx.beginPath();
+      ctx.arc(wx, 20, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Role tag on basket
+    ctx.fillStyle = '#0e1524';
+    ctx.font = 'bold 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(state.soloAssist ? 'BOT' : 'P2', 0, 4);
+    ctx.restore();
+  }
+
+  function drawParcels(ctx, state) {
+    // Draw live airborne / squeezing / rejected parcels.
+    for (const p of state.parcels) {
+      ctx.save();
+      ctx.globalAlpha = clamp(p.alpha, 0, 1);
+      if (p.phase === 'squeezing') {
+        drawPinchedSlotParcel(ctx, ARENA.wallX, p.y, clamp(p.squeezeT, 0, 1), p.palette);
+      } else {
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.angle);
+        ctx.scale(p.scaleX, p.scaleY);
+        drawRoundedCapsule(ctx, 88, 32, p.palette, 1);
+      }
+      ctx.restore();
+    }
+
+    // Draw opening oversized parcel visibly flattened at the slot.
+    if (state.introParcel) {
+      const intro = state.introParcel;
+      ctx.save();
+      ctx.globalAlpha = intro.alpha;
+      if (intro.phase === 'wedged') {
+        drawPinchedSlotParcel(ctx, ARENA.wallX, ARENA.slotY, intro.progress, intro.palette);
+      } else {
+        ctx.translate(intro.x, intro.y);
+        ctx.scale(intro.scaleX, intro.scaleY);
+        drawRoundedCapsule(ctx, 94, 34, intro.palette, 1);
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawParticlesAndCallouts(ctx, state) {
+    for (const pt of state.particles) {
+      const t = pt.life / pt.maxLife;
+      ctx.fillStyle = pt.color;
+      ctx.globalAlpha = 1 - t;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.size * (1 - t * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    for (const c of state.callouts) {
+      const t = c.life / c.maxLife;
+      ctx.save();
+      ctx.globalAlpha = t < 0.7 ? 1 : (1 - t) / 0.3;
+      ctx.font = '800 18px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#0c121e';
+      ctx.fillText(c.text, c.x + 2, c.y + 2);
+      ctx.fillStyle = c.color;
+      ctx.fillText(c.text, c.x, c.y);
+      ctx.restore();
+    }
+  }
+
+  function drawHud(ctx, api, state) {
+    // Top translucent HUD bar
+    ctx.fillStyle = 'rgba(10, 15, 26, 0.78)';
+    ctx.fillRect(0, 0, api.width, 54);
+    ctx.fillStyle = 'rgba(126, 249, 255, 0.16)';
+    ctx.fillRect(0, 53, api.width, 1.5);
+
+    ctx.textBaseline = 'middle';
+
+    // Left: P1 controls
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#9db4d8';
+    ctx.font = '600 13px system-ui, sans-serif';
+    ctx.fillText('P1  WASD Aim · F Squeeze & Send', 20, 27);
+
+    // Center: Caught pips, Timer, Drop pips
+    ctx.textAlign = 'center';
+    const timeColor = state.timeLeft <= 7 ? '#ff7b7b' : '#f4f7ff';
+    ctx.fillStyle = timeColor;
+    ctx.font = '800 22px system-ui, sans-serif';
+    ctx.fillText(`${Math.max(0, state.timeLeft).toFixed(1)}s`, api.width / 2, 27);
+
+    // Catch pips (4)
+    for (let i = 0; i < ARENA.winCatches; i++) {
+      const px = api.width / 2 - 155 + i * 24;
+      ctx.fillStyle = i < state.catches ? '#5cf2c7' : '#263552';
+      ctx.strokeStyle = '#0c121e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(px, 18, 18, 18, 5);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#c4d5f2';
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.fillText('CATCH', api.width / 2 - 166, 27);
+
+    // Drop pips (2)
+    for (let i = 0; i < ARENA.loseDrops; i++) {
+      const px = api.width / 2 + 66 + i * 24;
+      ctx.fillStyle = i < state.drops ? '#ff6b6b' : '#263552';
+      ctx.strokeStyle = '#0c121e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(px, 18, 18, 18, 5);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#c4d5f2';
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.fillText('DROPS', api.width / 2 + 118, 27);
+
+    // Right: Mode toggle & Reset
+    ctx.textAlign = 'right';
+    ctx.fillStyle = state.soloAssist ? '#64e8de' : '#ffcf5c';
+    ctx.font = '700 13px system-ui, sans-serif';
+    const modeLabel = state.soloAssist ? 'SOLO ASSIST' : '2P ARROWS';
+    ctx.fillText(`${modeLabel} (P) · R Reset`, api.width - 20, 27);
+
+    // Bottom subtle floor prompt
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#7e93b8';
+    ctx.font = '600 13px system-ui, sans-serif';
+    const bottomText = state.soloAssist
+      ? 'Squeeze 4 parcels through the slot in 25s · Stagger angles to make the helper hustle · P for 2P'
+      : 'P1: WASD + F to send · P2: Left/Right Arrows to catch · 4 catches wins · 2 drops loses';
+    ctx.fillText(bottomText, api.width / 2, ARENA.floorY + 28);
+  }
+
+  function drawOutcomeOverlay(ctx, api, state) {
+    if (!state.outcome) return;
+
+    ctx.fillStyle = 'rgba(9, 13, 22, 0.72)';
+    ctx.fillRect(0, 54, api.width, api.height - 54);
+
+    const cardW = 440;
+    const cardH = 190;
+    const cx = api.width / 2;
+    const cy = api.height / 2 + 8;
+
+    ctx.fillStyle = '#1b273e';
+    ctx.strokeStyle = state.outcome === 'win' ? '#5cf2c7' : '#ff7b7b';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 16);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = state.outcome === 'win' ? '#5cf2c7' : '#ff8585';
+    ctx.font = '800 32px system-ui, sans-serif';
+    const title = state.outcome === 'win'
+      ? 'DELIVERY COMPLETE!'
+      : state.outcome === 'lose-drops'
+        ? 'TOO MANY DROPS!'
+        : "TIME'S UP!";
+    ctx.fillText(title, cx, cy - 38);
+
+    ctx.fillStyle = '#e5eeff';
+    ctx.font = '600 17px system-ui, sans-serif';
+    const summary = `Caught ${state.catches}/${ARENA.winCatches} · Drops ${state.drops}/${ARENA.loseDrops} · Best Combo x${state.bestCombo}`;
+    ctx.fillText(summary, cx, cy + 8);
+
+    ctx.fillStyle = '#ffd27d';
+    ctx.font = '700 16px system-ui, sans-serif';
+    ctx.fillText('Press R to play again', cx, cy + 52);
+  }
+
+  createGame({
+    canvas: document.querySelector('canvas'),
+    width: 960,
+    height: 540,
+    start() {
+      return createGameState();
+    },
+    update(state, dt, api) {
+      if (api.pressed('KeyP')) {
+        state.soloAssist = !state.soloAssist;
+        api.sound('click');
+      }
+
+      updateIntroParcel(state, dt);
+      updateEffects(state, dt);
+
+      if (state.outcome) return;
+
+      state.elapsed += dt;
+      state.timeLeft = Math.max(0, state.timeLeft - dt);
+      if (state.timeLeft <= 0) {
+        state.outcome = 'lose-time';
+        api.sound('fail');
+        playAirPop('crash');
+        return;
+      }
+
+      // P1 aiming: W/S angle, A/D pressure.
+      if (api.down('KeyW')) state.aimAngle -= 1.15 * dt;
+      if (api.down('KeyS')) state.aimAngle += 1.15 * dt;
+      if (api.down('KeyA')) state.power -= 0.72 * dt;
+      if (api.down('KeyD')) state.power += 0.72 * dt;
+      state.aimAngle = clamp(state.aimAngle, -1.18, 0.25);
+      state.power = clamp(state.power, 0.05, 1.0);
+
+      state.reloadTimer = Math.max(0, state.reloadTimer - dt);
+      if (api.pressed('KeyF') && state.reloadTimer <= 0) {
+        fireParcel(state, api);
+      }
+
+      state.arrowLeft = api.down('ArrowLeft');
+      state.arrowRight = api.down('ArrowRight');
+      updateBasket(state, dt);
+      updateParcels(state, dt, api);
+    },
+    draw(state, ctx, api) {
+      drawBackground(ctx, api, state);
+      drawPartitionAndSlot(ctx, state);
+      drawSenderCradleAndAim(ctx, state);
+      drawBasket(ctx, state);
+      drawParcels(ctx, state);
+      drawParticlesAndCallouts(ctx, state);
+      drawHud(ctx, api, state);
+      drawOutcomeOverlay(ctx, api, state);
+    },
+  });
+</script>
+</html>

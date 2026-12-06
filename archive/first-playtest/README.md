@@ -2,6 +2,6 @@
 
 The [original catalog](catalog.json) and the 20 briefs in `games/` record the first browser prototype slate.
 
-Ten ideas reached the playable lineup in the workspace’s original `games/` catalog. This archive records the design briefs, including the ten ideas that stopped at the concept stage.
+Ten ideas reached the playable lineup. Their original HTML files and the shared browser runtime are here alongside all 20 briefs.
 
-New design work starts in [Single-player concept review](../../design/single-player/concept-review.md).
+See the [second playtest archive](../second-playtest/README.md) and the [current game briefs](../../design/arcade-slate/GAME_BRIEFS.md).
