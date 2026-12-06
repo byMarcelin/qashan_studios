@@ -354,9 +354,9 @@
 
   <div class="bottom-row">
     <div class="card controls-hint">
-      <kbd>WASD</kbd> Move · <kbd>Mouse</kbd> / <kbd>Arrows</kbd> Look · <kbd>E</kbd> Valve / Pump / Inspect · <kbd>R</kbd> Restart
+      <kbd>WASD / Arrows</kbd> Move · <kbd>Mouse</kbd> Look (Click or Drag) · <kbd>E</kbd> Valve / Pump / Inspect · <kbd>R</kbd> Restart
     </div>
-    <div class="card" id="lock-banner">Click scene to lock mouse look</div>
+    <div class="card" id="lock-banner">Click scene to lock mouse look (or drag)</div>
   </div>
 </div>
 
@@ -1780,7 +1780,7 @@ function canOccupy(x, z, currentY) {
 }
 
 // ============================================================================
-// INPUT HANDLING (WASD, MOUSE LOOK, ARROW FALLBACK, E, R)
+// INPUT HANDLING (WASD / ARROWS, MOUSE LOOK + DRAG FALLBACK, E, R)
 // ============================================================================
 const keys = new Set();
 let pointerLocked = false;
@@ -1788,15 +1788,32 @@ let draggingLook = false;
 let lastMouseX = 0;
 let lastMouseY = 0;
 
+function clearHeldInputs() {
+  keys.clear();
+  draggingLook = false;
+}
+
 document.addEventListener('pointerlockchange', () => {
   pointerLocked = document.pointerLockElement === canvas;
   document.getElementById('lock-banner').classList.toggle('hidden', pointerLocked);
 });
 
+document.addEventListener('pointerlockerror', () => {
+  pointerLocked = false;
+  document.getElementById('lock-banner').classList.remove('hidden');
+});
+
 canvas.addEventListener('mousedown', (e) => {
   audio.ensure();
-  if (!pointerLocked && !state.completed) {
-    canvas.requestPointerLock?.();
+  if (!pointerLocked && !state.completed && canvas.requestPointerLock) {
+    try {
+      const lockPromise = canvas.requestPointerLock();
+      if (lockPromise && typeof lockPromise.catch === 'function') {
+        lockPromise.catch(() => {});
+      }
+    } catch {
+      // Mouse-drag look fallback remains active
+    }
   }
   draggingLook = true;
   lastMouseX = e.clientX;
@@ -1827,6 +1844,15 @@ window.addEventListener('mousemove', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
+  if (
+    e.code === 'ArrowUp' ||
+    e.code === 'ArrowDown' ||
+    e.code === 'ArrowLeft' ||
+    e.code === 'ArrowRight' ||
+    e.code === 'Space'
+  ) {
+    e.preventDefault();
+  }
   audio.ensure();
   keys.add(e.code);
   if (e.code === 'KeyE' && !e.repeat) {
@@ -1838,6 +1864,11 @@ window.addEventListener('keydown', (e) => {
 
 window.addEventListener('keyup', (e) => {
   keys.delete(e.code);
+});
+
+window.addEventListener('blur', clearHeldInputs);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) clearHeldInputs();
 });
 
 // ============================================================================
@@ -1999,8 +2030,15 @@ function completeRun(exitKind) {
     transfers: state.transfers,
   };
   audio.playChime(2);
-  if (document.pointerLockElement === canvas) {
-    document.exitPointerLock?.();
+  if (document.pointerLockElement === canvas && document.exitPointerLock) {
+    try {
+      const exitPromise = document.exitPointerLock();
+      if (exitPromise && typeof exitPromise.catch === 'function') {
+        exitPromise.catch(() => {});
+      }
+    } catch {
+      // Ignore if pointer lock already exited
+    }
   }
 
   const endScreen = document.getElementById('end-screen');
@@ -2042,13 +2080,6 @@ let lastTime = performance.now();
 
 function updatePlayer(dt) {
   if (state.completed) return;
-
-  // Arrow-key look fallback
-  const turnSpeed = 2.0;
-  if (keys.has('ArrowLeft')) state.player.yaw += turnSpeed * dt;
-  if (keys.has('ArrowRight')) state.player.yaw -= turnSpeed * dt;
-  if (keys.has('ArrowUp')) state.player.pitch = THREE.MathUtils.clamp(state.player.pitch + 1.4 * dt, -1.38, 1.35);
-  if (keys.has('ArrowDown')) state.player.pitch = THREE.MathUtils.clamp(state.player.pitch - 1.4 * dt, -1.38, 1.35);
 
   // Automatic Gallery checkpoint detection if stepping across Gallery center
   if (!state.firstRoute && state.player.z < -7.8 && state.player.y > 3.5) {
@@ -2094,13 +2125,13 @@ function updatePlayer(dt) {
     }
   }
 
-  // Movement vector from WASD
+  // Movement vector from WASD / Arrow keys
   let fwd = 0;
   let right = 0;
-  if (keys.has('KeyW')) fwd += 1;
-  if (keys.has('KeyS')) fwd -= 1;
-  if (keys.has('KeyD')) right += 1;
-  if (keys.has('KeyA')) right -= 1;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) fwd += 1;
+  if (keys.has('KeyS') || keys.has('ArrowDown')) fwd -= 1;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) right += 1;
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) right -= 1;
 
   const moving = fwd !== 0 || right !== 0;
   if (moving) {

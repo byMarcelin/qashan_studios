@@ -201,6 +201,14 @@
       border: 1px solid rgba(217, 168, 96, 0.16);
       flex: 1 1 280px;
       text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .ctrl-hint {
+      font-size: 10.5px;
+      letter-spacing: 0.03em;
+      color: #9e8c72;
     }
     #overlay {
       position: absolute;
@@ -293,10 +301,13 @@
         <div id="sel-sub" class="sel-sub">Click a destination or Fold Map I to drop the bridge.</div>
       </div>
     </div>
-    <div id="hint-pill">Select caravan units · Click blue tiles to move · Hover Fold to preview drops</div>
+    <div id="hint-pill">
+      <div id="status-text">Select caravan units · Click or Arrow+Enter to act</div>
+      <div class="ctrl-hint">Arrows: Cursor · Enter/Space: Select/Move/Map · Tab: Cycle Unit · 1/2/F: Map I/II · E: End Turn · Z: Undo · R: Reset</div>
+    </div>
     <div id="command-controls">
       <button id="btn-map-action" class="ui-btn danger">Fold Map I (5×1)</button>
-      <button id="btn-end-turn" class="ui-btn primary">End Turn (Space)</button>
+      <button id="btn-end-turn" class="ui-btn primary" title="End Player Turn (E / T / End)">End Turn (E)</button>
     </div>
   </footer>
 </div>
@@ -551,12 +562,14 @@
 
   // Visual / interaction transient state
   const ui = {
+    cursor: { x: 0, y: 0 },
     hoverTile: null,
     hoverFoldMapId: null,
-    unfoldModeMapId: null, // when active, clicking valid span unfolds that map
+    unfoldModeMapId: null, // when active, clicking or Enter/Space on valid span unfolds that map
     hoverCandidateIdx: -1,
     animations: [], // floating texts, falling units, ripples, bridge flips
     turnPhase: 'PLAYER', // 'PLAYER' | 'ENEMY' | 'MODAL'
+    turnToken: 0,
     cellSize: 68,
     originX: 40,
     originY: 40,
@@ -564,6 +577,23 @@
     lastTs: 0,
     statusMessage: ''
   };
+
+  function setCursorToUnit(u) {
+    if (u && u.alive && !u.extracted) {
+      ui.cursor = { x: u.x, y: u.y };
+    }
+  }
+
+  function clampCursor() {
+    if (!state) return;
+    const def = getDef();
+    const cx = ui.cursor ? ui.cursor.x : 0;
+    const cy = ui.cursor ? ui.cursor.y : 0;
+    ui.cursor = {
+      x: Math.max(0, Math.min(def.cols - 1, cx)),
+      y: Math.max(0, Math.min(def.rows - 1, cy))
+    };
+  }
 
   function cloneState(s) {
     return JSON.parse(JSON.stringify(s));
@@ -620,9 +650,12 @@
   function startNewRun() {
     undoStack = [];
     ui.animations = [];
+    ui.hoverTile = null;
     ui.hoverFoldMapId = null;
     ui.unfoldModeMapId = null;
+    ui.hoverCandidateIdx = -1;
     ui.turnPhase = 'PLAYER';
+    ui.turnToken += 1;
     ui.statusMessage = '';
     state = createCrossingState(1, {
       hasMap2: true,
@@ -631,6 +664,7 @@
       totalDrops: 0,
       totalTurns: 0
     });
+    setCursorToUnit(getSelectedUnit());
     hideModal();
     syncUI();
   }
@@ -646,8 +680,12 @@
     state = undoStack.pop();
     ui.unfoldModeMapId = null;
     ui.hoverFoldMapId = null;
+    ui.hoverCandidateIdx = -1;
     ui.turnPhase = 'PLAYER';
+    ui.turnToken += 1;
     ui.animations = [];
+    setCursorToUnit(getSelectedUnit());
+    clampCursor();
     hideModal();
     AudioFX.select();
     syncUI();
@@ -1011,7 +1049,9 @@
   function autoSelectNextUnit() {
     const alive = state.units.filter(u => u.alive && !u.extracted);
     const unmoved = alive.find(u => !u.moved);
-    state.selectedUnitId = unmoved ? unmoved.id : (alive[0] ? alive[0].id : null);
+    const next = unmoved || alive[0] || null;
+    state.selectedUnitId = next ? next.id : null;
+    if (next) setCursorToUnit(next);
   }
 
   function spawnFallAnim(entity, isEnemy) {

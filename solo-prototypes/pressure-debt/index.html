@@ -156,7 +156,11 @@
       if (!this.ctx) {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return null;
-        this.ctx = new AC();
+        try {
+          this.ctx = new AC();
+        } catch (_) {
+          return null;
+        }
       }
       if (this.ctx.state === 'suspended') {
         this.ctx.resume().catch(() => {});
@@ -351,7 +355,19 @@
   let state = null;
   let hoverControl = null;
   let pointerPos = { x: 0, y: 0 };
-  let uiButtons = [];
+  let focusId = 'clinic';
+  let keyboardActive = true;
+
+  // Spatial navigation graph for running phase controls
+  const RUNNING_NAV = {
+    clinic:   { left: 'relief', up: 'relief', down: 'annex', right: 'speedBtn' },
+    annex:    { left: 'relief', up: 'clinic', right: 'speedBtn' },
+    relief:   { right: 'clinic', down: 'annex', up: 'speedBtn' },
+    speedBtn: { left: 'clinic', right: 'muteBtn', down: 'clinic' },
+    muteBtn:  { left: 'speedBtn', right: 'resetBtn', down: 'clinic' },
+    resetBtn: { left: 'muteBtn', down: 'clinic' },
+  };
+  const RUNNING_TAB_ORDER = ['relief', 'clinic', 'annex', 'speedBtn', 'muteBtn', 'resetBtn'];
 
   function createInitialState() {
     const s = {
@@ -672,8 +688,10 @@
 
     if (s.wave === 1) {
       s.phase = 'intermission';
+      focusId = 'ui:startW2';
     } else {
       s.phase = 'summary';
+      focusId = 'ui:replay';
     }
   }
 
@@ -682,6 +700,7 @@
     s.wave = 2;
     s.phase = 'running';
     s.settleTimer = 0;
+    focusId = 'clinic';
 
     // Reset per-window transient load counters while preserving persistent cap, wear, fuel, cash!
     s.pipes.clinic.load = 0;
@@ -728,6 +747,7 @@
       state.pipes.clinic.cap++;
       AudioEngine.playRepair();
       addFloater(state, 760, 200, 'PATCHED +1 CAP (-$15)', '#34d399');
+      ensureValidFocus();
     }
   }
 
@@ -738,6 +758,7 @@
       state.fuel++;
       AudioEngine.playRepair();
       addFloater(state, NODES.junction.x, 195, '+1 FUEL (-$15)', '#38bdf8');
+      ensureValidFocus();
     }
   }
 
@@ -749,12 +770,197 @@
       state.pipes.annex.wear = 0;
       AudioEngine.playRepair();
       addFloater(state, 760, 540, 'REFURBISHED +1 CAP (-$20)', '#34d399');
+      ensureValidFocus();
     }
   }
 
   function resetScenario() {
     state = createInitialState();
+    focusId = 'clinic';
     AudioEngine.playValve(true);
+  }
+
+  function getIntermissionButtons(s) {
+    const px = 30;
+    const py = 96;
+    const pw = 544;
+    const ph = 420;
+    const btnY = py + 142 + s.intermissionNotes.length * 24;
+    const canPatchClinic = s.pipes.clinic.cap < 4 && s.cash >= 15;
+    const canBuyFuel = s.cash >= 15;
+    const canPatchAnnex = s.pipes.annex.cap < 2 && s.cash >= 20;
+
+    return [
+      { id: 'patchClinic', title: 'PATCH CLINIC', sub: '+1 CAP · $15', x: px + 22,  y: btnY, w: 158, h: 48, enabled: canPatchClinic, action: () => patchClinic() },
+      { id: 'buyFuel',     title: 'BUY FUEL',     sub: '+1 FUEL · $15', x: px + 193, y: btnY, w: 158, h: 48, enabled: canBuyFuel,     action: () => buyFuel() },
+      { id: 'patchAnnex',  title: 'REFURB ANNEX', sub: '+1 CAP · $20', x: px + 364, y: btnY, w: 158, h: 48, enabled: canPatchAnnex,  action: () => patchAnnex() },
+      { id: 'startW2',     title: 'DISPATCH WINDOW 2 (ENTER / SPACE)', sub: '7 STEAM PACKETS INCOMING', primary: true, x: px + 22, y: py + ph - 66, w: pw - 44, h: 46, enabled: true, action: () => startWindow2(s) },
+    ];
+  }
+
+  function getSummaryButtons(s) {
+    const px = W / 2 - 325;
+    const py = 118;
+    const pw = 650;
+    const ph = 470;
+    return [
+      {
+        id: 'replay',
+        title: 'RESET & TRY ALTERNATE PLAN (R / ENTER)',
+        sub: 'COMPARE ANNEX WEAR vs FUEL VENTING vs OVERLOAD',
+        primary: true,
+        x: px + 40,
+        y: py + ph - 68,
+        w: pw - 80,
+        h: 48,
+        enabled: true,
+        action: () => resetScenario(),
+      },
+    ];
+  }
+
+  function getActiveUiButtons(s) {
+    if (!s) return [];
+    if (s.phase === 'intermission') return getIntermissionButtons(s);
+    if (s.phase === 'summary') return getSummaryButtons(s);
+    return [];
+  }
+
+  function getTopBarFocusItems() {
+    return [
+      { id: 'speedBtn', x: CONTROLS.speedBtn.x + CONTROLS.speedBtn.w / 2, y: CONTROLS.speedBtn.y + CONTROLS.speedBtn.h / 2 },
+      { id: 'muteBtn',  x: CONTROLS.muteBtn.x + CONTROLS.muteBtn.w / 2,   y: CONTROLS.muteBtn.y + CONTROLS.muteBtn.h / 2 },
+      { id: 'resetBtn', x: CONTROLS.resetBtn.x + CONTROLS.resetBtn.w / 2, y: CONTROLS.resetBtn.y + CONTROLS.resetBtn.h / 2 },
+    ];
+  }
+
+  function getFocusableItems(s) {
+    if (!s) return [];
+    if (s.phase === 'running') {
+      return [
+        { id: 'relief', x: CONTROLS.relief.x, y: CONTROLS.relief.y },
+        { id: 'clinic', x: CONTROLS.clinicValve.x, y: CONTROLS.clinicValve.y },
+        { id: 'annex',  x: CONTROLS.annexValve.x,  y: CONTROLS.annexValve.y },
+        ...getTopBarFocusItems(),
+      ];
+    }
+    const ui = getActiveUiButtons(s)
+      .filter((b) => b.enabled)
+      .map((b) => ({ id: `ui:${b.id}`, x: b.x + b.w / 2, y: b.y + b.h / 2 }));
+    return [...ui, ...getTopBarFocusItems()];
+  }
+
+  function defaultFocusForPhase(s) {
+    if (!s) return 'clinic';
+    if (s.phase === 'intermission') return 'ui:startW2';
+    if (s.phase === 'summary') return 'ui:replay';
+    return 'clinic';
+  }
+
+  function ensureValidFocus() {
+    if (!state) return;
+    const items = getFocusableItems(state);
+    if (!items.some((item) => item.id === focusId)) {
+      focusId = defaultFocusForPhase(state);
+    }
+  }
+
+  function moveFocus(dir) {
+    if (!state) return;
+    ensureValidFocus();
+    if (state.phase === 'running') {
+      const next = RUNNING_NAV[focusId] && RUNNING_NAV[focusId][dir];
+      if (next) focusId = next;
+      return;
+    }
+
+    const items = getFocusableItems(state);
+    const cur = items.find((item) => item.id === focusId);
+    if (!cur) {
+      focusId = defaultFocusForPhase(state);
+      return;
+    }
+
+    const vec = {
+      left:  { dx: -1, dy: 0 },
+      right: { dx: 1,  dy: 0 },
+      up:    { dx: 0,  dy: -1 },
+      down:  { dx: 0,  dy: 1 },
+    }[dir];
+    if (!vec) return;
+
+    let bestStrict = null;
+    let bestStrictScore = Infinity;
+    let bestLoose = null;
+    let bestLooseScore = Infinity;
+
+    for (const cand of items) {
+      if (cand.id === cur.id) continue;
+      const vx = cand.x - cur.x;
+      const vy = cand.y - cur.y;
+      const along = vx * vec.dx + vy * vec.dy;
+      if (along <= 8) continue;
+      const perp = Math.abs(vx * vec.dy - vy * vec.dx);
+      const score = along + perp * 2.4;
+      if (along >= perp * 0.35 && score < bestStrictScore) {
+        bestStrictScore = score;
+        bestStrict = cand;
+      }
+      if (score < bestLooseScore) {
+        bestLooseScore = score;
+        bestLoose = cand;
+      }
+    }
+
+    const chosen = bestStrict || bestLoose;
+    if (chosen) focusId = chosen.id;
+  }
+
+  function cycleFocus(reverse = false) {
+    if (!state) return;
+    ensureValidFocus();
+    if (state.phase === 'running') {
+      const idx = RUNNING_TAB_ORDER.indexOf(focusId);
+      const nextIdx = (idx + (reverse ? -1 : 1) + RUNNING_TAB_ORDER.length) % RUNNING_TAB_ORDER.length;
+      focusId = RUNNING_TAB_ORDER[nextIdx];
+      return;
+    }
+    const items = getFocusableItems(state);
+    if (items.length === 0) return;
+    const idx = Math.max(0, items.findIndex((i) => i.id === focusId));
+    const nextIdx = (idx + (reverse ? -1 : 1) + items.length) % items.length;
+    focusId = items[nextIdx].id;
+  }
+
+  function activateControlById(id) {
+    if (!state || !id) return false;
+    if (id === 'speedBtn') {
+      state.speed = state.speed === 1 ? 2 : 1;
+      AudioEngine.playValve(true);
+      return true;
+    }
+    if (id === 'muteBtn') {
+      AudioEngine.muted = !AudioEngine.muted;
+      return true;
+    }
+    if (id === 'resetBtn') {
+      resetScenario();
+      return true;
+    }
+    if (id.startsWith('ui:')) {
+      const btnId = id.slice(3);
+      const btn = getActiveUiButtons(state).find((b) => b.id === btnId);
+      if (btn && btn.enabled) {
+        btn.action();
+        return true;
+      }
+      return false;
+    }
+    if ((id === 'relief' || id === 'clinic' || id === 'annex') && state.phase === 'running') {
+      toggleValve(id);
+      return true;
+    }
+    return false;
   }
 
   // Main simulation step
