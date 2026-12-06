@@ -155,7 +155,7 @@ function showLobby() {
     const finished = session.index >= session.order.length;
     actions.append(button(finished ? "عرض النتائج المحفوظة" : "متابعة التجربة المحفوظة", showSession, true));
   }
-  const start = button(session ? "بدء تجربة جديدة" : "ابدأ اللعب بترتيب عشوائي", () => {
+  const start = button(session ? "ابدأ تجربة جديدة" : "ابدأ التجربة", () => {
     if (session && !confirm("هل تريد استبدال التجربة المحفوظة وتقييماتها؟")) return;
     session = {
       version: 2, order: shuffle(ready), index: 0, phase: "play",
@@ -436,7 +436,7 @@ function scoredGames() {
 
 function reportText(games) {
   const winner = games.find(game => game.id === session.winner);
-  const header = "نتائج تجربة استوديوهات قاشان · " + "عدد الألعاب " + number(games.length) + " · وقت اللعب " + timeText(playedMs());
+  const header = "نتائج تجربة استوديوهات قعشان · عدد الألعاب " + number(games.length) + " · وقت اللعب " + timeText(playedMs());
   const listing = games.map((game, i) => {
     const scores = criteria.map(([key, title]) => title + " " + fraction(game.scores[key], 5)).join(" · ");
     return [number(i + 1) + ". " + isolate(game.title) + " — " + fraction(game.total, 25), scores,
