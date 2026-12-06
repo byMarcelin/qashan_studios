@@ -1,0 +1,1890 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hammer Hitch</title>
+  <link rel="icon" href="data:,">
+  <style>
+    .hh-hud-stats {
+      position: absolute;
+      bottom: clamp(.5rem, 2vw, 1rem);
+      left: clamp(.5rem, 2vw, 1rem);
+      display: flex;
+      flex-wrap: wrap;
+      gap: .5rem;
+      align-items: center;
+      pointer-events: none;
+      font: 600 14px/1.2 system-ui, sans-serif;
+      color: #f5f3ed;
+    }
+    .hh-pill {
+      padding: .42rem .72rem;
+      border-radius: .55rem;
+      background: #101416df;
+      border: 1px solid #ffffff28;
+      backdrop-filter: blur(4px);
+      white-space: nowrap;
+    }
+    .hh-pill strong { color: #ffab42; }
+    .hh-pill.is-safe strong { color: #6ef2e0; }
+    .hh-pill.is-gold strong { color: #ffd95e; }
+    .hh-pill.is-late strong { color: #ff6b57; }
+    .hh-world-prompt {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      padding: .36rem .72rem;
+      border-radius: .55rem;
+      background: #141920ee;
+      border: 1.5px solid #ffab42;
+      color: #fff6e6;
+      font: 700 13px/1.2 system-ui, sans-serif;
+      box-shadow: 0 6px 20px #0007;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    .hh-world-prompt.is-gold {
+      border-color: #ffe066;
+      background: #2b2108ee;
+      color: #ffe885;
+    }
+    .hh-world-prompt.is-safe {
+      border-color: #6ef2e0;
+      color: #c8fff7;
+    }
+    .hh-world-prompt::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: 100%;
+      transform: translateX(-50%);
+      border: 6px solid transparent;
+      border-top-color: inherit;
+    }
+    .hh-callout {
+      position: absolute;
+      left: 50%;
+      top: 19%;
+      transform: translate(-50%, -50%);
+      padding: .44rem .95rem;
+      border-radius: 999px;
+      background: #ffab42f2;
+      color: #161210;
+      font: 800 15px/1.2 system-ui, sans-serif;
+      letter-spacing: .03em;
+      pointer-events: none;
+      box-shadow: 0 8px 24px #0006;
+      opacity: 0;
+      transition: opacity .15s ease;
+      white-space: nowrap;
+    }
+    .hh-callout.is-visible { opacity: 1; }
+    .hh-callout.is-safe { background: #6ef2e0f2; color: #0b1c1a; }
+    .hh-callout.is-gold { background: #ffe066f5; color: #1b1404; }
+    .hh-callout.is-bad { background: #ff5b4af2; color: #fff6f5; }
+    .arcade[data-screen]:not([data-screen="play"]) .hh-hud-stats,
+    .arcade[data-screen]:not([data-screen="play"]) .hh-world-prompt,
+    .arcade[data-screen]:not([data-screen="play"]) .hh-callout {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+import { mountGame } from '../../base/arcade-kit.js';
+
+const GRAVITY = 22.0;
+const ARENA_CENTER_Z = 1.2;
+const ARENA_RADIUS = 5.4;
+const LEDGE_X = 6.85;
+const LEDGE_HALF_W = 1.35;
+const LEDGE_Z_MIN = -2.1;
+const LEDGE_Z_MAX = 2.5;
+const LEDGE_Y = 1.35;
+const RAMP_INNER_X = 4.35;
+const RAMP_OUTER_X = 5.55;
+const RAMP_Z_MIN = -2.1;
+const RAMP_Z_MAX = 2.5;
+const BELL_X = 3.35;
+const BELL_Y = 5.05;
+const BELL_Z = -4.55;
+const BELL_HIT_RADIUS = 1.2;
+
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const mix = (a, b, t) => a + (b - a) * t;
+const smoothstep = t => {
+  const c = clamp(t, 0, 1);
+  return c * c * (3 - 2 * c);
+};
+
+// Six stages: 1 short playable tutorial + 5 escalating forge-golem rematches
+const LEVELS = [
+  {
+    name: 'First Forge Hitch',
+    hint: 'Move into the glowing lane with Arrows · Hold SPACE near the hammer head, release in GOLD to ring the Shoulder Bell!',
+    hitsNeeded: 1,
+    shields: 3,
+    sweetStart: 0.42,
+    sweetEnd: 0.68,
+    catchRadius: 1.65,
+    windupTime: 1.05,
+    recoverTime: 0.65,
+    vents: 0,
+    tutorial: true,
+    pattern: [
+      { dir: 1, laneZ: 1.7, angleTilt: 0, speed: 0.72 },
+    ],
+  },
+  {
+    name: 'Twin Bells',
+    hint: 'Two swing directions! Watch the chevrons—catch Left→Right for the Right Bell and Right→Left for the Left Bell.',
+    hitsNeeded: 2,
+    shields: 3,
+    sweetStart: 0.45,
+    sweetEnd: 0.65,
+    catchRadius: 1.5,
+    windupTime: 0.88,
+    recoverTime: 0.6,
+    vents: 0,
+    dualBells: true,
+    pattern: [
+      { dir: 1, laneZ: 1.7, angleTilt: 0, speed: 0.85 },
+      { dir: -1, laneZ: 1.7, angleTilt: 0, speed: 0.85 },
+    ],
+  },
+  {
+    name: 'Angled Follow-Ups',
+    hint: 'Angled sweeps tilt across the arena floor—reposition with Arrows into each diagonal lane!',
+    hitsNeeded: 3,
+    shields: 3,
+    sweetStart: 0.46,
+    sweetEnd: 0.64,
+    catchRadius: 1.45,
+    windupTime: 0.8,
+    recoverTime: 0.55,
+    vents: 0,
+    dualBells: true,
+    pattern: [
+      { dir: 1, laneZ: 1.6, angleTilt: 0, speed: 0.9 },
+      { dir: -1, laneZ: 1.2, angleTilt: 0.34, speed: 0.95 },
+      { dir: 1, laneZ: 2.1, angleTilt: -0.34, speed: 0.95 },
+    ],
+  },
+  {
+    name: 'Heated Anvil',
+    hint: 'Deep and shallow lanes alternate around erupting slag vents. Bail early onto a Safe Ledge if caught off-beat!',
+    hitsNeeded: 3,
+    shields: 3,
+    sweetStart: 0.47,
+    sweetEnd: 0.63,
+    catchRadius: 1.42,
+    windupTime: 0.76,
+    recoverTime: 0.52,
+    vents: 1,
+    dualBells: true,
+    pattern: [
+      { dir: -1, laneZ: 2.75, angleTilt: -0.25, speed: 0.96 },
+      { dir: 1, laneZ: 0.55, angleTilt: 0.36, speed: 1.0 },
+      { dir: -1, laneZ: 1.65, angleTilt: 0.38, speed: 1.02 },
+    ],
+  },
+  {
+    name: 'Cross-Swing Feint',
+    hint: 'Rapid backhand follow-ups chain with shorter pauses—read the floor chevrons early!',
+    hitsNeeded: 4,
+    shields: 3,
+    sweetStart: 0.48,
+    sweetEnd: 0.63,
+    catchRadius: 1.38,
+    windupTime: 0.68,
+    recoverTime: 0.44,
+    vents: 2,
+    dualBells: true,
+    pattern: [
+      { dir: 1, laneZ: 2.4, angleTilt: 0.38, speed: 1.04 },
+      { dir: -1, laneZ: 0.9, angleTilt: -0.4, speed: 1.08 },
+      { dir: 1, laneZ: 0.75, angleTilt: -0.32, speed: 1.05 },
+      { dir: -1, laneZ: 2.5, angleTilt: 0.35, speed: 1.1 },
+    ],
+  },
+  {
+    name: 'Crucible Champion',
+    hint: 'Final duel! Ring both Shoulder Bells five times across fast diagonal sweeps and molten vents.',
+    hitsNeeded: 5,
+    shields: 3,
+    sweetStart: 0.48,
+    sweetEnd: 0.62,
+    catchRadius: 1.36,
+    windupTime: 0.62,
+    recoverTime: 0.38,
+    vents: 2,
+    dualBells: true,
+    pattern: [
+      { dir: 1, laneZ: 1.5, angleTilt: 0.44, speed: 1.12 },
+      { dir: -1, laneZ: 2.6, angleTilt: -0.42, speed: 1.14 },
+      { dir: 1, laneZ: 0.55, angleTilt: -0.44, speed: 1.14 },
+      { dir: -1, laneZ: 1.3, angleTilt: 0.45, speed: 1.16 },
+      { dir: 1, laneZ: 2.4, angleTilt: 0.3, speed: 1.18 },
+    ],
+  },
+];
+
+// Procedural textures
+function makeAnvilFloorTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#252930';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Hammered radial stone/iron plates
+  const grad = ctx.createRadialGradient(256, 256, 30, 256, 256, 256);
+  grad.addColorStop(0, '#363b45');
+  grad.addColorStop(0.7, '#272b33');
+  grad.addColorStop(0.94, '#1b1d23');
+  grad.addColorStop(1, '#ff6d24');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Grid & forge rings
+  ctx.strokeStyle = 'rgba(255, 162, 76, 0.16)';
+  ctx.lineWidth = 3;
+  for (const r of [72, 144, 210, 240]) {
+    ctx.beginPath();
+    ctx.arc(256, 256, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(15, 17, 22, 0.55)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 12; i++) {
+    const a = (i * Math.PI) / 6;
+    ctx.beginPath();
+    ctx.moveTo(256 + Math.cos(a) * 68, 256 + Math.sin(a) * 68);
+    ctx.lineTo(256 + Math.cos(a) * 246, 256 + Math.sin(a) * 246);
+    ctx.stroke();
+  }
+
+  // Subtle hammered flecks
+  for (let i = 0; i < 600; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.12)';
+    ctx.fillRect(x, y, 3, 3);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeMagmaTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#4a1104';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Tile seamlessly by wrapping glow blobs across 3x3 periodic offsets
+  for (let i = 0; i < 65; i++) {
+    const x = Math.random() * 256;
+    const y = Math.random() * 256;
+    const r = 18 + Math.random() * 34;
+    for (const ox of [-256, 0, 256]) {
+      for (const oy of [-256, 0, 256]) {
+        const px = x + ox;
+        const py = y + oy;
+        if (px + r < 0 || px - r > 256 || py + r < 0 || py - r > 256) continue;
+        const g = ctx.createRadialGradient(px, py, 2, px, py, r);
+        g.addColorStop(0, 'rgba(255, 200, 72, 0.78)');
+        g.addColorStop(0.5, 'rgba(255, 84, 18, 0.48)');
+        g.addColorStop(1, 'rgba(74, 17, 4, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(6, 6);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeSafeLedgeTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#244547';
+  ctx.fillRect(0, 0, 256, 256);
+
+  ctx.strokeStyle = '#6ef2e0';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(10, 10, 236, 236);
+
+  ctx.fillStyle = 'rgba(110, 242, 224, 0.16)';
+  for (let y = 24; y < 236; y += 36) {
+    ctx.fillRect(22, y, 212, 14);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeTelegraphChevronTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, 256, 64);
+
+  ctx.fillStyle = 'rgba(255, 148, 42, 0.24)';
+  ctx.fillRect(0, 8, 256, 48);
+
+  ctx.strokeStyle = '#ffd56b';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (let x = 22; x < 256; x += 48) {
+    ctx.beginPath();
+    ctx.moveTo(x - 10, 18);
+    ctx.lineTo(x + 8, 32);
+    ctx.lineTo(x - 10, 46);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(3, 1);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Procedural Forge Web Audio
+class ForgeAudio {
+  constructor(settings) {
+    this.settings = settings;
+    this.ctx = null;
+  }
+
+  unlock() {
+    if (this.settings.muted) return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    this.ctx ??= new AudioCtx();
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+  }
+
+  ready() {
+    this.unlock();
+    return !this.settings.muted && this.ctx && this.ctx.state === 'running';
+  }
+
+  windup() {
+    if (!this.ready()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(64, now);
+    osc.frequency.exponentialRampToValueAtTime(118, now + 0.42);
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(240, now);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.08, now + 0.14);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+    osc.connect(filter).connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.46);
+  }
+
+  sweepWhoosh() {
+    if (!this.ready()) return;
+    const now = this.ctx.currentTime;
+    const len = Math.floor(this.ctx.sampleRate * 0.45);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.sin((i / len) * Math.PI);
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(220, now);
+    filter.frequency.exponentialRampToValueAtTime(720, now + 0.25);
+    filter.Q.value = 1.8;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    src.connect(filter).connect(gain).connect(this.ctx.destination);
+    src.start(now);
+  }
+
+  hitch() {
+    if (!this.ready()) return;
+    const now = this.ctx.currentTime;
+    for (const [freq, end, dur, vol] of [[310, 620, 0.08, 0.14], [920, 1280, 0.11, 0.09]]) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(end, now + dur);
+      gain.gain.setValueAtTime(vol, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur);
+    }
+  }
+
+  launch(quality) {
+    if (!this.ready()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    const base = quality === 'gold' ? 320 : quality === 'early' ? 250 : 190;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 2.1, now + 0.18);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.21);
+  }
+
+  bellGong(finalHit = false) {
+    if (!this.ready()) return;
+    const now = this.ctx.currentTime;
+    const partials = finalHit
+      ? [196, 392, 466, 704, 1046, 1396]
+      : [220, 440, 528, 792, 1188];
+    partials.forEach((freq, idx) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = idx % 2 === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      const dur = finalHit ? 1.35 : 0.95;
+      const amp = 0.12 / (1 + idx * 0.65);
+      gain.gain.setValueAtTime(amp, now);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    });
+  }
+
+  safeLand() {
+    if (!this.ready()) return;
+    const now = this.ctx.currentTime;
+    [392, 523].forEach((freq, idx) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.05);
+      gain.gain.setValueAtTime(0.07, now + idx * 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.05 + 0.16);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(now + idx * 0.05);
+      osc.stop(now + idx * 0.05 + 0.18);
+    });
+  }
+
+  slamDamage() {
+    if (!this.ready()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.28);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.32);
+  }
+}
+
+// Continuous 3D hammer sweep path in world space for normalized s in [0, 1]
+function hammerSweepPos(s, sweep, out = new THREE.Vector3()) {
+  const t = clamp(s, 0, 1);
+  // Sweeps from -5.2 across 0 (at s≈0.42) to +5.5
+  const lx = -5.2 + 10.7 * (1.28 * t - 0.28 * t * t);
+  // Stays low and catchable across s in [0.16..0.58], then whips high before slamming at s=1
+  let ly;
+  if (t < 0.16) {
+    ly = mix(1.65, 0.90, smoothstep(t / 0.16));
+  } else if (t < 0.56) {
+    ly = 0.90 + Math.pow((t - 0.16) / 0.40, 2) * 0.45;
+  } else if (t < 0.84) {
+    ly = mix(1.35, 2.75, smoothstep((t - 0.56) / 0.28));
+  } else {
+    ly = mix(2.75, 1.25, smoothstep((t - 0.84) / 0.16));
+  }
+
+  // Curves slightly forward through the mid-arena floor, then sweeps back toward the golem flank
+  let lzLocal;
+  if (t < 0.44) {
+    lzLocal = mix(0.25, 0.55, Math.sin((t / 0.44) * Math.PI * 0.5));
+  } else {
+    lzLocal = mix(0.55, -3.5, smoothstep((t - 0.44) / 0.56));
+  }
+
+  const cosA = Math.cos(sweep.angleTilt);
+  const sinA = Math.sin(sweep.angleTilt);
+  const wx = lx * cosA - lzLocal * sinA;
+  const wz = lx * sinA + lzLocal * cosA;
+  out.set(sweep.dir * wx, ly, sweep.laneZ + wz);
+  return out;
+}
+
+// Compute ballistic velocity from release progress s & release point p0
+function computeLaunchVelocity(s, sweep, level, p0, out = new THREE.Vector3()) {
+  const dir = sweep.dir;
+  const bellTarget = new THREE.Vector3(dir * BELL_X, BELL_Y, BELL_Z);
+  const ledgeTarget = new THREE.Vector3(dir * LEDGE_X, LEDGE_Y + 0.12, 0.2);
+
+  // Safe ledge ballistic velocity (early)
+  const tLedge = 0.60;
+  const vLedge = new THREE.Vector3(
+    (ledgeTarget.x - p0.x) / tLedge,
+    (ledgeTarget.y - p0.y + 0.5 * GRAVITY * tLedge * tLedge) / tLedge,
+    (ledgeTarget.z - p0.z) / tLedge
+  );
+
+  // On-time bell ballistic velocity
+  const tBell = 0.64;
+  const vBell = new THREE.Vector3(
+    (bellTarget.x - p0.x) / tBell,
+    (bellTarget.y - p0.y + 0.5 * GRAVITY * tBell * tBell) / tBell,
+    (bellTarget.z - p0.z) / tBell
+  );
+
+  // Late overshoot velocity (soars high & wide outside shoulder into rear molten slag)
+  const lateTarget = new THREE.Vector3(dir * 6.3, -0.4, -7.8);
+  const tLate = 0.92;
+  const vLate = new THREE.Vector3(
+    (lateTarget.x - p0.x) / tLate,
+    (lateTarget.y - p0.y + 0.5 * GRAVITY * tLate * tLate) / tLate,
+    (lateTarget.z - p0.z) / tLate
+  );
+  // Boost upward whip slightly on late release so it visibly sails past the shoulder
+  vLate.y += 2.6;
+
+  const { sweetStart, sweetEnd } = level;
+  if (s < sweetStart) {
+    // Early zone: [0.12 .. sweetStart * 0.78] lands solidly on Safe Ledge, then rotates toward bell
+    const earlySolidEnd = mix(0.16, sweetStart, 0.72);
+    if (s <= earlySolidEnd) {
+      const sub = clamp((s - 0.12) / Math.max(0.05, earlySolidEnd - 0.12), 0, 1);
+      out.copy(vLedge);
+      out.x += dir * mix(-0.7, 0.65, sub);
+      out.z += mix(0.5, -0.4, sub);
+      return out;
+    }
+    const blend = smoothstep((s - earlySolidEnd) / Math.max(0.01, sweetStart - earlySolidEnd));
+    out.lerpVectors(vLedge, vBell, blend);
+    return out;
+  }
+
+  if (s <= sweetEnd) {
+    // Inside sweet spot: crisp direct launch into the Shoulder Bell with tiny rim variation
+    const mid = (sweetStart + sweetEnd) * 0.5;
+    const offset = (s - mid) / Math.max(0.01, (sweetEnd - sweetStart) * 0.5);
+    out.copy(vBell);
+    out.x += dir * offset * 0.45;
+    out.y += offset * 0.35;
+    return out;
+  }
+
+  // Late zone: curves out & high past the shoulder into the rear magma pit
+  const lateBlend = smoothstep((s - sweetEnd) / 0.11);
+  out.lerpVectors(vBell, vLate, lateBlend);
+  return out;
+}
+
+// Classify launch outcome for color coding & UI
+function classifyTiming(s, level) {
+  if (s < level.sweetStart) return 'early';
+  if (s <= level.sweetEnd) return 'gold';
+  return 'late';
+}
+
+// Continuous floor / ramp / safe-ledge height function; returns null if over magma pit
+function surfaceHeightAt(x, z) {
+  const ax = Math.abs(x);
+  // Safe Ledges on left and right flanks
+  if (ax >= LEDGE_X - LEDGE_HALF_W && ax <= LEDGE_X + LEDGE_HALF_W && z >= LEDGE_Z_MIN && z <= LEDGE_Z_MAX) {
+    return LEDGE_Y;
+  }
+  // Sloped iron return ramp connecting each Safe Ledge down to the arena floor
+  if (ax >= RAMP_INNER_X && ax <= RAMP_OUTER_X && z >= RAMP_Z_MIN && z <= RAMP_Z_MAX) {
+    const t = clamp((ax - RAMP_INNER_X) / (RAMP_OUTER_X - RAMP_INNER_X), 0, 1);
+    return t * LEDGE_Y;
+  }
+  // Main circular anvil arena floor
+  const r = Math.hypot(x, z - ARENA_CENTER_Z);
+  if (r <= ARENA_RADIUS) {
+    return 0;
+  }
+  return null;
+}
+
+mountGame({
+  id: 'hammer-hitch',
+  title: 'Hammer Hitch',
+  tagline: 'Catch the Forge-Golem’s sweeping hammer head and release mid-swing to rocket into its Shoulder Bell.',
+  controls: 'Arrows move · Hold Space near hammer sweep to catch, release to launch · R restarts · Esc pauses',
+  accent: '#ffab42',
+  mode: '3d',
+  levels: LEVELS.map(({ name, hint }) => ({ name, hint })),
+  setup({ canvas, stage, input, win, lose, hint, sfx, settings }) {
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#140c09');
+    scene.fog = new THREE.Fog('#180d09', 22, 46);
+
+    const camera = new THREE.PerspectiveCamera(46, 960 / 540, 0.2, 80);
+    const camBasePos = new THREE.Vector3(0, 9.8, 13.8);
+    const camLookAt = new THREE.Vector3(0, 1.85, -0.8);
+    camera.position.copy(camBasePos);
+    camera.lookAt(camLookAt);
+
+    // Forge lighting: warm crucible key + cool steel rim + glowing magma under-glow
+    const hemi = new THREE.HemisphereLight('#728ea8', '#ff6420', 0.85);
+    scene.add(hemi);
+
+    const keyLight = new THREE.DirectionalLight('#ffdcb0', 1.65);
+    keyLight.position.set(7, 15, 9);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.near = 2;
+    keyLight.shadow.camera.far = 40;
+    keyLight.shadow.camera.left = -12;
+    keyLight.shadow.camera.right = 12;
+    keyLight.shadow.camera.top = 12;
+    keyLight.shadow.camera.bottom = -12;
+    keyLight.shadow.bias = -0.0008;
+    scene.add(keyLight);
+
+    const forgeGlow = new THREE.PointLight('#ff5e18', 2.8, 22, 1.5);
+    forgeGlow.position.set(0, 2.6, -4.6);
+    scene.add(forgeGlow);
+
+    // Cool steel rim light behind the Golem so its silhouette pops sharply
+    const rimBackLight = new THREE.DirectionalLight('#9cc2e6', 1.15);
+    rimBackLight.position.set(-5, 9, -11);
+    scene.add(rimBackLight);
+
+    const audio = new ForgeAudio(settings);
+
+    // Extra HUD overlay elements
+    const hudStats = document.createElement('div');
+    hudStats.className = 'hh-hud-stats';
+    stage.append(hudStats);
+
+    const worldPrompt = document.createElement('div');
+    worldPrompt.className = 'hh-world-prompt';
+    worldPrompt.hidden = true;
+    stage.append(worldPrompt);
+
+    const callout = document.createElement('div');
+    callout.className = 'hh-callout';
+    stage.append(callout);
+
+    // Textures
+    const anvilTex = makeAnvilFloorTexture();
+    const magmaTex = makeMagmaTexture();
+    const safeLedgeTex = makeSafeLedgeTexture();
+    const chevronTex = makeTelegraphChevronTexture();
+
+    // --- Static Forge Environment ---
+    // Molten magma sea
+    const magmaMat = new THREE.MeshBasicMaterial({ map: magmaTex });
+    const magmaPlane = new THREE.Mesh(new THREE.PlaneGeometry(56, 56), magmaMat);
+    magmaPlane.rotation.x = -Math.PI / 2;
+    magmaPlane.position.y = -1.65;
+    scene.add(magmaPlane);
+
+    // Raised octagonal/circular anvil arena floor
+    const arenaMat = new THREE.MeshStandardMaterial({
+      map: anvilTex,
+      roughness: 0.52,
+      metalness: 0.35,
+    });
+    const arenaFloor = new THREE.Mesh(new THREE.CylinderGeometry(ARENA_RADIUS, ARENA_RADIUS + 0.45, 1.8, 36), arenaMat);
+    arenaFloor.position.set(0, -0.9, ARENA_CENTER_Z);
+    arenaFloor.receiveShadow = true;
+    scene.add(arenaFloor);
+
+    // Glowing forged rim ring around arena
+    const rimRing = new THREE.Mesh(
+      new THREE.TorusGeometry(ARENA_RADIUS + 0.04, 0.11, 10, 48),
+      new THREE.MeshStandardMaterial({
+        color: '#4b372b',
+        emissive: '#ff5210',
+        emissiveIntensity: 0.45,
+        roughness: 0.4,
+        metalness: 0.6,
+      })
+    );
+    rimRing.rotation.x = Math.PI / 2;
+    rimRing.position.set(0, -0.02, ARENA_CENTER_Z);
+    scene.add(rimRing);
+
+    // Safe Ledges + return ramps on both flanks
+    const safeMat = new THREE.MeshStandardMaterial({
+      map: safeLedgeTex,
+      roughness: 0.42,
+      metalness: 0.25,
+    });
+    const safeTrimMat = new THREE.MeshStandardMaterial({
+      color: '#4ecdc4',
+      emissive: '#22a89f',
+      emissiveIntensity: 0.55,
+      roughness: 0.3,
+    });
+    const rampMat = new THREE.MeshStandardMaterial({ color: '#395559', roughness: 0.45, metalness: 0.45 });
+
+    for (const side of [-1, 1]) {
+      const ledgeDepth = LEDGE_Z_MAX - LEDGE_Z_MIN;
+      const ledgeCenterZ = (LEDGE_Z_MIN + LEDGE_Z_MAX) * 0.5;
+      const ledgeMesh = new THREE.Mesh(new THREE.BoxGeometry(LEDGE_HALF_W * 2, 0.45, ledgeDepth), safeMat);
+      ledgeMesh.position.set(side * LEDGE_X, LEDGE_Y - 0.225, ledgeCenterZ);
+      ledgeMesh.receiveShadow = true;
+      ledgeMesh.castShadow = true;
+      scene.add(ledgeMesh);
+
+      // Pillar under safe ledge
+      const pillar = new THREE.Mesh(
+        new THREE.BoxGeometry(1.4, 3.0, 2.2),
+        new THREE.MeshStandardMaterial({ color: '#21262c', roughness: 0.7, metalness: 0.3 })
+      );
+      pillar.position.set(side * LEDGE_X, LEDGE_Y - 1.9, ledgeCenterZ);
+      scene.add(pillar);
+
+      // Glowing cyan safety trim on inner and front edge
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, ledgeDepth + 0.1), safeTrimMat);
+      trim.position.set(side * (LEDGE_X - LEDGE_HALF_W), LEDGE_Y + 0.03, ledgeCenterZ);
+      scene.add(trim);
+
+      // Return ramp bridging Safe Ledge down onto main arena floor
+      const rampW = RAMP_OUTER_X - RAMP_INNER_X;
+      const rampLen = Math.hypot(rampW, LEDGE_Y);
+      const rampGeo = new THREE.BoxGeometry(rampLen + 0.15, 0.22, RAMP_Z_MAX - RAMP_Z_MIN);
+      const ramp = new THREE.Mesh(rampGeo, rampMat);
+      ramp.position.set(side * ((RAMP_INNER_X + RAMP_OUTER_X) * 0.5), LEDGE_Y * 0.5 - 0.08, (RAMP_Z_MIN + RAMP_Z_MAX) * 0.5);
+      ramp.rotation.z = side * Math.atan2(LEDGE_Y, rampW);
+      ramp.receiveShadow = true;
+      ramp.castShadow = true;
+      scene.add(ramp);
+    }
+
+    // Background forge columns & furnace wall for depth
+    const colMat = new THREE.MeshStandardMaterial({ color: '#1b1d24', roughness: 0.75, metalness: 0.25 });
+    for (const [cx, cz] of [[-9.5, -8.5], [9.5, -8.5], [-11.5, -1.5], [11.5, -1.5]]) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(1.6, 13, 1.6), colMat);
+      col.position.set(cx, 4.5, cz);
+      scene.add(col);
+    }
+
+    // --- Forge-Golem ---
+    const golemGroup = new THREE.Group();
+    golemGroup.position.set(0, 0, -5.8);
+    scene.add(golemGroup);
+
+    const golemIronMat = new THREE.MeshStandardMaterial({ color: '#4c5364', roughness: 0.44, metalness: 0.58 });
+    const golemDarkMat = new THREE.MeshStandardMaterial({ color: '#2b2e3a', roughness: 0.6, metalness: 0.4 });
+    const furnaceCoreMat = new THREE.MeshStandardMaterial({
+      color: '#ff962e',
+      emissive: '#ff5200',
+      emissiveIntensity: 1.8,
+      roughness: 0.2,
+    });
+
+    // Pedestal & legs
+    const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.6, 1.8, 12), golemDarkMat);
+    pedestal.position.y = -0.8;
+    pedestal.receiveShadow = true;
+    golemGroup.add(pedestal);
+
+    for (const side of [-1, 1]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.2, 1.35), golemIronMat);
+      leg.position.set(side * 1.15, 1.0, 0.1);
+      leg.castShadow = true;
+      golemGroup.add(leg);
+    }
+
+    // Articulated torso + glowing furnace chest
+    const golemTorso = new THREE.Group();
+    golemTorso.position.set(0, 2.2, 0);
+    golemGroup.add(golemTorso);
+
+    const chestBlock = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.8, 2.1), golemIronMat);
+    chestBlock.position.y = 1.4;
+    chestBlock.castShadow = true;
+    chestBlock.receiveShadow = true;
+    golemTorso.add(chestBlock);
+
+    const furnaceCore = new THREE.Mesh(new THREE.BoxGeometry(1.75, 1.4, 0.35), furnaceCoreMat);
+    furnaceCore.position.set(0, 1.4, 0.96);
+    golemTorso.add(furnaceCore);
+
+    // Furnace grate bars
+    for (let bx = -0.6; bx <= 0.61; bx += 0.4) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.5, 0.14), golemDarkMat);
+      bar.position.set(bx, 1.4, 1.15);
+      golemTorso.add(bar);
+    }
+
+    // Horned forge helm
+    const golemHead = new THREE.Group();
+    golemHead.position.set(0, 3.35, 0.25);
+    golemTorso.add(golemHead);
+    const helm = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.25, 1.45), golemIronMat);
+    helm.castShadow = true;
+    golemHead.add(helm);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.24, 0.15), furnaceCoreMat);
+    visor.position.set(0, 0.08, 0.72);
+    golemHead.add(visor);
+    for (const side of [-1, 1]) {
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.95, 6), golemDarkMat);
+      horn.position.set(side * 0.72, 0.75, 0);
+      horn.rotation.z = -side * 0.35;
+      golemHead.add(horn);
+    }
+
+    // Shoulder Yokes & Shoulder Bells (Left = -1, Right = +1)
+    const bells = {};
+    const bellBronzeMatBase = new THREE.MeshStandardMaterial({
+      color: '#e5a93c',
+      emissive: '#6e3b00',
+      emissiveIntensity: 0.35,
+      roughness: 0.28,
+      metalness: 0.78,
+    });
+    for (const side of [-1, 1]) {
+      const pauldron = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.9, 1.75), golemIronMat);
+      pauldron.position.set(side * 2.55, 2.45, 0.15);
+      pauldron.rotation.z = -side * 0.18;
+      pauldron.castShadow = true;
+      golemTorso.add(pauldron);
+
+      // Yoke beam holding the Shoulder Bell out over the shoulder
+      const yoke = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.24, 0.42), golemDarkMat);
+      yoke.position.set(side * 3.15, 3.45, 1.25);
+      golemTorso.add(yoke);
+
+      // Pivot at yoke so bell physically swings when hit
+      const bellPivot = new THREE.Group();
+      bellPivot.position.set(side * BELL_X, BELL_Y + 0.55, BELL_Z);
+      scene.add(bellPivot);
+
+      const bellMat = bellBronzeMatBase.clone();
+      const bellBody = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.76, 1.05, 18, 1, true), bellMat);
+      bellBody.position.y = -0.55;
+      bellBody.castShadow = true;
+      bellPivot.add(bellBody);
+
+      const bellCrown = new THREE.Mesh(new THREE.SphereGeometry(0.43, 14, 10), bellMat);
+      bellCrown.position.y = -0.05;
+      bellPivot.add(bellCrown);
+
+      const clapper = new THREE.Mesh(
+        new THREE.SphereGeometry(0.18, 10, 10),
+        new THREE.MeshStandardMaterial({ color: '#ffdf78', emissive: '#ff9620', emissiveIntensity: 0.8 })
+      );
+      clapper.position.y = -1.05;
+      bellPivot.add(clapper);
+
+      // Target beacon halo around active bell
+      const haloMat = new THREE.MeshBasicMaterial({
+        color: '#ffe066',
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+      });
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(1.02, 0.08, 8, 32), haloMat);
+      halo.position.y = -0.55;
+      bellPivot.add(halo);
+
+      bells[side] = {
+        side,
+        pivot: bellPivot,
+        mat: bellMat,
+        halo,
+        haloMat,
+        swingAngle: 0,
+        swingVel: 0,
+        hitCount: 0,
+        flash: 0,
+      };
+    }
+
+    // Giant Forge Hammer (arm shaft + glowing iron head)
+    const hammerGroup = new THREE.Group();
+    scene.add(hammerGroup);
+
+    const hammerHeadMat = new THREE.MeshStandardMaterial({
+      color: '#4c5260',
+      emissive: '#ff4800',
+      emissiveIntensity: 0.25,
+      roughness: 0.38,
+      metalness: 0.72,
+    });
+    const hammerHead = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.96, 1.55), hammerHeadMat);
+    hammerHead.castShadow = true;
+    hammerGroup.add(hammerHead);
+
+    // Glowing catch-band around hammer head
+    const catchBandMat = new THREE.MeshBasicMaterial({ color: '#ffb84d', transparent: true, opacity: 0.8 });
+    const catchBand = new THREE.Mesh(new THREE.TorusGeometry(0.84, 0.065, 8, 24), catchBandMat);
+    catchBand.rotation.y = Math.PI / 2;
+    hammerGroup.add(catchBand);
+
+    // Connecting iron shaft extending back toward the Golem's shoulder/hand
+    const hammerShaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.2, 1, 10),
+      new THREE.MeshStandardMaterial({ color: '#262932', roughness: 0.55, metalness: 0.7 })
+    );
+    scene.add(hammerShaft);
+
+    // Rear anvil blocks where an un-released hold slams
+    const anvilMat = new THREE.MeshStandardMaterial({ color: '#22252e', roughness: 0.5, metalness: 0.65 });
+    for (const side of [-1, 1]) {
+      const anvil = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.1, 1.5), anvilMat);
+      anvil.position.set(side * 5.2, 0.45, -2.5);
+      anvil.castShadow = true;
+      anvil.receiveShadow = true;
+      scene.add(anvil);
+    }
+
+    // --- Telegraph Ribbon & Dynamic Launch Preview ---
+    let telegraphMesh = null;
+    const telegraphMat = new THREE.MeshBasicMaterial({
+      map: chevronTex,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    function buildTelegraphRibbon(sweep) {
+      if (telegraphMesh) {
+        scene.remove(telegraphMesh);
+        telegraphMesh.geometry.dispose();
+        telegraphMesh = null;
+      }
+      const steps = 26;
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+      const p = new THREE.Vector3();
+      const next = new THREE.Vector3();
+      const halfWidth = 0.72;
+
+      for (let i = 0; i <= steps; i++) {
+        const s = mix(0.14, 0.68, i / steps);
+        hammerSweepPos(s, sweep, p);
+        hammerSweepPos(Math.min(1, s + 0.02), sweep, next);
+        const dx = next.x - p.x;
+        const dz = next.z - p.z;
+        const len = Math.max(0.001, Math.hypot(dx, dz));
+        const nx = -dz / len;
+        const nz = dx / len;
+        positions.push(p.x - nx * halfWidth, 0.04, p.z - nz * halfWidth);
+        positions.push(p.x + nx * halfWidth, 0.04, p.z + nz * halfWidth);
+        const u = i / steps;
+        uvs.push(u, 0, u, 1);
+        if (i < steps) {
+          const b = i * 2;
+          indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      telegraphMesh = new THREE.Mesh(geo, telegraphMat);
+      scene.add(telegraphMesh);
+    }
+
+    // Live 3D Trajectory Preview (dots + landing reticle)
+    const ARC_POINTS = 28;
+    const arcDots = [];
+    const arcDotGeo = new THREE.SphereGeometry(0.1, 8, 8);
+    const arcGroup = new THREE.Group();
+    scene.add(arcGroup);
+    for (let i = 0; i < ARC_POINTS; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: '#ffe066', transparent: true, opacity: 0.9 });
+      const dot = new THREE.Mesh(arcDotGeo, mat);
+      arcGroup.add(dot);
+      arcDots.push(dot);
+    }
+    const arcTargetRingMat = new THREE.MeshBasicMaterial({ color: '#ffe066', transparent: true, opacity: 0.9, side: THREE.DoubleSide });
+    const arcTargetRing = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.56, 24), arcTargetRingMat);
+    arcTargetRing.rotation.x = -Math.PI / 2;
+    arcGroup.add(arcTargetRing);
+    arcGroup.visible = false;
+
+    // --- Player (Forgeling) ---
+    const playerGroup = new THREE.Group();
+    scene.add(playerGroup);
+
+    const playerBodyMat = new THREE.MeshStandardMaterial({ color: '#273447', roughness: 0.45, metalness: 0.35 });
+    const playerVisorMat = new THREE.MeshStandardMaterial({
+      color: '#7df7ff',
+      emissive: '#38e8ff',
+      emissiveIntensity: 1.4,
+      roughness: 0.2,
+    });
+    const playerCapeMat = new THREE.MeshStandardMaterial({
+      color: '#2dc7b8',
+      emissive: '#0e6660',
+      emissiveIntensity: 0.35,
+      roughness: 0.55,
+    });
+
+    const torsoMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.72, 12), playerBodyMat);
+    torsoMesh.position.y = 0.55;
+    torsoMesh.castShadow = true;
+    playerGroup.add(torsoMesh);
+
+    const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 12), playerBodyMat);
+    headMesh.position.y = 1.06;
+    headMesh.castShadow = true;
+    playerGroup.add(headMesh);
+
+    const visorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.14, 0.2), playerVisorMat);
+    visorMesh.position.set(0, 1.08, -0.2);
+    playerGroup.add(visorMesh);
+
+    const capeMesh = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.7, 10), playerCapeMat);
+    capeMesh.position.set(0, 0.65, 0.22);
+    capeMesh.rotation.x = 0.28;
+    playerGroup.add(capeMesh);
+
+    // Hitch hook aura ring around player when holding Space
+    const braceRingMat = new THREE.MeshBasicMaterial({
+      color: '#6ef2e0',
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+    });
+    const braceRing = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.78, 28), braceRingMat);
+    braceRing.rotation.x = -Math.PI / 2;
+    braceRing.position.y = 0.05;
+    playerGroup.add(braceRing);
+
+    // Ground projection shadow/reticle directly below player at all times
+    const playerShadowMat = new THREE.MeshBasicMaterial({
+      color: '#090b0f',
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    });
+    const playerShadow = new THREE.Mesh(new THREE.CircleGeometry(0.52, 24), playerShadowMat);
+    playerShadow.rotation.x = -Math.PI / 2;
+    scene.add(playerShadow);
+
+    const playerGroundRingMat = new THREE.MeshBasicMaterial({
+      color: '#6ef2e0',
+      transparent: true,
+      opacity: 0.75,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const playerGroundRing = new THREE.Mesh(new THREE.RingGeometry(0.48, 0.62, 24), playerGroundRingMat);
+    playerGroundRing.rotation.x = -Math.PI / 2;
+    scene.add(playerGroundRing);
+
+    // Molten vents & particles
+    const ventsGroup = new THREE.Group();
+    scene.add(ventsGroup);
+    const particles = [];
+    const particleGeo = new THREE.SphereGeometry(0.09, 7, 7);
+    const shockwaves = [];
+    const shockGeo = new THREE.RingGeometry(0.3, 0.52, 28);
+
+    function spawnParticles(x, y, z, color, count = 12, speed = 4.6) {
+      if (settings.reducedMotion) count = Math.min(count, 4);
+      for (let i = 0; i < count; i++) {
+        const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 });
+        const mesh = new THREE.Mesh(particleGeo, mat);
+        mesh.position.set(x, y, z);
+        scene.add(mesh);
+        const a = Math.random() * Math.PI * 2;
+        const spd = speed * (0.4 + Math.random() * 0.8);
+        particles.push({
+          mesh,
+          vx: Math.cos(a) * spd,
+          vy: 1.5 + Math.random() * 4.5,
+          vz: Math.sin(a) * spd,
+          life: 0.4 + Math.random() * 0.3,
+          maxLife: 0.7,
+        });
+      }
+    }
+
+    function spawnShockwave(x, y, z, color, faceCamera = false) {
+      if (settings.reducedMotion) return;
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(shockGeo, mat);
+      mesh.position.set(x, y, z);
+      if (!faceCamera) mesh.rotation.x = -Math.PI / 2;
+      scene.add(mesh);
+      shockwaves.push({ mesh, life: 0.42, maxLife: 0.42 });
+    }
+
+    function clearEffects() {
+      while (particles.length) {
+        const p = particles.pop();
+        scene.remove(p.mesh);
+        p.mesh.material.dispose();
+      }
+      while (shockwaves.length) {
+        const s = shockwaves.pop();
+        scene.remove(s.mesh);
+        s.mesh.material.dispose();
+      }
+      while (ventsGroup.children.length) {
+        const c = ventsGroup.children.pop();
+        ventsGroup.remove(c);
+        c.geometry?.dispose();
+        c.material?.dispose();
+      }
+    }
+
+    // --- Game State ---
+    let state = null;
+    let calloutTimer = 0;
+
+    function showCallout(text, tone = 'amber', duration = 1.0) {
+      callout.textContent = text;
+      callout.className = 'hh-callout is-visible' + (tone ? ` is-${tone}` : '');
+      calloutTimer = duration;
+    }
+
+    function nextSweepForLevel(level, stepIdx) {
+      const base = level.pattern[stepIdx % level.pattern.length];
+      let dir = base.dir;
+      // In dual-bell stages, if only one bell hasn't been hit yet on the final blow, steer toward it
+      if (level.dualBells && state && state.hitsLeft === 1) {
+        if (bells[1].hitCount === 0 && bells[-1].hitCount > 0) dir = 1;
+        else if (bells[-1].hitCount === 0 && bells[1].hitCount > 0) dir = -1;
+      }
+      return {
+        dir,
+        laneZ: base.laneZ,
+        angleTilt: base.angleTilt,
+        speed: base.speed,
+        phase: 'windup',
+        timer: level.windupTime,
+        s: 0,
+        whooshed: false,
+      };
+    }
+
+    function setupVents(level) {
+      state.vents = [];
+      if (!level.vents) return;
+      const presets = [
+        { x: 0, z: 1.5 },
+        { x: -2.1, z: 2.3 },
+        { x: 2.1, z: 0.9 },
+      ];
+      for (let i = 0; i < level.vents; i++) {
+        const pos = presets[i % presets.length];
+        const mat = new THREE.MeshBasicMaterial({ color: '#ff5210', transparent: true, opacity: 0.45, side: THREE.DoubleSide });
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.85, 24), mat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(pos.x, 0.03, pos.z);
+        ventsGroup.add(ring);
+
+        const coreMat = new THREE.MeshBasicMaterial({ color: '#ffd060', transparent: true, opacity: 0.35 });
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.55, 2.2, 12), coreMat);
+        pillar.position.set(pos.x, 1.1, pos.z);
+        pillar.visible = false;
+        ventsGroup.add(pillar);
+
+        state.vents.push({
+          x: pos.x,
+          z: pos.z,
+          radius: 0.92,
+          timer: 1.4 + i * 1.1,
+          active: false,
+          ring,
+          mat,
+          pillar,
+          coreMat,
+        });
+      }
+    }
+
+    function updateHud() {
+      if (!state) return;
+      const level = LEVELS[state.levelIndex];
+      const hitDone = level.hitsNeeded - state.hitsLeft;
+      let timingPill = '';
+      if (state.lastTiming) {
+        const cls = state.lastTiming === 'gold'
+          ? 'is-gold'
+          : state.lastTiming === 'early'
+            ? 'is-safe'
+            : 'is-late';
+        const label = state.lastTiming === 'gold'
+          ? 'ON-TIME HIT!'
+          : state.lastTiming === 'early'
+            ? 'EARLY → SAFE LEDGE'
+            : state.lastTiming === 'held'
+              ? 'HELD TOO LONG!'
+              : 'LATE → OVERSHOT';
+        timingPill = `<div class="hh-pill ${cls}">Release: <strong>${label}</strong></div>`;
+      }
+      hudStats.innerHTML = `
+        <div class="hh-pill">Stage <strong>${state.levelIndex + 1}/${LEVELS.length}</strong></div>
+        <div class="hh-pill is-gold">Bell Rings <strong>${hitDone}/${level.hitsNeeded}</strong></div>
+        <div class="hh-pill">Shields <strong>${'◆'.repeat(state.shields)}${'◇'.repeat(Math.max(0, level.shields - state.shields))}</strong></div>
+        ${timingPill}
+      `;
+    }
+
+    function start(levelIndex) {
+      clearEffects();
+      const level = LEVELS[levelIndex];
+      for (const side of [-1, 1]) {
+        bells[side].swingAngle = 0;
+        bells[side].swingVel = 0;
+        bells[side].hitCount = 0;
+        bells[side].flash = 0;
+      }
+
+      state = {
+        levelIndex,
+        hitsLeft: level.hitsNeeded,
+        shields: level.shields,
+        sweepIdx: 0,
+        phase: 'duel', // 'duel' | 'win_beat' | 'ended'
+        winTimer: 0,
+        time: 0,
+        shake: 0,
+        hitStop: 0,
+        lastTiming: '',
+        player: {
+          mode: 'floor', // 'floor' | 'hitched' | 'launched' | 'rebound' | 'stunned'
+          pos: new THREE.Vector3(0, 0, 2.3),
+          prevPos: new THREE.Vector3(0, 0, 2.3),
+          vel: new THREE.Vector3(),
+          yaw: 0,
+          hitchTime: 0,
+          hitchedS: 0,
+          invuln: 0,
+          stunTimer: 0,
+          trailTimer: 0,
+          onLedge: false,
+        },
+        sweep: null,
+        vents: [],
+      };
+
+      state.sweep = nextSweepForLevel(level, 0);
+      buildTelegraphRibbon(state.sweep);
+      setupVents(level);
+      callout.classList.remove('is-visible');
+      calloutTimer = 0;
+      worldPrompt.hidden = true;
+      hint(level.hint);
+      syncVisuals(0);
+      updateHud();
+    }
+
+    function hurtPlayer(reason, loseMsg, timingTag = '') {
+      const level = LEVELS[state.levelIndex];
+      const p = state.player;
+      state.shields -= 1;
+      if (timingTag) state.lastTiming = timingTag;
+      audio.slamDamage();
+      sfx('hit');
+      if (!settings.reducedMotion) state.shake = 0.28;
+      spawnParticles(p.pos.x, Math.max(0.2, p.pos.y), p.pos.z, '#ff5c26', 16, 5.2);
+
+      if (state.shields <= 0) {
+        state.phase = 'ended';
+        updateHud();
+        lose(loseMsg);
+        return true;
+      }
+      showCallout(reason, 'bad', 1.25);
+      p.mode = 'floor';
+      p.pos.set(0, 0, 2.5);
+      p.vel.set(0, 0, 0);
+      p.invuln = 1.25;
+      p.onLedge = false;
+      updateHud();
+      return false;
+    }
+
+    function updateWorldPrompt() {
+      if (!state || state.phase !== 'duel') {
+        worldPrompt.hidden = true;
+        return;
+      }
+      const level = LEVELS[state.levelIndex];
+      const p = state.player;
+      const sweep = state.sweep;
+
+      let text = '';
+      let cls = '';
+      const anchor = p.pos.clone();
+      anchor.y += 1.65;
+
+      if (p.mode === 'hitched') {
+        const quality = classifyTiming(sweep.s, level);
+        if (quality === 'early') {
+          text = 'HOLD… wait for GOLD (or release for Safe Ledge)';
+          cls = 'is-safe';
+        } else if (quality === 'gold') {
+          text = 'RELEASE SPACE NOW!';
+          cls = 'is-gold';
+        } else {
+          text = 'TOO LATE — release quickly!';
+        }
+      } else if (level.tutorial && p.mode === 'floor' && !p.onLedge) {
+        const hammerPos = hammerSweepPos(sweep.s, sweep);
+        const dist = Math.hypot(p.pos.x - hammerPos.x, p.pos.z - hammerPos.z);
+        if (sweep.phase === 'windup' || dist > level.catchRadius * 1.45) {
+          text = input.down('Space')
+            ? 'Move into the glowing lane!'
+            : 'Stand in the lane & HOLD SPACE';
+        } else {
+          text = 'HOLD SPACE to catch hammer!';
+          cls = 'is-gold';
+        }
+      } else if (p.onLedge) {
+        text = 'SAFE LEDGE · Walk down the ramp';
+        cls = 'is-safe';
+      }
+
+      if (!text) {
+        worldPrompt.hidden = true;
+        return;
+      }
+      const proj = anchor.project(camera);
+      if (proj.z > 1) {
+        worldPrompt.hidden = true;
+        return;
+      }
+      const xPct = (proj.x * 0.5 + 0.5) * 100;
+      const yPct = (-proj.y * 0.5 + 0.5) * 100;
+      worldPrompt.style.left = `${clamp(xPct, 14, 86)}%`;
+      worldPrompt.style.top = `${clamp(yPct, 14, 78)}%`;
+      worldPrompt.textContent = text;
+      worldPrompt.className = 'hh-world-prompt' + (cls ? ` ${cls}` : '');
+      worldPrompt.hidden = false;
+    }
+
+    function updateTrajectoryPreview() {
+      const p = state.player;
+      if (p.mode !== 'hitched') {
+        arcGroup.visible = false;
+        return;
+      }
+      arcGroup.visible = true;
+      const level = LEVELS[state.levelIndex];
+      const sweep = state.sweep;
+      const quality = classifyTiming(sweep.s, level);
+      const color = quality === 'gold' ? '#ffe066' : quality === 'early' ? '#6ef2e0' : '#ff5b4a';
+
+      const simPos = p.pos.clone();
+      const simVel = computeLaunchVelocity(sweep.s, sweep, level, p.pos);
+      const stepDt = 0.032;
+      let hitPoint = null;
+      const targetBell = new THREE.Vector3(sweep.dir * BELL_X, BELL_Y, BELL_Z);
+
+      for (let i = 0; i < ARC_POINTS; i++) {
+        arcDots[i].position.copy(simPos);
+        arcDots[i].material.color.set(color);
+        const sScale = quality === 'gold' ? 1.15 : 0.85;
+        arcDots[i].scale.setScalar(sScale * (1 - i * 0.018));
+
+        simPos.addScaledVector(simVel, stepDt);
+        simVel.y -= GRAVITY * stepDt;
+
+        if (!hitPoint) {
+          if (simPos.distanceTo(targetBell) <= BELL_HIT_RADIUS) {
+            hitPoint = targetBell.clone();
+            hitPoint.y -= 0.45;
+          } else {
+            const surf = surfaceHeightAt(simPos.x, simPos.z);
+            if (surf !== null && simPos.y <= surf && simVel.y < 0) {
+              hitPoint = new THREE.Vector3(simPos.x, surf + 0.06, simPos.z);
+            } else if (simPos.y <= -1.2) {
+              hitPoint = new THREE.Vector3(simPos.x, -1.2, simPos.z);
+            }
+          }
+        }
+      }
+
+      if (hitPoint) {
+        arcTargetRing.visible = true;
+        arcTargetRing.position.copy(hitPoint);
+        arcTargetRingMat.color.set(color);
+        if (quality === 'gold') {
+          arcTargetRing.rotation.set(0, 0, 0);
+          arcTargetRing.scale.setScalar(1.55);
+        } else {
+          arcTargetRing.rotation.set(-Math.PI / 2, 0, 0);
+          arcTargetRing.scale.setScalar(1.0);
+        }
+      } else {
+        arcTargetRing.visible = false;
+      }
+    }
+
+    function update(dt) {
+      if (!state || state.phase === 'ended') return;
+      const level = LEVELS[state.levelIndex];
+      state.time += dt;
+
+      if (calloutTimer > 0) {
+        calloutTimer -= dt;
+        if (calloutTimer <= 0) callout.classList.remove('is-visible');
+      }
+
+      if (state.hitStop > 0) {
+        state.hitStop -= dt;
+        syncVisuals(dt);
+        return;
+      }
+
+      if (state.phase === 'win_beat') {
+        state.winTimer -= dt;
+        syncVisuals(dt);
+        if (state.winTimer <= 0) {
+          state.phase = 'ended';
+          const isFinal = state.levelIndex === LEVELS.length - 1;
+          win(isFinal
+            ? 'Forge-Golem shattered! Every shoulder bell silenced.'
+            : 'Shoulder Bell rung! Next duel unlocked.');
+        }
+        return;
+      }
+
+      const p = state.player;
+      p.prevPos.copy(p.pos);
+      if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
+
+      // Update lava vents
+      for (const vent of state.vents) {
+        vent.timer -= dt;
+        if (vent.timer <= 0) {
+          vent.active = !vent.active;
+          vent.timer = vent.active ? 1.35 : 2.1;
+          vent.pillar.visible = vent.active;
+          if (vent.active) spawnParticles(vent.x, 0.2, vent.z, '#ff9a2e', 10, 3.8);
+        }
+        const warn = !vent.active && vent.timer < 0.7;
+        vent.mat.opacity = vent.active ? 0.85 : warn ? 0.5 + 0.35 * Math.sin(state.time * 24) : 0.25;
+        vent.mat.color.set(vent.active ? '#ffcf48' : warn ? '#ff7c24' : '#a83412');
+        if (vent.active && p.mode === 'floor' && p.invuln <= 0 && !p.onLedge) {
+          if (Math.hypot(p.pos.x - vent.x, p.pos.z - vent.z) < vent.radius) {
+            if (hurtPlayer('SCORCHED BY VENT!', 'Scorched by a molten floor vent! Steer around glowing vents.')) return;
+          }
+        }
+      }
+
+      // Advance Golem hammer sweep cycle
+      const sweep = state.sweep;
+      if (sweep.phase === 'windup') {
+        sweep.timer -= dt;
+        if (sweep.timer <= 0) {
+          sweep.phase = 'swing';
+          sweep.s = 0;
+          audio.sweepWhoosh();
+        }
+      } else if (sweep.phase === 'swing') {
+        sweep.s += sweep.speed * dt;
+        if (sweep.s >= 1) {
+          sweep.s = 1;
+          // If player is STILL hanging on at the end of the swing -> Anvil Slam damage!
+          if (p.mode === 'hitched') {
+            if (hurtPlayer(
+              'HELD TOO LONG! Release mid-swing!',
+              'Crushed by the anvil follow-through! Release Space before the hammer slams.',
+              'held'
+            )) return;
+          }
+          spawnParticles(sweep.dir * 5.2, 1.05, -2.5, '#ff8e36', 14, 4.5);
+          spawnShockwave(sweep.dir * 5.2, 0.98, -2.5, '#ff7722');
+          sweep.phase = 'recover';
+          sweep.timer = level.recoverTime;
+        }
+      } else if (sweep.phase === 'recover') {
+        sweep.timer -= dt;
+        if (sweep.timer <= 0) {
+          state.sweepIdx += 1;
+          state.sweep = nextSweepForLevel(level, state.sweepIdx);
+          buildTelegraphRibbon(state.sweep);
+          audio.windup();
+        }
+      }
+
+      // Current hammer head position
+      const hammerPos = hammerSweepPos(sweep.s, sweep);
+
+      // --- Player State Machine ---
+      if (p.mode === 'floor') {
+        const moveX = (input.down('ArrowRight') || input.down('KeyD') ? 1 : 0) - (input.down('ArrowLeft') || input.down('KeyA') ? 1 : 0);
+        const moveZ = (input.down('ArrowDown') || input.down('KeyS') ? 1 : 0) - (input.down('ArrowUp') || input.down('KeyW') ? 1 : 0);
+        const bracing = input.down('Space');
+        const speed = bracing ? 4.4 : 7.0;
+
+        if (moveX !== 0 || moveZ !== 0) {
+          const len = Math.hypot(moveX, moveZ);
+          const vx = (moveX / len) * speed;
+          const vz = (moveZ / len) * speed;
+          const nextX = p.pos.x + vx * dt;
+          const nextZ = p.pos.z + vz * dt;
+          p.yaw = Math.atan2(-vx, -vz);
+
+          // Stay smoothly on valid floor/ramp/safe-ledge surfaces
+          const hBoth = surfaceHeightAt(nextX, nextZ);
+          if (hBoth !== null) {
+            p.pos.x = nextX;
+            p.pos.z = nextZ;
+            p.pos.y = mix(p.pos.y, hBoth, Math.min(1, dt * 18));
+          } else {
+            const hX = surfaceHeightAt(nextX, p.pos.z);
+            const hZ = surfaceHeightAt(p.pos.x, nextZ);
+            if (hX !== null) {
+              p.pos.x = nextX;
+              p.pos.y = mix(p.pos.y, hX, Math.min(1, dt * 18));
+            } else if (hZ !== null) {
+              p.pos.z = nextZ;
+              p.pos.y = mix(p.pos.y, hZ, Math.min(1, dt * 18));
+            }
+          }
+        } else {
+          const hCur = surfaceHeightAt(p.pos.x, p.pos.z);
+          if (hCur !== null) p.pos.y = mix(p.pos.y, hCur, Math.min(1, dt * 18));
+        }
+
+        p.onLedge = Math.abs(p.pos.x) > ARENA_RADIUS - 0.15 && p.pos.y > 0.4;
+
+        // Check hammer catch or hammer impact during active sweep
+        if (sweep.phase === 'swing' && sweep.s >= 0.10 && sweep.s <= 0.74 && !p.onLedge) {
+          const distToHammer = Math.hypot(p.pos.x - hammerPos.x, p.pos.z - hammerPos.z);
+          if (bracing && distToHammer <= level.catchRadius && Math.abs(p.pos.y - hammerPos.y) < 1.35) {
+            p.mode = 'hitched';
+            p.hitchTime = 0;
+            p.hitchedS = sweep.s;
+            audio.hitch();
+            sfx('click');
+            spawnParticles(hammerPos.x, hammerPos.y, hammerPos.z, '#6ef2e0', 14, 4.8);
+          } else if (!bracing && p.invuln <= 0 && distToHammer <= 0.95 && Math.abs(p.pos.y - hammerPos.y) < 1.1) {
+            if (hurtPlayer(
+              'SMASHED! Hold Space near the hammer!',
+              'Knocked out by the Forge Hammer! Hold Space as it sweeps near to hitch on.'
+            )) return;
+          }
+        }
+      } else if (p.mode === 'hitched') {
+        p.hitchTime += dt;
+        // Follow the hammer head while hitched
+        p.pos.copy(hammerPos);
+        p.pos.y += 0.25;
+        p.yaw = Math.atan2(-sweep.dir, 0.5);
+
+        // Release Space -> ballistic launch along the swing!
+        if (!input.down('Space') && p.hitchTime >= 0.045) {
+          const quality = classifyTiming(sweep.s, level);
+          state.lastTiming = quality;
+          p.mode = 'launched';
+          p.vel.copy(computeLaunchVelocity(sweep.s, sweep, level, p.pos));
+          p.trailTimer = 0;
+          audio.launch(quality);
+          spawnParticles(p.pos.x, p.pos.y, p.pos.z, quality === 'gold' ? '#ffe066' : quality === 'early' ? '#6ef2e0' : '#ff5b4a', 14, 5.2);
+          if (quality === 'early') showCallout('EARLY RELEASE → SAFE LEDGE', 'safe', 0.95);
+          else if (quality === 'late') showCallout('LATE RELEASE → OVERSHOT!', 'bad', 0.95);
+          updateHud();
+        }
+      } else if (p.mode === 'launched' || p.mode === 'rebound') {
+        p.pos.addScaledVector(p.vel, dt);
+        p.vel.y -= GRAVITY * dt;
+        p.trailTimer += dt;
+        if (p.trailTimer >= 0.03) {
+          p.trailTimer = 0;
+          const trailCol = p.mode === 'rebound' ? '#ffe885' : state.lastTiming === 'gold' ? '#ffe066' : state.lastTiming === 'early' ? '#6ef2e0' : '#ff6b57';
+          spawnParticles(p.pos.x, p.pos.y + 0.4, p.pos.z, trailCol, 1, 0.7);
+        }
+
+        // Check swept segment collision against target Shoulder Bell during launch
+        if (p.mode === 'launched') {
+          const targetSide = sweep.dir;
+          const bellCenter = new THREE.Vector3(targetSide * BELL_X, BELL_Y - 0.15, BELL_Z);
+          const seg = new THREE.Line3(p.prevPos, p.pos);
+          const closest = new THREE.Vector3();
+          seg.closestPointToPoint(bellCenter, true, closest);
+
+          if (closest.distanceTo(bellCenter) <= BELL_HIT_RADIUS) {
+            const bell = bells[targetSide];
+            bell.hitCount += 1;
+            bell.swingVel = targetSide * 7.2;
+            bell.flash = 1.0;
+            state.hitsLeft -= 1;
+
+            const finalHit = state.hitsLeft <= 0;
+            audio.bellGong(finalHit);
+            sfx('score');
+            state.hitStop = finalHit ? 0.14 : 0.08;
+            if (!settings.reducedMotion) state.shake = finalHit ? 0.42 : 0.25;
+            spawnParticles(bellCenter.x, bellCenter.y, bellCenter.z, '#ffe066', finalHit ? 32 : 22, 7.2);
+            spawnShockwave(bellCenter.x, bellCenter.y, bellCenter.z + 0.5, '#ffe066', true);
+            updateHud();
+
+            if (finalHit) {
+              state.phase = 'win_beat';
+              state.winTimer = 0.85;
+              p.mode = 'rebound';
+              p.vel.set(-targetSide * 2.5, 5.5, 7.0);
+              showCallout('BELL SHATTERED!', 'gold', 1.2);
+              syncVisuals(dt);
+              return;
+            }
+
+            showCallout(`CLANG! ${level.hitsNeeded - state.hitsLeft}/${level.hitsNeeded} BELL RINGS`, 'gold', 1.15);
+            // Rebound gracefully back onto center arena floor
+            p.mode = 'rebound';
+            const tRet = 0.82;
+            const landPt = new THREE.Vector3(0, 0, 2.3);
+            p.vel.set(
+              (landPt.x - p.pos.x) / tRet,
+              (landPt.y - p.pos.y + 0.5 * GRAVITY * tRet * tRet) / tRet,
+              (landPt.z - p.pos.z) / tRet
+            );
+            p.invuln = 1.0;
+          }
+        }
+
+        // Check floor / safe ledge landing
+        const surf = surfaceHeightAt(p.pos.x, p.pos.z);
+        if (surf !== null && p.vel.y < 0 && p.pos.y <= surf + 0.06 && p.prevPos.y >= surf - 0.5) {
+          p.pos.y = surf;
+          p.vel.set(0, 0, 0);
+          const landedOnLedge = Math.abs(p.pos.x) > ARENA_RADIUS - 0.15 && surf >= LEDGE_Y - 0.2;
+          p.onLedge = landedOnLedge;
+          p.mode = 'floor';
+          if (landedOnLedge) {
+            audio.safeLand();
+            spawnParticles(p.pos.x, surf + 0.1, p.pos.z, '#6ef2e0', 10, 3.2);
+            showCallout('SAFE LEDGE · Walk back onto the anvil!', 'safe', 1.1);
+          } else {
+            spawnParticles(p.pos.x, surf + 0.1, p.pos.z, '#ffaa55', 8, 2.8);
+          }
+        } else if (p.pos.y <= -1.25) {
+          // Fell into molten magma pit (e.g., late overshoot behind the Golem)
+          if (hurtPlayer(
+            'MOLTEN SLAG! Release earlier in GOLD!',
+            'Overshot into the molten slag! Release Space inside the golden launch arc.'
+          )) return;
+        }
+      }
+
+      syncVisuals(dt);
+      updateHud();
+    }
+
+    function syncVisuals(dt) {
+      if (!state) return;
+      const level = LEVELS[state.levelIndex];
+      const sweep = state.sweep;
+      const p = state.player;
+
+      // Animate scrolling magma and telegraph chevrons
+      magmaTex.offset.x = (state.time * 0.04) % 1;
+      magmaTex.offset.y = (state.time * 0.025) % 1;
+      chevronTex.offset.x = -(state.time * 1.45) % 1;
+
+      if (telegraphMesh) {
+        telegraphMat.opacity = sweep.phase === 'recover' ? 0.15 : sweep.phase === 'windup' ? 0.65 + 0.25 * Math.sin(state.time * 14) : 0.92;
+      }
+
+      // Position hammer head & connecting shaft
+      const hammerPos = hammerSweepPos(sweep.s, sweep);
+      hammerGroup.position.copy(hammerPos);
+      const nextPos = hammerSweepPos(Math.min(1, sweep.s + 0.03), sweep);
+      const tangent = nextPos.clone().sub(hammerPos);
+      if (tangent.lengthSq() > 0.0001) {
+        hammerGroup.rotation.y = Math.atan2(tangent.x, tangent.z);
+      }
+
+      // Glow hammer head hot during active swing
+      if (sweep.phase === 'windup') {
+        const pulse = 0.5 + 0.5 * Math.sin(state.time * 18);
+        hammerHeadMat.emissive.set('#ff6a18');
+        hammerHeadMat.emissiveIntensity = 0.4 + pulse * 0.5;
+        catchBandMat.color.set('#ffaa44');
+        catchBandMat.opacity = 0.65;
+      } else if (sweep.phase === 'swing') {
+        const q = classifyTiming(sweep.s, level);
+        if (p.mode === 'hitched') {
+          const col = q === 'gold' ? '#ffe066' : q === 'early' ? '#6ef2e0' : '#ff4d3b';
+          hammerHeadMat.emissive.set(col);
+          hammerHeadMat.emissiveIntensity = 1.4;
+          catchBandMat.color.set(col);
+          catchBandMat.opacity = 1.0;
+        } else {
+          hammerHeadMat.emissive.set('#ff8020');
+          hammerHeadMat.emissiveIntensity = 0.9;
+          catchBandMat.color.set('#ffd266');
+          catchBandMat.opacity = 0.9;
+        }
+      } else {
+        hammerHeadMat.emissive.set('#662208');
+        hammerHeadMat.emissiveIntensity = 0.2;
+        catchBandMat.opacity = 0.25;
+      }
+
+      // Connect hammer shaft to golem shoulder
+      const shoulderOrigin = new THREE.Vector3(sweep.dir * 2.5, 4.3, -4.6);
+      const shaftVec = hammerPos.clone().sub(shoulderOrigin);
+      const shaftLen = shaftVec.length();
+      hammerShaft.position.copy(shoulderOrigin).addScaledVector(shaftVec, 0.5);
+      hammerShaft.scale.set(1, shaftLen, 1);
+      hammerShaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), shaftVec.normalize());
+
+      // Golem torso & head animation
+      if (state.phase === 'win_beat') {
+        golemTorso.position.y = mix(golemTorso.position.y, 1.05, Math.min(1, dt * 5));
+        golemTorso.rotation.x = mix(golemTorso.rotation.x, 0.45, Math.min(1, dt * 5));
+        furnaceCoreMat.emissiveIntensity = 3.2;
+      } else {
+        golemTorso.position.y = 2.2 + Math.sin(state.time * 2.4) * 0.08;
+        golemTorso.rotation.y = (sweep.s - 0.5) * sweep.dir * 0.35;
+        golemTorso.rotation.x = 0;
+        furnaceCoreMat.emissiveIntensity = 1.4 + Math.sin(state.time * 6) * 0.25 + (level.hitsNeeded - state.hitsLeft) * 0.35;
+      }
+
+      // Bell spring-damper swing & active target beacon
+      for (const side of [-1, 1]) {
+        const b = bells[side];
+        const accel = -26 * b.swingAngle - 3.6 * b.swingVel;
+        b.swingVel += accel * dt;
+        b.swingAngle += b.swingVel * dt;
+        b.pivot.rotation.z = b.swingAngle;
+        b.flash = Math.max(0, b.flash - dt * 2.5);
+
+        const isTarget = state.phase === 'duel' && sweep.dir === side;
+        b.haloMat.opacity = isTarget ? (0.45 + 0.35 * Math.sin(state.time * 7)) : 0.08;
+        b.halo.scale.setScalar(isTarget ? 1 + 0.08 * Math.sin(state.time * 7) : 0.9);
+        b.mat.emissive.set(b.flash > 0 ? '#fff099' : isTarget ? '#a85a00' : '#402000');
+        b.mat.emissiveIntensity = b.flash > 0 ? 1.5 : isTarget ? 0.65 : 0.2;
+      }
+
+      // Player mesh & ground shadow
+      playerGroup.position.copy(p.pos);
+      playerGroup.rotation.y = p.yaw;
+      if ((p.mode === 'launched' || p.mode === 'rebound') && !settings.reducedMotion) {
+        playerGroup.rotation.x += dt * 11;
+      } else {
+        playerGroup.rotation.x = 0;
+      }
+      const blinkHide = p.invuln > 0 && Math.floor(p.invuln * 16) % 2 === 1;
+      playerGroup.visible = !blinkHide;
+
+      const bracing = p.mode === 'floor' && input.down('Space');
+      braceRingMat.opacity = bracing ? 0.75 + 0.2 * Math.sin(state.time * 20) : 0;
+
+      const groundY = surfaceHeightAt(p.pos.x, p.pos.z) ?? -1.58;
+      playerShadow.position.set(p.pos.x, groundY + 0.025, p.pos.z);
+      playerGroundRing.position.set(p.pos.x, groundY + 0.03, p.pos.z);
+      const heightAbove = Math.max(0, p.pos.y - groundY);
+      const shadowScale = clamp(1 - heightAbove * 0.09, 0.42, 1.0);
+      playerShadow.scale.setScalar(shadowScale);
+      playerGroundRing.scale.setScalar(shadowScale);
+      playerGroundRingMat.opacity = p.mode === 'floor' ? 0.7 : 0.4;
+
+      // Update live trajectory arc while hitched
+      updateTrajectoryPreview();
+      updateWorldPrompt();
+
+      // Update particles & shockwaves
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const pt = particles[i];
+        pt.life -= dt;
+        if (pt.life <= 0) {
+          scene.remove(pt.mesh);
+          pt.mesh.material.dispose();
+          particles.splice(i, 1);
+          continue;
+        }
+        pt.mesh.position.x += pt.vx * dt;
+        pt.mesh.position.y += pt.vy * dt;
+        pt.mesh.position.z += pt.vz * dt;
+        pt.vy -= 14 * dt;
+        const alpha = pt.life / pt.maxLife;
+        pt.mesh.material.opacity = alpha;
+        pt.mesh.scale.setScalar(alpha * 1.15);
+      }
+
+      for (let i = shockwaves.length - 1; i >= 0; i--) {
+        const sw = shockwaves[i];
+        sw.life -= dt;
+        if (sw.life <= 0) {
+          scene.remove(sw.mesh);
+          sw.mesh.material.dispose();
+          shockwaves.splice(i, 1);
+          continue;
+        }
+        const prog = 1 - sw.life / sw.maxLife;
+        sw.mesh.scale.setScalar(1 + prog * 4.5);
+        sw.mesh.material.opacity = (1 - prog) * 0.9;
+      }
+
+      // Fixed wide camera (tiny impact shake only if reducedMotion is off)
+      if (state.shake > 0 && !settings.reducedMotion) {
+        state.shake = Math.max(0, state.shake - dt * 1.4);
+        const s = state.shake;
+        camera.position.set(
+          camBasePos.x + (Math.random() - 0.5) * s,
+          camBasePos.y + (Math.random() - 0.5) * s,
+          camBasePos.z
+        );
+      } else {
+        camera.position.copy(camBasePos);
+      }
+      camera.lookAt(camLookAt);
+    }
+
+    function render() {
+      renderer.render(scene, camera);
+    }
+
+    function resize(width, height) {
+      camera.aspect = width / Math.max(1, height);
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height, false);
+    }
+
+    return { start, update, render, resize };
+  },
+});
+</script>
+</body>
+</html>

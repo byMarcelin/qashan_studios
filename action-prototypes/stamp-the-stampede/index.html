@@ -1,0 +1,1072 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stamp the Stampede</title>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+import { mountGame } from '../../base/arcade-kit.js';
+
+const ARENA_HALF_W = 6.2;
+const ARENA_BACK_Z = -8.4;
+const GATE_Z = 6.4;
+const TABLE_FRONT_Z = 7.0;
+const PRESS_RADIUS = 1.24;
+const TOY_RADIUS = 0.54;
+const PRESS_REACH = PRESS_RADIUS + TOY_RADIUS * 0.55;
+const CENTER_SQUASH_RADIUS = 0.28;
+const CHAIN_HIT_DIST = TOY_RADIUS * 2.15;
+
+const PRESS_REST_Y = 3.85;
+const PRESS_HIT_Y = 0.10;
+const DROP_TIME = 0.12;
+const HOLD_TIME = 0.22;
+const RECOVER_TIME = 0.86;
+
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+const LEVELS = [
+  {
+    name: 'First Angle',
+    hint: 'Click the pulsing spot left of the scout to launch it right into the pair.',
+    tutorialGuide: true,
+    toys: [
+      { x: -2.3, z: -1.3, speed: 0.60, type: 'scout' },
+      { x: 0.9, z: -0.8, speed: 0.60, type: 'scout' },
+      { x: 2.4, z: -0.5, speed: 0.60, type: 'scout' },
+    ],
+  },
+  {
+    name: 'Crossfire',
+    hint: 'Strike outer edges to fire toys left and right across the overlapping rows.',
+    toys: [
+      { x: -4.2, z: -3.2, speed: 1.02, type: 'scout' },
+      { x: -1.7, z: -3.2, speed: 1.02, type: 'scout' },
+      { x: 1.7, z: -3.2, speed: 1.02, type: 'scout' },
+      { x: 4.2, z: -3.2, speed: 1.02, type: 'scout' },
+      { x: -3.1, z: -5.6, speed: 1.22, type: 'runner' },
+      { x: -1.4, z: -5.9, speed: 1.22, type: 'runner' },
+      { x: 0.0, z: -5.5, speed: 1.22, type: 'scout' },
+      { x: 1.4, z: -5.9, speed: 1.22, type: 'runner' },
+      { x: 3.1, z: -5.6, speed: 1.22, type: 'runner' },
+    ],
+  },
+  {
+    name: 'Overlapping Waves',
+    hint: 'Faster back runners overtake the front. Angle diagonally as rows overlap.',
+    toys: [
+      { x: -3.6, z: -2.4, speed: 0.95, type: 'scout' },
+      { x: 0.0, z: -2.4, speed: 0.95, type: 'scout' },
+      { x: 3.6, z: -2.4, speed: 0.95, type: 'scout' },
+      { x: -4.4, z: -4.7, speed: 1.22, type: 'runner' },
+      { x: -1.6, z: -4.7, speed: 1.22, type: 'runner' },
+      { x: 1.6, z: -4.7, speed: 1.22, type: 'runner' },
+      { x: 4.4, z: -4.7, speed: 1.22, type: 'runner' },
+      { x: -2.9, z: -7.0, speed: 1.40, type: 'runner' },
+      { x: -0.9, z: -7.1, speed: 1.40, type: 'runner' },
+      { x: 0.9, z: -7.1, speed: 1.40, type: 'runner' },
+      { x: 2.9, z: -7.0, speed: 1.40, type: 'runner' },
+    ],
+  },
+  {
+    name: 'Tin Helmets',
+    hint: 'Brass helmets shrug off the press—bowl scouts sideways into them!',
+    toys: [
+      { x: -4.3, z: -3.0, speed: 0.96, type: 'scout' },
+      { x: -1.6, z: -3.0, speed: 0.96, type: 'helmet' },
+      { x: 1.6, z: -3.0, speed: 0.96, type: 'helmet' },
+      { x: 4.3, z: -3.0, speed: 0.96, type: 'scout' },
+      { x: -3.2, z: -5.4, speed: 1.15, type: 'scout' },
+      { x: -0.9, z: -5.5, speed: 1.15, type: 'scout' },
+      { x: 0.9, z: -5.4, speed: 1.15, type: 'helmet' },
+      { x: 3.1, z: -5.5, speed: 1.15, type: 'scout' },
+      { x: -2.2, z: -7.3, speed: 1.30, type: 'runner' },
+      { x: 2.2, z: -7.3, speed: 1.30, type: 'runner' },
+    ],
+  },
+  {
+    name: 'Ricochet Alley',
+    hint: 'Fire scouts outward or bank off the brass side rails to crack outer helmets.',
+    toys: [
+      { x: -4.5, z: -2.8, speed: 1.00, type: 'helmet' },
+      { x: -2.1, z: -2.8, speed: 1.00, type: 'scout' },
+      { x: 2.1, z: -2.8, speed: 1.00, type: 'scout' },
+      { x: 4.5, z: -2.8, speed: 1.00, type: 'helmet' },
+      { x: -4.0, z: -5.1, speed: 1.20, type: 'scout' },
+      { x: -1.3, z: -5.1, speed: 1.20, type: 'helmet' },
+      { x: 1.3, z: -5.1, speed: 1.20, type: 'helmet' },
+      { x: 4.0, z: -5.1, speed: 1.20, type: 'scout' },
+      { x: -3.1, z: -7.3, speed: 1.36, type: 'runner' },
+      { x: -1.0, z: -7.3, speed: 1.36, type: 'runner' },
+      { x: 1.0, z: -7.3, speed: 1.36, type: 'runner' },
+      { x: 3.1, z: -7.3, speed: 1.36, type: 'runner' },
+    ],
+  },
+  {
+    name: 'Grand Stampede',
+    hint: 'Full surge! Trigger wide multi-toy chains across every overlapping wave.',
+    toys: [
+      { x: -4.4, z: -2.4, speed: 0.95, type: 'scout' },
+      { x: -1.9, z: -2.4, speed: 0.95, type: 'helmet' },
+      { x: 1.9, z: -2.4, speed: 0.95, type: 'helmet' },
+      { x: 4.4, z: -2.4, speed: 0.95, type: 'scout' },
+      { x: -3.4, z: -4.4, speed: 1.16, type: 'runner' },
+      { x: -0.9, z: -4.4, speed: 1.16, type: 'scout' },
+      { x: 0.9, z: -4.4, speed: 1.16, type: 'scout' },
+      { x: 3.4, z: -4.4, speed: 1.16, type: 'runner' },
+      { x: -4.3, z: -6.4, speed: 1.32, type: 'helmet' },
+      { x: -1.8, z: -6.4, speed: 1.32, type: 'runner' },
+      { x: 0.0, z: -6.5, speed: 1.32, type: 'helmet' },
+      { x: 1.8, z: -6.4, speed: 1.32, type: 'runner' },
+      { x: 4.3, z: -6.4, speed: 1.32, type: 'helmet' },
+      { x: -2.6, z: -8.0, speed: 1.46, type: 'runner' },
+      { x: 2.6, z: -8.0, speed: 1.46, type: 'runner' },
+    ],
+  },
+];
+
+mountGame({
+  id: 'stamp-the-stampede',
+  title: 'Stamp the Stampede',
+  tagline: 'Drop the giant press off-center to bowl wind-up toys into the horde.',
+  controls: 'Mouse aims · Left-click drops press · R restarts · Esc pauses',
+  accent: '#f6b93b',
+  mode: '3d',
+  levels: LEVELS.map(({ name, hint }) => ({ name, hint })),
+  setup({ canvas, input, win, lose, hint, settings }) {
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#181a26');
+    scene.fog = new THREE.Fog('#181a26', 28, 54);
+
+    const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 90);
+    camera.position.set(0, 19.6, 11.4);
+    camera.lookAt(0, 0.4, -0.8);
+
+    const hemi = new THREE.HemisphereLight('#fff4df', '#343654', 2.0);
+    const keyLight = new THREE.DirectionalLight('#fff0d2', 2.45);
+    keyLight.position.set(-7, 16, 8);
+    const rimLight = new THREE.DirectionalLight('#8ab8ff', 1.05);
+    rimLight.position.set(8, 10, -11);
+    scene.add(hemi, keyLight, rimLight);
+
+    // Procedural Web Audio synth (respects settings.muted)
+    let audioCtx = null;
+    function unlockAudio() {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (settings.muted || !AC) return;
+      audioCtx ??= new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    }
+    function playTone(freqStart, freqEnd, duration, type = 'triangle', volume = 0.12, delay = 0) {
+      if (settings.muted || !audioCtx || audioCtx.state !== 'running') return;
+      const now = audioCtx.currentTime + delay;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(Math.max(20, freqStart), now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
+      gain.gain.setValueAtTime(volume, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + duration);
+    }
+    const audio = {
+      slam: () => { playTone(145, 48, 0.16, 'triangle', 0.16); playTone(90, 38, 0.19, 'sine', 0.14); },
+      squash: () => playTone(210, 62, 0.13, 'sawtooth', 0.09),
+      launch: () => { playTone(240, 640, 0.14, 'triangle', 0.12); playTone(460, 780, 0.09, 'sine', 0.07, 0.02); },
+      chain: (step) => {
+        const base = 360 * Math.pow(1.14, Math.min(step, 8));
+        playTone(base, base * 1.48, 0.15, 'triangle', 0.12);
+      },
+      clang: () => { playTone(820, 410, 0.18, 'square', 0.08); playTone(1240, 620, 0.14, 'triangle', 0.07); },
+      bank: () => playTone(560, 380, 0.08, 'sine', 0.07),
+      ready: () => playTone(520, 700, 0.07, 'sine', 0.045),
+      busy: () => playTone(160, 125, 0.06, 'sine', 0.04),
+    };
+
+    const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.65, ...extra });
+    const mats = {
+      tileA: mat('#e6d2b0', { roughness: 0.78 }),
+      tileB: mat('#d7be96', { roughness: 0.78 }),
+      plinth: mat('#3a2c26', { roughness: 0.85 }),
+      brass: mat('#e1a73b', { metalness: 0.58, roughness: 0.28 }),
+      darkSteel: mat('#2b3140', { metalness: 0.45, roughness: 0.42 }),
+      chrome: mat('#c8d4e0', { metalness: 0.75, roughness: 0.20 }),
+      scoutBody: mat('#e84a45', { roughness: 0.42 }),
+      runnerBody: mat('#2f89dc', { roughness: 0.40 }),
+      helmetBody: mat('#574b68', { roughness: 0.50 }),
+      cream: mat('#fff5dc', { roughness: 0.55 }),
+      ink: mat('#1a1d26', { roughness: 0.4 }),
+      redBeacon: mat('#ff4d4d', { emissive: '#9c1919', emissiveIntensity: 0.7, roughness: 0.3 }),
+      pressRimReady: mat('#f6b93b', { metalness: 0.45, roughness: 0.26, emissive: '#6e4908', emissiveIntensity: 0.35 }),
+      pressRimBusy: mat('#7a8296', { metalness: 0.5, roughness: 0.45 }),
+      shadow: new THREE.MeshBasicMaterial({ color: '#1b1614', transparent: true, opacity: 0.28, depthWrite: false }),
+    };
+
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 24);
+    const sphereGeo = new THREE.SphereGeometry(1, 18, 14);
+    const discGeo = new THREE.CircleGeometry(1, 28);
+
+    // Build static workshop arena
+    const arenaGroup = new THREE.Group();
+    scene.add(arenaGroup);
+
+    const tableBase = new THREE.Mesh(new THREE.BoxGeometry(13.6, 0.8, 16.4), mats.plinth);
+    tableBase.position.set(0, -0.42, -0.7);
+    arenaGroup.add(tableBase);
+
+    // Checkered wooden testing board
+    const COLS = 8;
+    const ROWS = 10;
+    const tileW = (ARENA_HALF_W * 2) / COLS;
+    const boardDepth = TABLE_FRONT_Z - ARENA_BACK_Z;
+    const tileD = boardDepth / ROWS;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const tile = new THREE.Mesh(
+          new THREE.BoxGeometry(tileW - 0.03, 0.12, tileD - 0.03),
+          (r + c) % 2 === 0 ? mats.tileA : mats.tileB
+        );
+        tile.position.set(
+          -ARENA_HALF_W + tileW * (c + 0.5),
+          -0.06,
+          ARENA_BACK_Z + tileD * (r + 0.5)
+        );
+        arenaGroup.add(tile);
+      }
+    }
+
+    // Brass bumper rails (left, right, back)
+    const railH = 0.52;
+    const leftRail = new THREE.Mesh(new THREE.BoxGeometry(0.45, railH, boardDepth + 0.45), mats.brass);
+    leftRail.position.set(-ARENA_HALF_W - 0.225, railH / 2 - 0.04, -0.7);
+    const rightRail = leftRail.clone();
+    rightRail.position.x = ARENA_HALF_W + 0.225;
+    const backRail = new THREE.Mesh(new THREE.BoxGeometry(ARENA_HALF_W * 2 + 0.9, railH, 0.45), mats.brass);
+    backRail.position.set(0, railH / 2 - 0.04, ARENA_BACK_Z - 0.225);
+    arenaGroup.add(leftRail, rightRail, backRail);
+
+    // Corner rivets on rails
+    for (const [rx, rz] of [[-ARENA_HALF_W - 0.225, ARENA_BACK_Z - 0.225], [ARENA_HALF_W + 0.225, ARENA_BACK_Z - 0.225]]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.72, 16), mats.darkSteel);
+      post.position.set(rx, 0.34, rz);
+      arenaGroup.add(post);
+    }
+
+    // Escape Hazard Gate at GATE_Z
+    const stripeCount = 12;
+    const stripeW = (ARENA_HALF_W * 2) / stripeCount;
+    for (let i = 0; i < stripeCount; i++) {
+      const stripe = new THREE.Mesh(
+        new THREE.BoxGeometry(stripeW - 0.04, 0.03, 0.34),
+        i % 2 === 0 ? mats.redBeacon : mats.cream
+      );
+      stripe.position.set(-ARENA_HALF_W + stripeW * (i + 0.5), 0.015, GATE_Z);
+      arenaGroup.add(stripe);
+    }
+    const beaconMats = [];
+    for (const gx of [-ARENA_HALF_W - 0.22, ARENA_HALF_W + 0.22]) {
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 1.15, 16), mats.darkSteel);
+      pillar.position.set(gx, 0.55, GATE_Z);
+      const beaconMat = mats.redBeacon.clone();
+      beaconMats.push(beaconMat);
+      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), beaconMat);
+      beacon.position.set(gx, 1.24, GATE_Z);
+      arenaGroup.add(pillar, beacon);
+    }
+
+    // Giant Stamp Press assembly
+    const pressGroup = new THREE.Group();
+    const pressHead = new THREE.Mesh(new THREE.CylinderGeometry(PRESS_RADIUS * 0.92, PRESS_RADIUS, 0.62, 32), mats.darkSteel);
+    pressHead.position.y = 0.36;
+    const pressCollar = new THREE.Mesh(new THREE.CylinderGeometry(PRESS_RADIUS * 1.02, PRESS_RADIUS * 1.04, 0.16, 32), mats.pressRimReady);
+    pressCollar.position.y = 0.10;
+    const pressCap = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.94, 0.26, 24), mats.brass);
+    pressCap.position.y = 0.78;
+    const pressPiston = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 4.5, 18), mats.chrome);
+    pressPiston.position.y = 3.1;
+    // Cooldown ring on top of press cap
+    const pressGaugeBg = new THREE.Mesh(
+      new THREE.RingGeometry(0.46, 0.66, 32),
+      new THREE.MeshBasicMaterial({ color: '#1b202b', side: THREE.DoubleSide })
+    );
+    pressGaugeBg.rotation.x = -Math.PI / 2;
+    pressGaugeBg.position.y = 0.92;
+    let pressGaugeMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.47, 0.65, 32),
+      new THREE.MeshBasicMaterial({ color: '#e9f992', side: THREE.DoubleSide })
+    );
+    pressGaugeMesh.rotation.x = -Math.PI / 2;
+    pressGaugeMesh.position.y = 0.93;
+    pressGroup.add(pressHead, pressCollar, pressCap, pressPiston, pressGaugeBg, pressGaugeMesh);
+    scene.add(pressGroup);
+
+    const pressShadow = new THREE.Mesh(discGeo, mats.shadow.clone());
+    pressShadow.rotation.x = -Math.PI / 2;
+    pressShadow.position.y = 0.02;
+    scene.add(pressShadow);
+
+    // Floor aiming reticle + trajectory preview
+    const reticleGroup = new THREE.Group();
+    const reticleRingMat = new THREE.MeshBasicMaterial({ color: '#f6b93b', transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false });
+    const reticleRing = new THREE.Mesh(new THREE.RingGeometry(PRESS_RADIUS - 0.09, PRESS_RADIUS, 40), reticleRingMat);
+    reticleRing.rotation.x = -Math.PI / 2;
+    reticleRing.position.y = 0.035;
+    const reticleInnerMat = new THREE.MeshBasicMaterial({ color: '#f6b93b', transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false });
+    const reticleInner = new THREE.Mesh(new THREE.CircleGeometry(CENTER_SQUASH_RADIUS, 20), reticleInnerMat);
+    reticleInner.rotation.x = -Math.PI / 2;
+    reticleInner.position.y = 0.033;
+    reticleGroup.add(reticleRing, reticleInner);
+    scene.add(reticleGroup);
+
+    // Launch direction preview arrow
+    const aimArrowGroup = new THREE.Group();
+    const aimMat = new THREE.MeshBasicMaterial({ color: '#5ef2c8', transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: false });
+    const aimShaft = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 1.0), aimMat);
+    aimShaft.rotation.x = -Math.PI / 2;
+    const aimTip = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.48, 3), aimMat);
+    aimTip.rotation.x = Math.PI / 2;
+    aimTip.rotation.y = Math.PI;
+    aimTip.scale.set(1, 1, 0.08);
+    const aimRing = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.74, 28), aimMat);
+    aimRing.rotation.x = -Math.PI / 2;
+    aimArrowGroup.add(aimShaft, aimTip, aimRing);
+    aimArrowGroup.visible = false;
+    scene.add(aimArrowGroup);
+
+    // Tutorial target marker
+    const tutMarkerGroup = new THREE.Group();
+    const tutMat = new THREE.MeshBasicMaterial({ color: '#5ef2c8', transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false });
+    const tutRing = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.62, 28), tutMat);
+    tutRing.rotation.x = -Math.PI / 2;
+    const tutDot = new THREE.Mesh(new THREE.CircleGeometry(0.16, 18), tutMat);
+    tutDot.rotation.x = -Math.PI / 2;
+    tutMarkerGroup.add(tutRing, tutDot);
+    tutMarkerGroup.position.y = 0.04;
+    tutMarkerGroup.visible = false;
+    scene.add(tutMarkerGroup);
+
+    // Dynamic entity containers
+    const actorsGroup = new THREE.Group();
+    const fxGroup = new THREE.Group();
+    scene.add(actorsGroup, fxGroup);
+
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.04);
+    const hitPoint = new THREE.Vector3();
+
+    let currentLevel = 0;
+    let toys = [];
+    let particles = [];
+    let rings = [];
+    let props = [];
+    let aimX = 0;
+    let aimZ = 0;
+    let clock = 0;
+    let winDelay = -1;
+    let gateAlert = 0;
+    let shakeTime = 0;
+    let press = {};
+    let hadTutorialClick = false;
+    let levelDone = false;
+
+    function buildToyMesh(type) {
+      const root = new THREE.Group();
+      const bodyMat = type === 'runner' ? mats.runnerBody : (type === 'helmet' ? mats.helmetBody : mats.scoutBody);
+
+      // Feet
+      const footL = new THREE.Mesh(boxGeo, mats.brass);
+      footL.scale.set(0.22, 0.14, 0.36);
+      footL.position.set(-0.20, 0.07, 0.04);
+      const footR = footL.clone();
+      footR.position.x = 0.20;
+      root.add(footL, footR);
+
+      // Torso
+      const bodyScale = type === 'helmet' ? 1.08 : (type === 'runner' ? 0.92 : 1.0);
+      const torso = new THREE.Mesh(cylGeo, bodyMat);
+      torso.scale.set(0.44 * bodyScale, 0.56 * bodyScale, 0.44 * bodyScale);
+      torso.position.y = 0.44 * bodyScale;
+      root.add(torso);
+
+      // Cream belly plate
+      const belly = new THREE.Mesh(boxGeo, mats.cream);
+      belly.scale.set(0.44 * bodyScale, 0.34 * bodyScale, 0.12);
+      belly.position.set(0, 0.40 * bodyScale, 0.39 * bodyScale);
+      root.add(belly);
+
+      // Head dome
+      const head = new THREE.Mesh(sphereGeo, bodyMat);
+      head.scale.set(0.40 * bodyScale, 0.34 * bodyScale, 0.40 * bodyScale);
+      head.position.y = 0.74 * bodyScale;
+      root.add(head);
+
+      // Expressive eyes facing +Z (toward gate)
+      for (const ex of [-0.15, 0.15]) {
+        const eye = new THREE.Mesh(sphereGeo, mats.cream);
+        eye.scale.setScalar(0.11);
+        eye.position.set(ex * bodyScale, 0.77 * bodyScale, 0.34 * bodyScale);
+        const pupil = new THREE.Mesh(sphereGeo, mats.ink);
+        pupil.scale.setScalar(0.06);
+        pupil.position.set(ex * bodyScale, 0.77 * bodyScale, 0.42 * bodyScale);
+        root.add(eye, pupil);
+      }
+
+      // Stubby arms
+      const armL = new THREE.Mesh(boxGeo, bodyMat);
+      armL.scale.set(0.14, 0.28, 0.16);
+      armL.position.set(-0.48 * bodyScale, 0.50 * bodyScale, 0.05);
+      const armR = armL.clone();
+      armR.position.x = 0.48 * bodyScale;
+      root.add(armL, armR);
+
+      // Wind-up brass key on back (-Z)
+      const keyGroup = new THREE.Group();
+      keyGroup.position.set(0, 0.50 * bodyScale, -0.45 * bodyScale);
+      const stem = new THREE.Mesh(cylGeo, mats.brass);
+      stem.rotation.x = Math.PI / 2;
+      stem.scale.set(0.05, 0.24, 0.05);
+      stem.position.z = -0.10;
+      const bowL = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.038, 8, 18), mats.brass);
+      bowL.position.set(-0.11, 0, -0.24);
+      const bowR = bowL.clone();
+      bowR.position.x = 0.11;
+      keyGroup.add(stem, bowL, bowR);
+      root.add(keyGroup);
+
+      // Armored brass helmet on top
+      let helmetGroup = null;
+      if (type === 'helmet') {
+        helmetGroup = new THREE.Group();
+        const dome = new THREE.Mesh(new THREE.SphereGeometry(0.49, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56), mats.brass);
+        dome.position.y = 0.80;
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.065, 8, 24), mats.brass);
+        rim.rotation.x = Math.PI / 2;
+        rim.position.y = 0.80;
+        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.34, 12), mats.brass);
+        spike.position.y = 1.38;
+        helmetGroup.add(dome, rim, spike);
+        root.add(helmetGroup);
+      }
+
+      const shadow = new THREE.Mesh(discGeo, mats.shadow.clone());
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.scale.setScalar(TOY_RADIUS * 1.02);
+      shadow.position.y = 0.015;
+      actorsGroup.add(shadow);
+      actorsGroup.add(root);
+
+      return { root, footL, footR, armL, armR, keyGroup, helmetGroup, shadow };
+    }
+
+    function spawnSparks(x, y, z, color, count = 10, speed = 5.5) {
+      if (settings.reducedMotion) count = Math.min(count, 4);
+      const sparkMat = new THREE.MeshBasicMaterial({ color });
+      for (let i = 0; i < count; i++) {
+        const angle = (i / count) * Math.PI * 2 + Math.random() * 0.5;
+        const up = 2.0 + Math.random() * 3.8;
+        const spd = speed * (0.45 + Math.random() * 0.75);
+        const mesh = new THREE.Mesh(boxGeo, sparkMat);
+        const size = 0.10 + Math.random() * 0.08;
+        mesh.scale.setScalar(size);
+        mesh.position.set(x, y, z);
+        fxGroup.add(mesh);
+        particles.push({
+          mesh,
+          vx: Math.cos(angle) * spd,
+          vy: up,
+          vz: Math.sin(angle) * spd,
+          life: 0.35 + Math.random() * 0.25,
+          maxLife: 0.55,
+        });
+      }
+    }
+
+    function spawnRing(x, z, color, maxRadius = 2.1, duration = 0.34) {
+      const rMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false });
+      const mesh = new THREE.Mesh(new THREE.RingGeometry(0.75, 1.0, 28), rMat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(x, 0.045, z);
+      fxGroup.add(mesh);
+      rings.push({ mesh, mat: rMat, age: 0, duration, maxRadius });
+    }
+
+    function spawnPoppedHelmet(x, z) {
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.46, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), mats.brass);
+      mesh.position.set(x, 0.9, z);
+      fxGroup.add(mesh);
+      props.push({
+        mesh,
+        vx: (Math.random() - 0.5) * 4.5,
+        vy: 6.5,
+        vz: (Math.random() - 0.5) * 4.5,
+        rx: (Math.random() - 0.5) * 14,
+        rz: (Math.random() - 0.5) * 14,
+        life: 0.75,
+      });
+    }
+
+    function updatePressGauge(fraction) {
+      pressGaugeMesh.geometry.dispose();
+      const theta = Math.max(0.001, Math.PI * 2 * clamp(fraction, 0, 1));
+      pressGaugeMesh.geometry = new THREE.RingGeometry(0.47, 0.65, 32, 1, Math.PI / 2, theta);
+      pressGaugeMesh.material.color.set(fraction >= 1 ? '#e9f992' : '#f6b93b');
+    }
+
+    function start(levelIndex) {
+      currentLevel = levelIndex;
+      const spec = LEVELS[levelIndex];
+
+      actorsGroup.clear();
+      fxGroup.clear();
+      toys = [];
+      particles = [];
+      rings = [];
+      props = [];
+      clock = 0;
+      winDelay = -1;
+      gateAlert = 0;
+      shakeTime = 0;
+      hadTutorialClick = false;
+      levelDone = false;
+
+      for (const t of spec.toys) {
+        const rig = buildToyMesh(t.type);
+        rig.root.position.set(t.x, 0, t.z);
+        rig.shadow.position.set(t.x, 0.015, t.z);
+        toys.push({
+          x: t.x,
+          z: t.z,
+          vx: 0,
+          vz: 0,
+          speed: t.speed,
+          type: t.type,
+          armored: t.type === 'helmet',
+          state: 'marching', // 'marching' | 'launched' | 'squashed' | 'cleared'
+          stateTime: 0,
+          stunTime: 0,
+          chain: 0,
+          phase: Math.random() * Math.PI * 2,
+          spinVel: 0,
+          rig,
+        });
+      }
+
+      press = {
+        state: 'ready', // 'ready' | 'dropping' | 'holding' | 'recovering'
+        timer: 0,
+        x: 0,
+        z: -1.5,
+        y: PRESS_REST_Y,
+        strikeX: 0,
+        strikeZ: -1.5,
+      };
+      aimX = spec.tutorialGuide ? -3.15 : 0;
+      aimZ = spec.tutorialGuide ? -1.4 : -1.0;
+      press.x = aimX;
+      press.z = aimZ;
+      pressCollar.material = mats.pressRimReady;
+      updatePressGauge(1);
+      hint(spec.hint);
+    }
+
+    function updateAimFromPointer() {
+      ndc.x = (input.pointer.x / 960) * 2 - 1;
+      ndc.y = -(input.pointer.y / 540) * 2 + 1;
+      raycaster.setFromCamera(ndc, camera);
+      if (raycaster.ray.intersectPlane(floorPlane, hitPoint)) {
+        aimX = clamp(hitPoint.x, -ARENA_HALF_W + 0.35, ARENA_HALF_W - 0.35);
+        aimZ = clamp(hitPoint.z, ARENA_BACK_Z + 0.45, GATE_Z - 0.35);
+      }
+    }
+
+    function evaluateHoverPreview() {
+      if (press.state !== 'ready') {
+        aimArrowGroup.visible = false;
+        reticleRingMat.color.set('#7a8296');
+        reticleInnerMat.color.set('#7a8296');
+        reticleInnerMat.opacity = 0.12;
+        return;
+      }
+
+      let bestToy = null;
+      let bestDist = Infinity;
+      for (const t of toys) {
+        if (t.state !== 'marching') continue;
+        const d = Math.hypot(t.x - aimX, t.z - aimZ);
+        if (d <= PRESS_REACH && d < bestDist) {
+          bestDist = d;
+          bestToy = t;
+        }
+      }
+
+      if (!bestToy) {
+        aimArrowGroup.visible = false;
+        reticleRingMat.color.set('#f6b93b');
+        reticleInnerMat.color.set('#f6b93b');
+        reticleInnerMat.opacity = 0.18;
+        return;
+      }
+
+      if (bestToy.armored) {
+        aimArrowGroup.visible = false;
+        reticleRingMat.color.set('#ff6b6b');
+        reticleInnerMat.color.set('#ff6b6b');
+        reticleInnerMat.opacity = 0.35;
+        return;
+      }
+
+      if (bestDist < CENTER_SQUASH_RADIUS) {
+        aimArrowGroup.visible = false;
+        reticleRingMat.color.set('#ff8f5c');
+        reticleInnerMat.color.set('#ff5252');
+        reticleInnerMat.opacity = 0.55;
+        return;
+      }
+
+      // Launch rim zone: show crisp directional vector
+      const dx = bestToy.x - aimX;
+      const dz = bestToy.z - aimZ;
+      const len = Math.hypot(dx, dz) || 1;
+      const nx = dx / len;
+      const nz = dz / len;
+      const angle = Math.atan2(nx, nz);
+
+      reticleRingMat.color.set('#5ef2c8');
+      reticleInnerMat.color.set('#5ef2c8');
+      reticleInnerMat.opacity = 0.25;
+
+      aimArrowGroup.visible = true;
+      aimArrowGroup.position.set(bestToy.x, 0.055, bestToy.z);
+      aimArrowGroup.rotation.y = angle;
+      const arrowLen = 2.6;
+      aimShaft.scale.set(1, arrowLen, 1);
+      aimShaft.position.set(0, 0, arrowLen * 0.5 + 0.55);
+      aimTip.position.set(0, 0, arrowLen + 0.72);
+    }
+
+    function resolvePressImpact() {
+      audio.slam();
+      shakeTime = settings.reducedMotion ? 0 : 0.14;
+      spawnRing(press.strikeX, press.strikeZ, '#f6b93b', 2.0, 0.28);
+
+      let launchedAny = false;
+      let squashedAny = false;
+      let clangedAny = false;
+
+      for (const t of toys) {
+        if (t.state !== 'marching') continue;
+        const dx = t.x - press.strikeX;
+        const dz = t.z - press.strikeZ;
+        const dist = Math.hypot(dx, dz);
+        if (dist > PRESS_REACH) continue;
+
+        if (t.armored) {
+          clangedAny = true;
+          t.stunTime = 0.22;
+          spawnSparks(t.x, 1.15, t.z, '#ffd86b', 12, 6.2);
+          spawnRing(t.x, t.z, '#ff6b6b', 1.4, 0.26);
+          continue;
+        }
+
+        if (dist < CENTER_SQUASH_RADIUS) {
+          squashedAny = true;
+          t.state = 'squashed';
+          t.stateTime = 0;
+          spawnSparks(t.x, 0.25, t.z, '#ff8f5c', 8, 4.2);
+          continue;
+        }
+
+        // Angled rim launch!
+        launchedAny = true;
+        const nx = dx / dist;
+        const nz = dz / dist;
+        const sweet = clamp((dist - CENTER_SQUASH_RADIUS) / (PRESS_REACH - CENTER_SQUASH_RADIUS), 0, 1);
+        const launchSpeed = 16.8 + 3.8 * Math.sin(sweet * Math.PI);
+        t.state = 'launched';
+        t.stateTime = 0;
+        t.vx = nx * launchSpeed;
+        t.vz = nz * launchSpeed;
+        t.chain = 1;
+        t.spinVel = (nx >= 0 ? -1 : 1) * 18;
+        spawnSparks(t.x, 0.45, t.z, '#5ef2c8', 12, 6.5);
+        spawnRing(t.x, t.z, '#5ef2c8', 1.7, 0.25);
+      }
+
+      if (launchedAny) audio.launch();
+      else if (clangedAny) {
+        audio.clang();
+        hint('Armored! Launch an unarmored scout into its side.');
+      } else if (squashedAny) {
+        audio.squash();
+        if (currentLevel === 0) {
+          hint('Center clicks squash in place. Click beside a toy to launch it!');
+        }
+      }
+    }
+
+    function updateToys(dt) {
+      // Soft lateral separation among marching toys so fast waves don't clip through slow ones
+      for (let i = 0; i < toys.length; i++) {
+        const a = toys[i];
+        if (a.state !== 'marching') continue;
+        for (let j = i + 1; j < toys.length; j++) {
+          const b = toys[j];
+          if (b.state !== 'marching') continue;
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.001 && dist < 1.06) {
+            const push = (1.06 - dist) * 2.2 * dt;
+            const nx = dx / dist;
+            a.x = clamp(a.x - nx * push, -ARENA_HALF_W + TOY_RADIUS, ARENA_HALF_W - TOY_RADIUS);
+            b.x = clamp(b.x + nx * push, -ARENA_HALF_W + TOY_RADIUS, ARENA_HALF_W - TOY_RADIUS);
+          }
+        }
+      }
+
+      for (const t of toys) {
+        if (t.state === 'marching') {
+          if (t.stunTime > 0) {
+            t.stunTime = Math.max(0, t.stunTime - dt);
+            t.rig.root.rotation.z = Math.sin(clock * 45) * 0.16;
+          } else {
+            t.z += t.speed * dt;
+            t.rig.root.rotation.z = Math.sin(clock * 8 * t.speed + t.phase) * 0.06;
+          }
+
+          // Walk animation & spinning wind-up key
+          const step = Math.sin(clock * 11 * t.speed + t.phase);
+          t.rig.footL.position.z = 0.04 + step * 0.10;
+          t.rig.footR.position.z = 0.04 - step * 0.10;
+          t.rig.armL.rotation.x = -step * 0.35;
+          t.rig.armR.rotation.x = step * 0.35;
+          t.rig.keyGroup.rotation.z += dt * (t.type === 'runner' ? 11 : 7);
+
+          t.rig.root.position.set(t.x, 0, t.z);
+          t.rig.shadow.position.set(t.x, 0.015, t.z);
+
+          if (t.z >= GATE_Z) {
+            gateAlert = 1;
+            levelDone = true;
+            lose('A wind-up toy slipped past the gate! Angle hits to chain whole rows.');
+            return;
+          }
+        } else if (t.state === 'launched') {
+          t.stateTime += dt;
+          t.x += t.vx * dt;
+          t.z += t.vz * dt;
+
+          const damp = Math.exp(-0.9 * dt);
+          t.vx *= damp;
+          t.vz *= damp;
+
+          // Bounce off side and back brass rails so struck toys & chains stay in frame
+          const minX = -ARENA_HALF_W + TOY_RADIUS;
+          const maxX = ARENA_HALF_W - TOY_RADIUS;
+          const minZ = ARENA_BACK_Z + TOY_RADIUS;
+          if (t.x < minX) {
+            t.x = minX;
+            t.vx = Math.abs(t.vx) * 0.88;
+            t.spinVel = -t.spinVel;
+            audio.bank();
+            spawnSparks(t.x, 0.5, t.z, '#f6b93b', 6, 4.0);
+          } else if (t.x > maxX) {
+            t.x = maxX;
+            t.vx = -Math.abs(t.vx) * 0.88;
+            t.spinVel = -t.spinVel;
+            audio.bank();
+            spawnSparks(t.x, 0.5, t.z, '#f6b93b', 6, 4.0);
+          }
+          if (t.z < minZ) {
+            t.z = minZ;
+            t.vz = Math.abs(t.vz) * 0.88;
+            audio.bank();
+            spawnSparks(t.x, 0.5, t.z, '#f6b93b', 6, 4.0);
+          }
+
+          // Trail sparks while rocketing
+          if (Math.random() < 0.45) {
+            spawnSparks(t.x, 0.35, t.z, '#ffe082', 1, 1.5);
+          }
+
+          // Check chain collisions against marching toys
+          for (const other of toys) {
+            if (other.state !== 'marching') continue;
+            const dx = other.x - t.x;
+            const dz = other.z - t.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist > CHAIN_HIT_DIST) continue;
+
+            const nx = dist > 0.001 ? dx / dist : 1;
+            const nz = dist > 0.001 ? dz / dist : 0;
+            const curSpeed = Math.hypot(t.vx, t.vz);
+
+            if (other.armored && other.rig.helmetGroup) {
+              other.rig.helmetGroup.visible = false;
+              other.armored = false;
+              spawnPoppedHelmet(other.x, other.z);
+            }
+
+            other.state = 'launched';
+            other.stateTime = 0;
+            other.chain = t.chain + 1;
+            const outSpeed = Math.max(12.2, curSpeed * 0.90);
+            other.vx = nx * outSpeed;
+            other.vz = nz * outSpeed;
+            other.spinVel = (nx >= 0 ? -1 : 1) * 16;
+
+            // Keep striker plowing forward/tangentially with preserved momentum
+            const dot = t.vx * nx + t.vz * nz;
+            t.vx = (t.vx - dot * nx * 0.55) * 0.86;
+            t.vz = (t.vz - dot * nz * 0.55) * 0.86;
+
+            audio.chain(other.chain);
+            spawnSparks(other.x, 0.55, other.z, '#ffe066', 11, 6.2);
+            spawnRing(other.x, other.z, '#ffe066', 1.6, 0.25);
+
+            const remaining = toys.filter(item => item.state === 'marching').length;
+            if (other.chain >= 2) {
+              hint(`${other.chain}x Chain! ${remaining > 0 ? remaining + ' left' : 'Wave cleared!'}`);
+            }
+          }
+
+          t.rig.root.position.set(t.x, 0.14 + Math.sin(t.stateTime * 14) * 0.08, t.z);
+          t.rig.root.rotation.y += t.spinVel * dt;
+          t.rig.root.rotation.x = 0.28;
+          t.rig.shadow.position.set(t.x, 0.015, t.z);
+
+          const speed = Math.hypot(t.vx, t.vz);
+          if (t.z > TABLE_FRONT_Z + 0.3 || t.stateTime > 1.15 || speed < 2.8) {
+            t.state = 'cleared';
+            t.stateTime = 0;
+            spawnSparks(t.x, 0.4, Math.min(t.z, TABLE_FRONT_Z), '#ffbe76', 9, 4.5);
+          }
+        } else if (t.state === 'squashed') {
+          t.stateTime += dt;
+          const k = clamp(t.stateTime / 0.42, 0, 1);
+          t.rig.root.scale.set(1.38, lerp(0.18, 0.05, k), 1.38);
+          t.rig.shadow.scale.setScalar(lerp(TOY_RADIUS * 1.2, 0.01, k));
+          if (k >= 1) {
+            t.rig.root.visible = false;
+            t.rig.shadow.visible = false;
+            t.state = 'cleared';
+          }
+        } else if (t.state === 'cleared') {
+          t.stateTime += dt;
+          const k = clamp(t.stateTime / 0.20, 0, 1);
+          const s = Math.max(0.001, 1 - k);
+          t.rig.root.scale.setScalar(s);
+          t.rig.shadow.scale.setScalar(TOY_RADIUS * s);
+          if (k >= 1) {
+            t.rig.root.visible = false;
+            t.rig.shadow.visible = false;
+          }
+        }
+      }
+    }
+
+    function updateFX(dt) {
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.life -= dt;
+        if (p.life <= 0) {
+          fxGroup.remove(p.mesh);
+          particles.splice(i, 1);
+          continue;
+        }
+        p.vy -= 14 * dt;
+        p.mesh.position.x += p.vx * dt;
+        p.mesh.position.y = Math.max(0.05, p.mesh.position.y + p.vy * dt);
+        p.mesh.position.z += p.vz * dt;
+        p.mesh.rotation.x += 9 * dt;
+        p.mesh.rotation.y += 7 * dt;
+        p.mesh.scale.setScalar(Math.max(0.01, 0.14 * (p.life / p.maxLife)));
+      }
+
+      for (let i = rings.length - 1; i >= 0; i--) {
+        const r = rings[i];
+        r.age += dt;
+        if (r.age >= r.duration) {
+          fxGroup.remove(r.mesh);
+          r.mesh.geometry.dispose();
+          r.mat.dispose();
+          rings.splice(i, 1);
+          continue;
+        }
+        const t = r.age / r.duration;
+        const s = lerp(0.45, r.maxRadius, 1 - Math.pow(1 - t, 2));
+        r.mesh.scale.setScalar(s);
+        r.mat.opacity = (1 - t) * 0.85;
+      }
+
+      for (let i = props.length - 1; i >= 0; i--) {
+        const pr = props[i];
+        pr.life -= dt;
+        if (pr.life <= 0) {
+          fxGroup.remove(pr.mesh);
+          pr.mesh.geometry.dispose();
+          props.splice(i, 1);
+          continue;
+        }
+        pr.vy -= 16 * dt;
+        pr.mesh.position.x += pr.vx * dt;
+        pr.mesh.position.y += pr.vy * dt;
+        pr.mesh.position.z += pr.vz * dt;
+        pr.mesh.rotation.x += pr.rx * dt;
+        pr.mesh.rotation.z += pr.rz * dt;
+      }
+    }
+
+    function update(dt) {
+      if (levelDone) return;
+      clock += dt;
+      updateAimFromPointer();
+
+      // Update press state machine
+      if (press.state === 'ready') {
+        const follow = 1 - Math.exp(-22 * dt);
+        press.x = lerp(press.x, aimX, follow);
+        press.z = lerp(press.z, aimZ, follow);
+        press.y = PRESS_REST_Y + Math.sin(clock * 4) * 0.05;
+
+        if (input.pointer.pressed) {
+          unlockAudio();
+          hadTutorialClick = true;
+          press.state = 'dropping';
+          press.timer = 0;
+          press.strikeX = aimX;
+          press.strikeZ = aimZ;
+          press.x = aimX;
+          press.z = aimZ;
+          pressCollar.material = mats.pressRimBusy;
+          updatePressGauge(0);
+        }
+      } else if (press.state === 'dropping') {
+        press.timer += dt;
+        const t = clamp(press.timer / DROP_TIME, 0, 1);
+        press.y = lerp(PRESS_REST_Y, PRESS_HIT_Y, t * t);
+        if (t >= 1) {
+          press.state = 'holding';
+          press.timer = 0;
+          press.y = PRESS_HIT_Y;
+          resolvePressImpact();
+        }
+      } else if (press.state === 'holding') {
+        press.timer += dt;
+        if (input.pointer.pressed) audio.busy();
+        if (press.timer >= HOLD_TIME) {
+          press.state = 'recovering';
+          press.timer = 0;
+        }
+      } else if (press.state === 'recovering') {
+        press.timer += dt;
+        if (input.pointer.pressed) audio.busy();
+        const t = clamp(press.timer / RECOVER_TIME, 0, 1);
+        const eased = 1 - Math.pow(1 - t, 2);
+        press.y = lerp(PRESS_HIT_Y, PRESS_REST_Y, eased);
+        press.x = lerp(press.x, aimX, 1 - Math.exp(-6 * dt));
+        press.z = lerp(press.z, aimZ, 1 - Math.exp(-6 * dt));
+        updatePressGauge(t);
+        if (t >= 1) {
+          press.state = 'ready';
+          press.timer = 0;
+          press.y = PRESS_REST_Y;
+          pressCollar.material = mats.pressRimReady;
+          updatePressGauge(1);
+          audio.ready();
+        }
+      }
+
+      pressGroup.position.set(press.x, press.y, press.z);
+      const heightRatio = clamp((press.y - PRESS_HIT_Y) / (PRESS_REST_Y - PRESS_HIT_Y), 0, 1);
+      pressShadow.position.set(press.x, 0.02, press.z);
+      pressShadow.scale.setScalar(lerp(PRESS_RADIUS * 1.05, PRESS_RADIUS * 0.72, heightRatio));
+      pressShadow.material.opacity = lerp(0.45, 0.20, heightRatio);
+
+      reticleGroup.position.set(aimX, 0, aimZ);
+      evaluateHoverPreview();
+
+      // Tutorial marker stays anchored to left flank of toy 0 until player clicks or toy 0 launches
+      const spec = LEVELS[currentLevel];
+      if (spec.tutorialGuide && !hadTutorialClick && toys[0]?.state === 'marching') {
+        tutMarkerGroup.visible = true;
+        tutMarkerGroup.position.set(toys[0].x - 0.88, 0.04, toys[0].z - 0.14);
+        const pulse = 1 + Math.sin(clock * 7) * 0.14;
+        tutMarkerGroup.scale.setScalar(pulse);
+      } else {
+        tutMarkerGroup.visible = false;
+      }
+
+      updateToys(dt);
+      updateFX(dt);
+
+      // Gate beacon pulse
+      const dangerClosest = toys.reduce((maxZ, t) => t.state === 'marching' ? Math.max(maxZ, t.z) : maxZ, -10);
+      const urgency = clamp((dangerClosest - 2.0) / (GATE_Z - 2.0), 0, 1);
+      const pulse = 0.55 + Math.sin(clock * (4 + urgency * 12)) * 0.45;
+      for (const bm of beaconMats) {
+        bm.emissiveIntensity = 0.4 + pulse * (0.6 + urgency * 0.9);
+      }
+
+      // Camera micro-shake on slam
+      if (shakeTime > 0) {
+        shakeTime = Math.max(0, shakeTime - dt);
+        const mag = (shakeTime / 0.14) * 0.14;
+        camera.position.set((Math.random() - 0.5) * mag, 19.6 - mag * 0.6, 11.4 + (Math.random() - 0.5) * mag);
+      } else {
+        camera.position.set(0, 19.6, 11.4);
+      }
+      camera.lookAt(0, 0.4, -0.8);
+
+      // Check win once all marching toys are knocked out and launched chains settle briefly
+      const remainingMarching = toys.some(t => t.state === 'marching');
+      if (!remainingMarching && !levelDone) {
+        const stillFlying = toys.some(t => t.state === 'launched');
+        if (!stillFlying) {
+          if (winDelay < 0) winDelay = 0.30;
+          winDelay -= dt;
+          if (winDelay <= 0) {
+            levelDone = true;
+            win(currentLevel === LEVELS.length - 1
+              ? 'All waves stamped and bowled flat!'
+              : 'Wave cleared! On to the next stampede.');
+          }
+        }
+      }
+    }
+
+    function render() {
+      renderer.render(scene, camera);
+    }
+
+    function resize(width, height) {
+      renderer.setSize(width, height, false);
+      const aspect = width / height;
+      camera.aspect = aspect;
+      const baseHalfTan = Math.tan(THREE.MathUtils.degToRad(42 / 2));
+      const minHorizTan = baseHalfTan * (16 / 9) * 0.72;
+      const reqVertTan = Math.max(baseHalfTan, minHorizTan / Math.max(0.4, aspect));
+      camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(reqVertTan));
+      camera.updateProjectionMatrix();
+    }
+
+    return { start, update, render, resize };
+  },
+});
+</script>
+</body>
+</html>

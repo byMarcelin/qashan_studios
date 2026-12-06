@@ -1,0 +1,1605 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shelf Strike</title>
+  <link rel="icon" href="data:,">
+  <style>
+    .ss-hud-stats {
+      position: absolute;
+      bottom: clamp(.5rem, 2vw, 1rem);
+      left: clamp(.5rem, 2vw, 1rem);
+      display: flex;
+      flex-wrap: wrap;
+      gap: .5rem;
+      align-items: center;
+      pointer-events: none;
+      font: 650 14px/1.2 system-ui, sans-serif;
+      color: #f6f4ee;
+    }
+    .ss-pill {
+      padding: .42rem .75rem;
+      border-radius: .55rem;
+      background: #101518de;
+      border: 1px solid #ffffff28;
+      backdrop-filter: blur(4px);
+      white-space: nowrap;
+    }
+    .ss-pill strong { color: #ffd24a; }
+    .ss-pill.is-alert strong { color: #ff6b6b; }
+    .ss-prompt {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      padding: .36rem .72rem;
+      border-radius: .55rem;
+      background: #141a20ef;
+      border: 1.5px solid #ffd24a;
+      color: #fff8df;
+      font: 750 13px/1.2 system-ui, sans-serif;
+      letter-spacing: .02em;
+      box-shadow: 0 8px 22px #0007;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    .ss-prompt::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: 100%;
+      transform: translateX(-50%);
+      border: 6px solid transparent;
+      border-top-color: #ffd24a;
+    }
+    .ss-callout {
+      position: absolute;
+      left: 50%;
+      top: 27%;
+      transform: translate(-50%, -50%) scale(.94);
+      padding: .45rem .95rem;
+      border-radius: 999px;
+      background: #ffd24af2;
+      color: #151a1f;
+      font: 800 15px/1.2 system-ui, sans-serif;
+      letter-spacing: .03em;
+      pointer-events: none;
+      box-shadow: 0 10px 26px #0006;
+      opacity: 0;
+      transition: opacity .15s ease, transform .15s ease;
+    }
+    .ss-callout.is-visible {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+    .ss-callout.is-chain {
+      background: #6bf2b8f5;
+      color: #0e1a15;
+    }
+    .ss-callout.is-warn {
+      background: #ff6b6bf2;
+      color: #1d0909;
+    }
+    .arcade[data-screen]:not([data-screen="play"]) .ss-hud-stats,
+    .arcade[data-screen]:not([data-screen="play"]) .ss-prompt,
+    .arcade[data-screen]:not([data-screen="play"]) .ss-callout {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+import { mountGame } from '../../base/arcade-kit.js';
+
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+const PLAYER_RADIUS = 0.38;
+const PLAYER_SPEED = 6.3;
+const SHOVE_REACH = 1.38;
+const SHOVE_LUNGE_DIST = 0.56;
+const PEST_RADIUS = 0.36;
+const PEST_HEIGHT = 0.74;
+
+const LEVELS = [
+  {
+    name: 'Top-Heavy Rack',
+    hint: 'Stand beside the top-heavy rack and press Space to shove it onto both pests!',
+    halfW: 6.0,
+    halfD: 5.0,
+    banner: 'AISLE 1 · CEREAL',
+    player: { x: 0, z: 1.55, yaw: Math.PI },
+    shelves: [
+      { x: 0, z: 0.4, yaw: 0, w: 3.2, d: 0.72, h: 2.45, theme: 0, topHeavy: true },
+    ],
+    pests: [
+      { type: 'rat', speed: 1.9, a: [-3.4, -1.35], b: [3.4, -1.35], startT: 0.42, dir: 1 },
+      { type: 'rat', speed: 1.9, a: [-3.4, -1.35], b: [3.4, -1.35], startT: 0.58, dir: -1 },
+    ],
+  },
+  {
+    name: 'Double Deck',
+    hint: 'Time your shove! Rack A knocks over Rack B in a domino chain.',
+    halfW: 7.0,
+    halfD: 6.0,
+    banner: 'AISLE 2 · CANNED GOODS',
+    player: { x: 0, z: 3.55, yaw: Math.PI },
+    shelves: [
+      { x: 0, z: 2.4, yaw: 0, w: 3.2, d: 0.72, h: 2.45, theme: 0 },
+      { x: 0, z: 0.2, yaw: 0, w: 3.2, d: 0.72, h: 2.45, theme: 1 },
+    ],
+    pests: [
+      { type: 'rat', speed: 1.45, a: [-2.4, 1.25], b: [2.4, 1.25], startT: 0.44, dir: 1 },
+      { type: 'rat', speed: 1.9, a: [-3.6, -1.55], b: [3.6, -1.55], startT: 0.29, dir: 1 },
+      { type: 'rat', speed: 1.9, a: [-3.6, -1.55], b: [3.6, -1.55], startT: 0.71, dir: -1 },
+    ],
+  },
+  {
+    name: 'Corner Endcap',
+    hint: 'Angled shelves redirect chains! Watch the floor proxy before you shove.',
+    halfW: 8.2,
+    halfD: 6.5,
+    banner: 'AISLE 3 · ENDCAP PROMO',
+    player: { x: -4.2, z: 3.55, yaw: Math.PI },
+    shelves: [
+      { x: -4.2, z: 2.4, yaw: 0, w: 3.0, d: 0.72, h: 2.45, theme: 0 },
+      { x: -3.8, z: 0.1, yaw: -0.785, w: 3.0, d: 0.72, h: 2.45, theme: 2 },
+      { x: 3.8, z: 0.0, yaw: 0.52, w: 3.2, d: 0.72, h: 2.45, theme: 1 },
+    ],
+    pests: [
+      { type: 'rat', speed: 1.75, a: [-4.6, -3.1], b: [-0.6, 0.9], startT: 0.28, dir: 1 },
+      { type: 'beetle', speed: 2.1, a: [-4.6, -3.1], b: [-0.6, 0.9], startT: 0.75, dir: -1 },
+      { type: 'beetle', speed: 2.2, a: [2.4, 2.77], b: [6.9, 0.17], startT: 0.25, dir: 1 },
+    ],
+  },
+  {
+    name: 'Crossfire',
+    hint: 'Circle behind a rack to choose its fall direction and catch crossing pests.',
+    halfW: 8.5,
+    halfD: 6.5,
+    banner: 'AISLE 4 · BEVERAGES',
+    player: { x: 0, z: 4.5, yaw: Math.PI },
+    shelves: [
+      { x: -4.5, z: -1.2, yaw: Math.PI / 2, w: 3.0, d: 0.72, h: 2.45, theme: 0 },
+      { x: -2.6, z: -1.2, yaw: 0.55, w: 3.0, d: 0.72, h: 2.45, theme: 2 },
+      { x: 3.8, z: -0.5, yaw: Math.PI / 2, w: 3.4, d: 0.72, h: 2.45, theme: 1 },
+    ],
+    pests: [
+      { type: 'rat', speed: 1.7, a: [-1.7, -2.5], b: [-1.7, 2.7], startT: 0.35, dir: 1 },
+      { type: 'beetle', speed: 2.0, a: [-4.0, 0.25], b: [0.8, 0.25], startT: 0.55, dir: -1 },
+      { type: 'rat', speed: 1.8, a: [5.4, -3.6], b: [5.4, 2.6], startT: 0.22, dir: 1 },
+      { type: 'beetle', speed: 2.1, a: [5.9, -3.6], b: [5.9, 2.6], startT: 0.78, dir: -1 },
+    ],
+  },
+  {
+    name: 'Produce Zigzag',
+    hint: 'Lead the pests! Shove early so the 3-rack zigzag catches them down the aisle.',
+    halfW: 9.0,
+    halfD: 7.0,
+    banner: 'AISLE 5 · SNACK ZIGZAG',
+    player: { x: -5.0, z: 4.4, yaw: Math.PI },
+    shelves: [
+      { x: -5.0, z: 3.3, yaw: 0, w: 3.0, d: 0.72, h: 2.45, theme: 0 },
+      { x: -4.8, z: 1.1, yaw: -0.68, w: 3.0, d: 0.72, h: 2.45, theme: 2 },
+      { x: -3.2, z: -0.95, yaw: 0.32, w: 3.0, d: 0.72, h: 2.45, theme: 1 },
+      { x: 4.2, z: 0.2, yaw: -Math.PI / 2, w: 3.4, d: 0.72, h: 2.45, theme: 0 },
+    ],
+    pests: [
+      { type: 'rat', speed: 1.65, a: [-6.8, 2.05], b: [-3.1, 2.05], startT: 0.36, dir: 1 },
+      { type: 'rat', speed: 1.9, a: [-6.0, -1.69], b: [-1.4, -3.21], startT: 0.24, dir: 1 },
+      { type: 'beetle', speed: 2.1, a: [-6.0, -1.69], b: [-1.4, -3.21], startT: 0.78, dir: -1 },
+      { type: 'beetle', speed: 2.05, a: [5.6, -3.2], b: [5.6, 3.6], startT: 0.24, dir: 1 },
+      { type: 'rat', speed: 1.85, a: [6.2, -3.2], b: [6.2, 3.6], startT: 0.76, dir: -1 },
+    ],
+  },
+  {
+    name: 'Midnight Clearance',
+    hint: 'Final shift! Trigger both angled chains to clear all six pests.',
+    halfW: 9.5,
+    halfD: 7.0,
+    banner: 'AISLE 6 · CLEARANCE',
+    player: { x: 0, z: 4.9, yaw: Math.PI },
+    shelves: [
+      { x: -7.2, z: 0.6, yaw: Math.PI / 2, w: 3.0, d: 0.72, h: 2.45, theme: 1 },
+      { x: -4.6, z: 0.5, yaw: -0.60, w: 3.0, d: 0.72, h: 2.45, theme: 2 },
+      { x: 4.4, z: 3.3, yaw: 0, w: 3.0, d: 0.72, h: 2.45, theme: 0 },
+      { x: 4.2, z: 1.1, yaw: 0.62, w: 3.0, d: 0.72, h: 2.45, theme: 2 },
+      { x: 2.6, z: -0.95, yaw: -0.32, w: 3.0, d: 0.72, h: 2.45, theme: 1 },
+    ],
+    pests: [
+      { type: 'rat', speed: 1.85, a: [-5.6, -2.07], b: [-1.8, 0.53], startT: 0.28, dir: 1 },
+      { type: 'beetle', speed: 2.2, a: [-5.6, -2.07], b: [-1.8, 0.53], startT: 0.72, dir: -1 },
+      { type: 'rat', speed: 1.75, a: [2.4, 2.2], b: [6.0, 2.2], startT: 0.42, dir: 1 },
+      { type: 'rat', speed: 1.65, a: [2.0, -0.1], b: [4.6, 0.8], startT: 0.52, dir: -1 },
+      { type: 'beetle', speed: 2.15, a: [1.0, -3.15], b: [5.2, -1.75], startT: 0.22, dir: 1 },
+      { type: 'beetle', speed: 2.15, a: [1.0, -3.15], b: [5.2, -1.75], startT: 0.78, dir: -1 },
+    ],
+  },
+];
+
+// ---- Procedural Textures ----
+function makeFloorTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#e7ece8';
+  g.fillRect(0, 0, 256, 256);
+  const tiles = 4;
+  const s = 256 / tiles;
+  for (let y = 0; y < tiles; y++) {
+    for (let x = 0; x < tiles; x++) {
+      g.fillStyle = (x + y) % 2 === 0 ? '#eef2ec' : '#d8e2dc';
+      g.fillRect(x * s + 2, y * s + 2, s - 4, s - 4);
+      g.fillStyle = 'rgba(255,255,255,0.28)';
+      g.fillRect(x * s + 4, y * s + 4, s - 10, 4);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeProxyTexture(isChain = false) {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 256;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, 128, 256);
+
+  const main = isChain ? 'rgba(42, 214, 158, 0.42)' : 'rgba(255, 136, 36, 0.46)';
+  const stripe = isChain ? 'rgba(18, 128, 92, 0.88)' : 'rgba(218, 72, 18, 0.92)';
+  g.fillStyle = main;
+  g.fillRect(4, 4, 120, 248);
+
+  // Forward chevrons pointing toward +V (landing direction)
+  g.strokeStyle = stripe;
+  g.lineWidth = 11;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  for (let y = 42; y <= 230; y += 56) {
+    g.beginPath();
+    g.moveTo(24, y + 20);
+    g.lineTo(64, y - 12);
+    g.lineTo(104, y + 20);
+    g.stroke();
+  }
+
+  g.strokeStyle = isChain ? '#108962' : '#d9480f';
+  g.lineWidth = 8;
+  g.strokeRect(4, 4, 120, 248);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeBannerTexture(text) {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 96;
+  const g = c.getContext('2d');
+  g.fillStyle = '#1e3242';
+  g.fillRect(0, 0, 512, 96);
+  g.fillStyle = '#ffd24a';
+  g.fillRect(0, 0, 512, 10);
+  g.fillRect(0, 86, 512, 10);
+  g.fillStyle = '#f8f5ec';
+  g.font = '800 34px system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, 256, 50);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// ---- Web Audio Synthesizer ----
+class ShelfAudio {
+  constructor(settings) {
+    this.settings = settings;
+    this.ctx = null;
+  }
+  ensure() {
+    if (this.settings.muted) return null;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!this.ctx) this.ctx = new AC();
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    return this.ctx.state === 'running' ? this.ctx : null;
+  }
+  playShove() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(68, now + 0.13);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+  playSlam(isChain = false) {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Heavy shelf impact thud
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(isChain ? 145 : 115, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.24);
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.27);
+
+    // Metallic clatter burst
+    const len = Math.floor(ctx.sampleRate * 0.18);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.32));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = isChain ? 1250 : 880;
+    filter.Q.value = 1.4;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.18, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    noise.connect(filter).connect(nGain).connect(ctx.destination);
+    noise.start(now);
+
+    if (isChain) {
+      const ping = ctx.createOscillator();
+      const pGain = ctx.createGain();
+      ping.type = 'triangle';
+      ping.frequency.setValueAtTime(520, now);
+      ping.frequency.exponentialRampToValueAtTime(790, now + 0.12);
+      pGain.gain.setValueAtTime(0.11, now);
+      pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      ping.connect(pGain).connect(ctx.destination);
+      ping.start(now);
+      ping.stop(now + 0.15);
+    }
+  }
+  playSquash(combo = 1) {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    const base = 420 + Math.min(combo, 4) * 90;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.65, now + 0.14);
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+  playHurt() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(75, now + 0.22);
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.24);
+  }
+}
+
+// ---- 2D Oriented Bounding Box Math (Deterministic Proxies & Colliders) ----
+function shelfAxes(yaw) {
+  return {
+    tx: Math.cos(yaw),
+    tz: -Math.sin(yaw),
+    nx: Math.sin(yaw),
+    nz: Math.cos(yaw),
+  };
+}
+
+function obbOverlap(a, b) {
+  // a, b: { cx, cz, ux, uz, vx, vz, hu, hv }
+  const axes = [
+    [a.ux, a.uz],
+    [a.vx, a.vz],
+    [b.ux, b.uz],
+    [b.vx, b.vz],
+  ];
+  const dx = b.cx - a.cx;
+  const dz = b.cz - a.cz;
+  for (let i = 0; i < 4; i++) {
+    const ax = axes[i][0];
+    const az = axes[i][1];
+    const dist = Math.abs(dx * ax + dz * az);
+    const ra = a.hu * Math.abs(a.ux * ax + a.uz * az) + a.hv * Math.abs(a.vx * ax + a.vz * az);
+    const rb = b.hu * Math.abs(b.ux * ax + b.uz * az) + b.hv * Math.abs(b.vx * ax + b.vz * az);
+    if (dist > ra + rb) return false;
+  }
+  return true;
+}
+
+function standingShelfObb(s) {
+  const ax = shelfAxes(s.yaw);
+  return {
+    cx: s.x,
+    cz: s.z,
+    ux: ax.tx,
+    uz: ax.tz,
+    vx: ax.nx,
+    vz: ax.nz,
+    hu: s.w * 0.5,
+    hv: s.d * 0.5,
+  };
+}
+
+function sweptShelfObb(s, side, reachDist, startOffset = 0.22) {
+  const ax = shelfAxes(s.yaw);
+  const fx = ax.nx * side;
+  const fz = ax.nz * side;
+  const len = Math.max(0.05, reachDist - startOffset);
+  const hx = s.x + fx * (s.d * 0.5);
+  const hz = s.z + fz * (s.d * 0.5);
+  const mid = startOffset + len * 0.5;
+  return {
+    cx: hx + fx * mid,
+    cz: hz + fz * mid,
+    ux: ax.tx,
+    uz: ax.tz,
+    vx: fx,
+    vz: fz,
+    hu: s.w * 0.5 - 0.06,
+    hv: len * 0.5,
+  };
+}
+
+function resolveCircleObb(px, pz, r, obb) {
+  const dx = px - obb.cx;
+  const dz = pz - obb.cz;
+  const lu = dx * obb.ux + dz * obb.uz;
+  const lv = dx * obb.vx + dz * obb.vz;
+  const cu = clamp(lu, -obb.hu, obb.hu);
+  const cv = clamp(lv, -obb.hv, obb.hv);
+  let rx = lu - cu;
+  let rz = lv - cv;
+  const d2 = rx * rx + rz * rz;
+  if (d2 >= r * r) return [px, pz];
+  if (d2 > 1e-6) {
+    const d = Math.sqrt(d2);
+    const push = r - d;
+    rx /= d;
+    rz /= d;
+    return [
+      px + (rx * obb.ux + rz * obb.vx) * push,
+      pz + (rx * obb.uz + rz * obb.vz) * push,
+    ];
+  }
+  const penU = obb.hu - Math.abs(lu);
+  const penV = obb.hv - Math.abs(lv);
+  if (penU < penV) {
+    const sign = lu >= 0 ? 1 : -1;
+    const shift = penU + r;
+    return [px + obb.ux * sign * shift, pz + obb.uz * sign * shift];
+  }
+  const sign = lv >= 0 ? 1 : -1;
+  const shift = penV + r;
+  return [px + obb.vx * sign * shift, pz + obb.vz * sign * shift];
+}
+
+function chooseInducedSide(fallFx, fallFz, fromShelf, targetShelf) {
+  const ax = shelfAxes(targetShelf.yaw);
+  const d = fallFx * ax.nx + fallFz * ax.nz;
+  if (Math.abs(d) >= 0.08) return d >= 0 ? 1 : -1;
+  const dx = targetShelf.x - fromShelf.x;
+  const dz = targetShelf.z - fromShelf.z;
+  return (dx * ax.nx + dz * ax.nz) >= 0 ? 1 : -1;
+}
+
+// ---- 3D Mesh Builders ----
+const SHELF_THEMES = [
+  { frame: '#d6453a', trim: '#ffd24a', boxes: ['#ffe066', '#4ecdc4', '#ff7b54', '#f7fff7'] },
+  { frame: '#2a72b5', trim: '#70e4c8', boxes: ['#72efdd', '#ffd166', '#ff6b6b', '#eef4f8'] },
+  { frame: '#2c8c69', trim: '#ffd24a', boxes: ['#ff9f1c', '#cbf3f0', '#e71d36', '#ffffff'] },
+];
+
+function createShelfVisual(shelf, proxyTex, chainProxyTex) {
+  const root = new THREE.Group();
+  root.position.set(shelf.x, 0, shelf.z);
+  root.rotation.y = shelf.yaw;
+
+  const hinge = new THREE.Group();
+  root.add(hinge);
+
+  const body = new THREE.Group();
+  hinge.add(body);
+
+  const theme = SHELF_THEMES[shelf.theme % SHELF_THEMES.length];
+  const frameMat = new THREE.MeshStandardMaterial({ color: theme.frame, roughness: 0.44, metalness: 0.25 });
+  const deckMat = new THREE.MeshStandardMaterial({ color: '#e6e3da', roughness: 0.52, metalness: 0.1 });
+  const darkMetalMat = new THREE.MeshStandardMaterial({ color: '#2b333b', roughness: 0.45, metalness: 0.55 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: theme.trim, roughness: 0.35, metalness: 0.1 });
+
+  const { w, d, h } = shelf;
+
+  // Heavy base kickplate (narrower than top so it visibly looks top-heavy)
+  const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.22, d * 0.92), darkMetalMat);
+  base.position.y = 0.11;
+  base.castShadow = true;
+  base.receiveShadow = true;
+  body.add(base);
+
+  // Corner uprights
+  const postGeo = new THREE.BoxGeometry(0.11, h, 0.11);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const post = new THREE.Mesh(postGeo, frameMat);
+      post.position.set(sx * (w * 0.5 - 0.06), h * 0.5, sz * (d * 0.5 - 0.06));
+      post.castShadow = true;
+      body.add(post);
+    }
+  }
+
+  // Open wire-frame spine so pests & proxies behind the rack stay clearly visible
+  const centerPost = new THREE.Mesh(new THREE.BoxGeometry(0.11, h - 0.16, 0.11), frameMat);
+  centerPost.position.y = h * 0.5;
+  centerPost.castShadow = true;
+  body.add(centerPost);
+  for (const barY of [0.68, 1.4, 2.12]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(w - 0.12, 0.05, 0.05), darkMetalMat);
+    bar.position.y = barY;
+    body.add(bar);
+  }
+
+  // Shelf tiers + stocked groceries (gaps between items let you see through)
+  const tierHeights = [0.34, 0.96, 1.58, h - 0.16];
+  const tierGeo = new THREE.BoxGeometry(w - 0.04, 0.07, d);
+  for (let t = 0; t < tierHeights.length; t++) {
+    const ty = tierHeights[t];
+    const deck = new THREE.Mesh(tierGeo, deckMat);
+    deck.position.y = ty;
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    body.add(deck);
+
+    // Price rail strip on both sides
+    for (const sz of [-1, 1]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(w - 0.04, 0.045, 0.02), trimMat);
+      rail.position.set(0, ty, sz * (d * 0.5 + 0.005));
+      body.add(rail);
+    }
+
+    // Grocery boxes & cans sitting on tiers
+    if (t < 3) {
+      const cols = Math.max(3, Math.floor(w / 0.72));
+      const step = (w - 0.36) / cols;
+      for (let i = 0; i < cols; i++) {
+        for (const sz of [-1, 1]) {
+          const seed = ((t * 17 + i * 7 + (sz > 0 ? 3 : 0)) % 97) / 97;
+          const color = theme.boxes[(t + i + (sz > 0 ? 1 : 0)) % theme.boxes.length];
+          const itemMat = new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.05 });
+          const ih = (t === 2 ? 0.44 : 0.36) + seed * 0.12;
+          const iw = step * 0.56;
+          const id = d * 0.30;
+          const isCan = (t + i) % 3 === 1;
+          const geo = isCan
+            ? new THREE.CylinderGeometry(iw * 0.36, iw * 0.36, ih, 10)
+            : new THREE.BoxGeometry(iw, ih, id);
+          const item = new THREE.Mesh(geo, itemMat);
+          item.position.set(-w * 0.5 + 0.18 + (i + 0.5) * step, ty + 0.035 + ih * 0.5, sz * d * 0.24);
+          item.castShadow = true;
+          body.add(item);
+        }
+      }
+    }
+  }
+
+  // Top-heavy promo stack on roof
+  const topCount = shelf.topHeavy ? 5 : 3;
+  for (let i = 0; i < topCount; i++) {
+    const bw = (w - 0.5) / topCount;
+    const bh = shelf.topHeavy ? 0.52 + (i % 2) * 0.16 : 0.36;
+    const mat = new THREE.MeshStandardMaterial({
+      color: theme.boxes[(i + 1) % theme.boxes.length],
+      roughness: 0.38,
+    });
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.86, bh, d * 0.88), mat);
+    crate.position.set(-w * 0.5 + 0.25 + (i + 0.5) * bw, h - 0.14 + bh * 0.5, 0);
+    crate.rotation.y = (i % 2 === 0 ? 0.04 : -0.05);
+    crate.castShadow = true;
+    body.add(crate);
+  }
+
+  // Push-ready floor glow outline around rack
+  const ringMat = new THREE.MeshBasicMaterial({ color: '#ffd24a', transparent: true, opacity: 0.0, side: THREE.DoubleSide });
+  const ring = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.36, d + 0.36), ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.025;
+  root.add(ring);
+
+  // Predictable Falling Proxy Mesh (oriented on floor in fall direction)
+  const proxyMat = new THREE.MeshBasicMaterial({
+    map: proxyTex,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const proxyMesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), proxyMat);
+  proxyMesh.rotation.x = -Math.PI / 2;
+  proxyMesh.position.y = 0.032;
+  proxyMesh.visible = false;
+  root.add(proxyMesh);
+
+  const chainProxyMat = new THREE.MeshBasicMaterial({
+    map: chainProxyTex,
+    transparent: true,
+    opacity: 0.68,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const chainProxyMesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), chainProxyMat);
+  chainProxyMesh.rotation.x = -Math.PI / 2;
+  chainProxyMesh.position.y = 0.03;
+  chainProxyMesh.visible = false;
+  root.add(chainProxyMesh);
+
+  return { root, hinge, body, ringMat, proxyMesh, chainProxyMesh };
+}
+
+function createPlayerVisual() {
+  const root = new THREE.Group();
+  const bodyPivot = new THREE.Group();
+  root.add(bodyPivot);
+
+  const pantsMat = new THREE.MeshStandardMaterial({ color: '#243042', roughness: 0.6 });
+  const shirtMat = new THREE.MeshStandardMaterial({ color: '#f3f1e8', roughness: 0.5 });
+  const apronMat = new THREE.MeshStandardMaterial({ color: '#1b998b', roughness: 0.45 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: '#f2be96', roughness: 0.55 });
+  const capMat = new THREE.MeshStandardMaterial({ color: '#ffd24a', roughness: 0.35 });
+  const gloveMat = new THREE.MeshStandardMaterial({ color: '#ff7b54', roughness: 0.4 });
+
+  const legGeo = new THREE.BoxGeometry(0.2, 0.48, 0.2);
+  const legL = new THREE.Mesh(legGeo, pantsMat);
+  legL.position.set(-0.13, 0.24, 0);
+  legL.castShadow = true;
+  const legR = new THREE.Mesh(legGeo, pantsMat);
+  legR.position.set(0.13, 0.24, 0);
+  legR.castShadow = true;
+  bodyPivot.add(legL, legR);
+
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.62, 0.34), shirtMat);
+  torso.position.y = 0.78;
+  torso.castShadow = true;
+  bodyPivot.add(torso);
+
+  const apron = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.56, 0.06), apronMat);
+  apron.position.set(0, 0.73, 0.17);
+  bodyPivot.add(apron);
+
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.38, 0.38), skinMat);
+  head.position.y = 1.29;
+  head.castShadow = true;
+  bodyPivot.add(head);
+
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.14, 0.42), capMat);
+  cap.position.set(0, 1.5, 0.01);
+  cap.castShadow = true;
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.2), capMat);
+  visor.position.set(0, 1.44, 0.24);
+  bodyPivot.add(cap, visor);
+
+  const armGeo = new THREE.BoxGeometry(0.16, 0.44, 0.16);
+  const armL = new THREE.Group();
+  armL.position.set(-0.34, 0.98, 0.04);
+  const armLMesh = new THREE.Mesh(armGeo, shirtMat);
+  armLMesh.position.y = -0.16;
+  const gloveL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.18), gloveMat);
+  gloveL.position.set(0, -0.38, 0.04);
+  armL.add(armLMesh, gloveL);
+
+  const armR = new THREE.Group();
+  armR.position.set(0.34, 0.98, 0.04);
+  const armRMesh = new THREE.Mesh(armGeo, shirtMat);
+  armRMesh.position.y = -0.16;
+  const gloveR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.18), gloveMat);
+  gloveR.position.set(0, -0.38, 0.04);
+  armR.add(armRMesh, gloveR);
+
+  bodyPivot.add(armL, armR);
+
+  // Subtle floor ring under player
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.32, 0.42, 24),
+    new THREE.MeshBasicMaterial({ color: '#1b998b', transparent: true, opacity: 0.75, side: THREE.DoubleSide })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.025;
+  root.add(ring);
+
+  return { root, bodyPivot, legL, legR, armL, armR };
+}
+
+function createPestVisual(type) {
+  const root = new THREE.Group();
+  const bodyPivot = new THREE.Group();
+  root.add(bodyPivot);
+
+  if (type === 'beetle') {
+    const shellMat = new THREE.MeshStandardMaterial({ color: '#2b8a57', roughness: 0.26, metalness: 0.35 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: '#ff5d47', roughness: 0.35 });
+    const eyeMat = new THREE.MeshBasicMaterial({ color: '#ffe45e' });
+
+    const shell = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.36, 0.74), shellMat);
+    shell.position.y = 0.3;
+    shell.castShadow = true;
+    bodyPivot.add(shell);
+
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.38, 0.68), trimMat);
+    stripe.position.y = 0.31;
+    bodyPivot.add(stripe);
+
+    const hornL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.26), trimMat);
+    hornL.position.set(-0.16, 0.26, 0.44);
+    const hornR = hornL.clone();
+    hornR.position.x = 0.16;
+    bodyPivot.add(hornL, hornR);
+
+    for (const sx of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), eyeMat);
+      eye.position.set(sx * 0.16, 0.36, 0.36);
+      bodyPivot.add(eye);
+    }
+  } else {
+    // Scuttle Rat
+    const furMat = new THREE.MeshStandardMaterial({ color: '#6b5b7b', roughness: 0.65 });
+    const earMat = new THREE.MeshStandardMaterial({ color: '#f4a4b8', roughness: 0.5 });
+    const eyeMat = new THREE.MeshBasicMaterial({ color: '#ffd24a' });
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.34, 0.68), furMat);
+    torso.position.y = 0.24;
+    torso.castShadow = true;
+    bodyPivot.add(torso);
+
+    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.26), furMat);
+    snout.position.set(0, 0.22, 0.42);
+    bodyPivot.add(snout);
+
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), earMat);
+    nose.position.set(0, 0.24, 0.56);
+    bodyPivot.add(nose);
+
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.05, 10), earMat);
+      ear.rotation.x = Math.PI / 2;
+      ear.position.set(sx * 0.2, 0.44, 0.2);
+      bodyPivot.add(ear);
+
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), eyeMat);
+      eye.position.set(sx * 0.12, 0.31, 0.4);
+      bodyPivot.add(eye);
+    }
+
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.48), earMat);
+    tail.position.set(0, 0.18, -0.52);
+    bodyPivot.add(tail);
+  }
+
+  // Danger outline ring on floor
+  const dangerRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.32, 0.43, 20),
+    new THREE.MeshBasicMaterial({ color: '#ff5c5c', transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+  );
+  dangerRing.rotation.x = -Math.PI / 2;
+  dangerRing.position.y = 0.025;
+  root.add(dangerRing);
+
+  return { root, bodyPivot, dangerRing };
+}
+
+// ---- Main Game Mount ----
+mountGame({
+  id: 'shelf-strike',
+  title: 'Shelf Strike',
+  tagline: 'Shove top-heavy supermarket racks into domino chains to squash scurrying pests.',
+  controls: 'Arrows move · Space shoves · R restarts · Esc pauses',
+  accent: '#ffd24a',
+  mode: '3d',
+  levels: LEVELS.map(({ name, hint }) => ({ name, hint })),
+  setup({ canvas, stage, input, win, lose, hint, sfx, settings }) {
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.04;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#1a222b');
+    scene.fog = new THREE.Fog('#1a222b', 28, 60);
+
+    const camera = new THREE.PerspectiveCamera(44, 960 / 540, 0.2, 100);
+
+    const hemi = new THREE.HemisphereLight('#fffdf5', '#4b5a69', 0.95);
+    scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight('#fff6e0', 1.45);
+    sun.position.set(8, 17, 11);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 48;
+    sun.shadow.camera.left = -14;
+    sun.shadow.camera.right = 14;
+    sun.shadow.camera.top = 12;
+    sun.shadow.camera.bottom = -12;
+    sun.shadow.bias = -0.0008;
+    scene.add(sun);
+
+    const worldGroup = new THREE.Group();
+    scene.add(worldGroup);
+
+    const floorTex = makeFloorTexture();
+    const proxyTex = makeProxyTexture(false);
+    const chainProxyTex = makeProxyTexture(true);
+    const audio = new ShelfAudio(settings);
+
+    // Extra HUD elements
+    const hudStats = document.createElement('div');
+    hudStats.className = 'ss-hud-stats';
+    stage.append(hudStats);
+
+    const promptEl = document.createElement('div');
+    promptEl.className = 'ss-prompt';
+    promptEl.hidden = true;
+    stage.append(promptEl);
+
+    const calloutEl = document.createElement('div');
+    calloutEl.className = 'ss-callout';
+    stage.append(calloutEl);
+
+    let state = null;
+    let viewportW = 960;
+    let viewportH = 540;
+
+    function showCallout(text, kind = '') {
+      state.calloutTimer = 1.15;
+      calloutEl.textContent = text;
+      calloutEl.className = 'ss-callout is-visible' + (kind ? ` is-${kind}` : '');
+    }
+
+    function spawnDebris(cx, cz, fx, fz, count = 14) {
+      const palette = ['#ffd24a', '#ff6b6b', '#4ecdc4', '#fff5e4', '#ff9f1c'];
+      for (let i = 0; i < count; i++) {
+        const color = palette[i % palette.length];
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(0.22, 0.24, 0.18),
+          new THREE.MeshStandardMaterial({ color, roughness: 0.45 })
+        );
+        mesh.position.set(
+          cx + (Math.random() - 0.5) * 1.4,
+          0.35 + Math.random() * 0.55,
+          cz + (Math.random() - 0.5) * 1.4
+        );
+        mesh.castShadow = true;
+        worldGroup.add(mesh);
+        state.debris.push({
+          mesh,
+          vx: fx * (2.2 + Math.random() * 2.5) + (Math.random() - 0.5) * 3.4,
+          vy: 2.6 + Math.random() * 3.2,
+          vz: fz * (2.2 + Math.random() * 2.5) + (Math.random() - 0.5) * 3.4,
+          rx: (Math.random() - 0.5) * 9,
+          rz: (Math.random() - 0.5) * 9,
+          life: 1.0,
+        });
+      }
+    }
+
+    function spawnShockwave(x, z, radius = 2.0, color = '#ffd24a') {
+      const mesh = new THREE.Mesh(
+        new THREE.RingGeometry(0.4, 0.65, 28),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+      );
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(x, 0.04, z);
+      worldGroup.add(mesh);
+      state.rings.push({ mesh, age: 0, maxAge: 0.36, maxScale: radius * 1.6 });
+    }
+
+    function updateHud() {
+      const alivePests = state.pests.filter(p => p.alive).length;
+      const standingShelves = state.shelves.filter(s => s.status === 'standing').length;
+      const hearts = '♥ '.repeat(state.hp).trim() || '0';
+      hudStats.innerHTML =
+        `<span class="ss-pill">Aisle <strong>${state.levelIndex + 1}/${LEVELS.length}</strong></span>` +
+        `<span class="ss-pill${alivePests > 0 ? '' : ' is-done'}">Pests <strong>${alivePests}</strong></span>` +
+        `<span class="ss-pill">Shelves <strong>${standingShelves}</strong></span>` +
+        `<span class="ss-pill${state.hp <= 1 ? ' is-alert' : ''}">HP <strong>${hearts}</strong></span>`;
+    }
+
+    function buildArena(lvl) {
+      const { halfW, halfD, banner } = lvl;
+      const tex = floorTex.clone();
+      tex.needsUpdate = true;
+      tex.repeat.set(halfW, halfD);
+
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(halfW * 2, halfD * 2),
+        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.72, metalness: 0.06 })
+      );
+      floor.rotation.x = -Math.PI / 2;
+      floor.receiveShadow = true;
+      worldGroup.add(floor);
+
+      // Supermarket back & side perimeter walls
+      const wallMat = new THREE.MeshStandardMaterial({ color: '#2b3847', roughness: 0.8 });
+      const stripeMat = new THREE.MeshStandardMaterial({ color: '#ffd24a', roughness: 0.5 });
+
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 1.2, 3.6, 0.6), wallMat);
+      backWall.position.set(0, 1.8, -halfD - 0.3);
+      backWall.receiveShadow = true;
+      worldGroup.add(backWall);
+
+      const sign = new THREE.Mesh(
+        new THREE.PlaneGeometry(Math.min(10, halfW * 1.3), 1.35),
+        new THREE.MeshBasicMaterial({ map: makeBannerTexture(banner) })
+      );
+      sign.position.set(0, 2.55, -halfD + 0.02);
+      worldGroup.add(sign);
+
+      for (const sx of [-1, 1]) {
+        const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.6, 2.4, halfD * 2 + 0.6), wallMat);
+        sideWall.position.set(sx * (halfW + 0.3), 1.2, 0);
+        sideWall.receiveShadow = true;
+        worldGroup.add(sideWall);
+
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.18, halfD * 2 + 0.6), stripeMat);
+        trim.position.set(sx * (halfW + 0.3), 2.35, 0);
+        worldGroup.add(trim);
+      }
+
+      // Low front rail so player stays visibly inside aisle
+      const frontCurb = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 0.8, 0.36, 0.4), wallMat);
+      frontCurb.position.set(0, 0.18, halfD + 0.2);
+      worldGroup.add(frontCurb);
+    }
+
+    function start(levelIndex) {
+      while (worldGroup.children.length) worldGroup.remove(worldGroup.children[0]);
+      calloutEl.className = 'ss-callout';
+      promptEl.hidden = true;
+
+      const lvl = LEVELS[levelIndex];
+      buildArena(lvl);
+
+      const playerVis = createPlayerVisual();
+      worldGroup.add(playerVis.root);
+      playerVis.root.position.set(lvl.player.x, 0, lvl.player.z);
+      playerVis.root.rotation.y = lvl.player.yaw;
+
+      const shelves = lvl.shelves.map((def, idx) => {
+        const vis = createShelfVisual(def, proxyTex, chainProxyTex);
+        worldGroup.add(vis.root);
+        return {
+          id: idx,
+          ...def,
+          vis,
+          status: 'standing', // 'standing' | 'falling' | 'fallen'
+          side: 1,
+          angle: 0,
+          angVel: 0,
+          triggeredChildren: new Set(),
+          crushedAny: false,
+          isChainChild: false,
+        };
+      });
+
+      const pests = lvl.pests.map((def, idx) => {
+        const vis = createPestVisual(def.type);
+        worldGroup.add(vis.root);
+
+        // Draw subtle path guide dots on the floor so creature paths are readable
+        const ax = def.a[0], az = def.a[1];
+        const bx = def.b[0], bz = def.b[1];
+        const dist = Math.hypot(bx - ax, bz - az);
+        const dots = Math.max(4, Math.floor(dist / 0.72));
+        const dotMat = new THREE.MeshBasicMaterial({
+          color: def.type === 'beetle' ? '#ff8b78' : '#b79ced',
+          transparent: true,
+          opacity: 0.48,
+        });
+        const dotGeo = new THREE.CircleGeometry(0.075, 8);
+        for (let i = 0; i <= dots; i++) {
+          const t = i / dots;
+          const m = new THREE.Mesh(dotGeo, dotMat);
+          m.rotation.x = -Math.PI / 2;
+          m.position.set(lerp(ax, bx, t), 0.018, lerp(az, bz, t));
+          worldGroup.add(m);
+        }
+
+        const px = lerp(ax, bx, def.startT);
+        const pz = lerp(az, bz, def.startT);
+        vis.root.position.set(px, 0, pz);
+        return {
+          id: idx,
+          ...def,
+          x: px,
+          z: pz,
+          t: def.startT,
+          dir: def.dir,
+          len: Math.max(0.1, dist),
+          yaw: Math.atan2((bx - ax) * def.dir, (bz - az) * def.dir),
+          alive: true,
+          squashTimer: 0,
+          vis,
+        };
+      });
+
+      state = {
+        levelIndex,
+        lvl,
+        elapsed: 0,
+        ended: false,
+        endTimer: 0,
+        endResult: null,
+        endMsg: '',
+        hp: 2,
+        invuln: 0,
+        hitstop: 0,
+        shake: 0,
+        calloutTimer: 0,
+        chainCombo: 0,
+        player: {
+          x: lvl.player.x,
+          z: lvl.player.z,
+          vx: 0,
+          vz: 0,
+          yaw: lvl.player.yaw,
+          shoveAnim: 0,
+          shoveCooldown: 0,
+          lungeTimer: 0,
+          lungeX: 0,
+          lungeZ: 0,
+          vis: playerVis,
+        },
+        shelves,
+        pests,
+        debris: [],
+        rings: [],
+        target: null,
+      };
+
+      updateCamera();
+      updateTargetPreview();
+      updateHud();
+      hint(lvl.hint);
+    }
+
+    function findPushTarget() {
+      const p = state.player;
+      const fx = Math.sin(p.yaw);
+      const fz = Math.cos(p.yaw);
+
+      let best = null;
+      let bestScore = -Infinity;
+
+      for (const s of state.shelves) {
+        if (s.status !== 'standing') continue;
+        const ax = shelfAxes(s.yaw);
+        const dx = p.x - s.x;
+        const dz = p.z - s.z;
+        const lu = dx * ax.tx + dz * ax.tz;
+        const lv = dx * ax.nx + dz * ax.nz;
+
+        if (Math.abs(lu) > s.w * 0.5 + 0.48) continue;
+        const distFromFace = Math.abs(lv) - s.d * 0.5;
+        if (distFromFace > SHOVE_REACH) continue;
+
+        const side = lv >= 0 ? -1 : 1; // push away from player
+        const fallFx = ax.nx * side;
+        const fallFz = ax.nz * side;
+        const align = fx * fallFx + fz * fallFz;
+        if (align < -0.35) continue;
+
+        const score = align * 2.2 - Math.max(0, distFromFace) * 1.6 - Math.abs(lu) * 0.15;
+        if (score > bestScore) {
+          bestScore = score;
+          best = { shelf: s, side, fallFx, fallFz };
+        }
+      }
+      return best;
+    }
+
+    function predictChain(startShelf, startSide) {
+      const chain = [];
+      const visited = new Set([startShelf.id]);
+      const queue = [{ shelf: startShelf, side: startSide }];
+      while (queue.length) {
+        const cur = queue.shift();
+        const obb = sweptShelfObb(cur.shelf, cur.side, cur.shelf.h, 0.22);
+        const ax = shelfAxes(cur.shelf.yaw);
+        const ffx = ax.nx * cur.side;
+        const ffz = ax.nz * cur.side;
+        for (const other of state.shelves) {
+          if (other.status !== 'standing' || visited.has(other.id)) continue;
+          if (obbOverlap(obb, standingShelfObb(other))) {
+            visited.add(other.id);
+            const nextSide = chooseInducedSide(ffx, ffz, cur.shelf, other);
+            const entry = { shelf: other, side: nextSide };
+            chain.push(entry);
+            queue.push(entry);
+          }
+        }
+      }
+      return chain;
+    }
+
+    function updateTargetPreview() {
+      for (const s of state.shelves) {
+        s.vis.ringMat.opacity = 0;
+        s.vis.proxyMesh.visible = false;
+        s.vis.chainProxyMesh.visible = false;
+        if (s.status === 'standing') {
+          s.vis.body.rotation.z = 0;
+        }
+      }
+      const target = findPushTarget();
+      state.target = target;
+      if (!target) {
+        promptEl.hidden = true;
+        return;
+      }
+
+      const { shelf, side } = target;
+      shelf.vis.ringMat.opacity = 0.55;
+      shelf.vis.proxyMesh.visible = true;
+      shelf.vis.proxyMesh.position.set(0, 0.032, side * (shelf.d * 0.5 + shelf.h * 0.5));
+      shelf.vis.proxyMesh.rotation.z = side === 1 ? Math.PI : 0;
+
+      const chain = predictChain(shelf, side);
+      for (const link of chain) {
+        const cs = link.shelf;
+        cs.vis.chainProxyMesh.visible = true;
+        cs.vis.chainProxyMesh.position.set(0, 0.03, link.side * (cs.d * 0.5 + cs.h * 0.5));
+        cs.vis.chainProxyMesh.rotation.z = link.side === 1 ? Math.PI : 0;
+      }
+
+      // Position contextual SPACE prompt above targeted rack
+      const worldPos = new THREE.Vector3(shelf.x, shelf.h + 0.45, shelf.z);
+      worldPos.project(camera);
+      if (worldPos.z < 1) {
+        promptEl.hidden = false;
+        promptEl.style.left = `${(worldPos.x * 0.5 + 0.5) * viewportW}px`;
+        promptEl.style.top = `${(-worldPos.y * 0.5 + 0.5) * viewportH}px`;
+        promptEl.textContent = chain.length > 0 ? `SPACE · SHOVE (${chain.length + 1}x CHAIN)` : 'SPACE · SHOVE';
+      } else {
+        promptEl.hidden = true;
+      }
+    }
+
+    function triggerShelfFall(shelf, side, isChainChild = false) {
+      if (shelf.status !== 'standing') return;
+      shelf.status = 'falling';
+      shelf.side = side;
+      shelf.angle = 0.03;
+      shelf.angVel = isChainChild ? 1.85 : 1.55;
+      shelf.isChainChild = isChainChild;
+      shelf.vis.hinge.position.set(0, 0, side * shelf.d * 0.5);
+      shelf.vis.body.position.set(0, 0, -side * shelf.d * 0.5);
+      shelf.vis.body.rotation.z = 0;
+
+      if (!isChainChild) {
+        state.chainCombo = 0;
+        audio.playShove();
+        sfx('hit');
+      } else {
+        state.chainCombo += 1;
+        audio.playSlam(true);
+        showCallout(`CHAIN x${state.chainCombo + 1}!`, 'chain');
+        const ax = shelfAxes(shelf.yaw);
+        spawnShockwave(shelf.x, shelf.z, 1.4, '#6bf2b8');
+        spawnDebris(shelf.x, shelf.z, ax.nx * side, ax.nz * side, 8);
+        if (!settings.reducedMotion) {
+          state.hitstop = Math.max(state.hitstop, 0.04);
+          state.shake = Math.max(state.shake, 0.24);
+        }
+      }
+    }
+
+    function attemptShove() {
+      const p = state.player;
+      if (p.shoveCooldown > 0 || state.ended) return;
+      p.shoveCooldown = 0.28;
+      p.shoveAnim = 0.22;
+
+      let target = findPushTarget();
+      if (!target) {
+        // Brief forward shove lunge so near-edge presses still feel generous
+        const fx = Math.sin(p.yaw);
+        const fz = Math.cos(p.yaw);
+        p.lungeTimer = 0.14;
+        p.lungeX = fx * (SHOVE_LUNGE_DIST / 0.14);
+        p.lungeZ = fz * (SHOVE_LUNGE_DIST / 0.14);
+        audio.playShove();
+        return;
+      }
+
+      // Snap facing smoothly toward fall direction for clear shove pose
+      p.yaw = Math.atan2(target.fallFx, target.fallFz);
+      triggerShelfFall(target.shelf, target.side, false);
+      updateHud();
+    }
+
+    function updateShelves(dt) {
+      for (const s of state.shelves) {
+        if (s.status !== 'falling') continue;
+        // Inverted-pendulum acceleration for readable fall curve (~0.5s total)
+        s.angVel += (4.8 + 8.5 * Math.sin(s.angle)) * dt;
+        s.angle += s.angVel * dt;
+
+        const ax = shelfAxes(s.yaw);
+        const fallFx = ax.nx * s.side;
+        const fallFz = ax.nz * s.side;
+        const reach = s.h * Math.sin(Math.min(s.angle, Math.PI / 2));
+
+        // Domino trigger check against standing shelves
+        if (s.angle >= 0.18) {
+          const swept = sweptShelfObb(s, s.side, reach, 0.22);
+          for (const other of state.shelves) {
+            if (other.status !== 'standing' || s.triggeredChildren.has(other.id)) continue;
+            if (obbOverlap(swept, standingShelfObb(other))) {
+              s.triggeredChildren.add(other.id);
+              const nextSide = chooseInducedSide(fallFx, fallFz, s, other);
+              triggerShelfFall(other, nextSide, true);
+              updateHud();
+            }
+          }
+        }
+
+        // Crush check against living pests
+        if (s.angle >= 0.68) {
+          const hx = s.x + fallFx * (s.d * 0.5);
+          const hz = s.z + fallFz * (s.d * 0.5);
+          const clampedAngle = Math.min(s.angle, Math.PI / 2);
+          let crushedNow = 0;
+
+          for (const pest of state.pests) {
+            if (!pest.alive) continue;
+            const dx = pest.x - hx;
+            const dz = pest.z - hz;
+            const u = dx * ax.tx + dz * ax.tz;
+            const v = dx * fallFx + dz * fallFz;
+
+            if (Math.abs(u) <= s.w * 0.5 + PEST_RADIUS * 0.65 &&
+                v >= -0.2 &&
+                v <= s.h * Math.sin(clampedAngle) + PEST_RADIUS * 0.65) {
+              const shelfY = Math.max(0, v) * Math.cos(clampedAngle);
+              if (shelfY <= PEST_HEIGHT + 0.16 || clampedAngle >= Math.PI * 0.47) {
+                pest.alive = false;
+                pest.squashTimer = 0.55;
+                s.crushedAny = true;
+                crushedNow++;
+              }
+            }
+          }
+          if (crushedNow > 0) {
+            audio.playSquash(crushedNow);
+            sfx('score');
+            if (crushedNow >= 2) showCallout('DOUBLE CRUSH!', 'chain');
+            else if (!s.isChainChild) showCallout('CRUSH!');
+            updateHud();
+          }
+        }
+
+        // Landed flat on floor
+        if (s.angle >= Math.PI / 2) {
+          s.angle = Math.PI / 2;
+          s.status = 'fallen';
+          s.vis.hinge.rotation.x = s.side * s.angle;
+
+          const landCx = s.x + fallFx * (s.d * 0.5 + s.h * 0.5);
+          const landCz = s.z + fallFz * (s.d * 0.5 + s.h * 0.5);
+          audio.playSlam(false);
+          spawnShockwave(landCx, landCz, s.w * 0.55, s.crushedAny ? '#ffd24a' : '#aab6c4');
+          spawnDebris(landCx, landCz, fallFx, fallFz, 14);
+
+          if (!settings.reducedMotion) {
+            state.shake = Math.max(state.shake, 0.28);
+            if (s.crushedAny) state.hitstop = Math.max(state.hitstop, 0.045);
+          }
+          if (!s.crushedAny && s.triggeredChildren.size === 0) {
+            showCallout('MISSED!', 'warn');
+          }
+          updateHud();
+        } else {
+          s.vis.hinge.rotation.x = s.side * s.angle;
+        }
+      }
+    }
+
+    function updatePests(dt) {
+      const p = state.player;
+      for (const pest of state.pests) {
+        if (!pest.alive) {
+          if (pest.squashTimer > 0) {
+            pest.squashTimer = Math.max(0, pest.squashTimer - dt);
+            const k = pest.squashTimer / 0.55;
+            pest.vis.bodyPivot.scale.set(1.35, 0.14, 1.35);
+            pest.vis.dangerRing.visible = false;
+            pest.vis.root.visible = k > 0.05;
+          }
+          continue;
+        }
+
+        const step = (pest.speed * dt) / pest.len;
+        pest.t += pest.dir * step;
+        if (pest.t >= 1) {
+          pest.t = 1 - (pest.t - 1);
+          pest.dir = -1;
+        } else if (pest.t <= 0) {
+          pest.t = -pest.t;
+          pest.dir = 1;
+        }
+        pest.x = lerp(pest.a[0], pest.b[0], pest.t);
+        pest.z = lerp(pest.a[1], pest.b[1], pest.t);
+        pest.yaw = Math.atan2((pest.b[0] - pest.a[0]) * pest.dir, (pest.b[1] - pest.a[1]) * pest.dir);
+
+        pest.vis.root.position.set(pest.x, 0, pest.z);
+        pest.vis.root.rotation.y = pest.yaw;
+        pest.vis.bodyPivot.position.y = Math.abs(Math.sin(state.elapsed * (pest.type === 'beetle' ? 14 : 11) + pest.id)) * 0.06;
+
+        // Player contact check
+        if (state.invuln <= 0 && !state.ended) {
+          const dx = p.x - pest.x;
+          const dz = p.z - pest.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < PLAYER_RADIUS + PEST_RADIUS) {
+            state.hp -= 1;
+            state.invuln = 1.15;
+            const nx = dist > 1e-4 ? dx / dist : 0;
+            const nz = dist > 1e-4 ? dz / dist : 1;
+            p.x += nx * 0.75;
+            p.z += nz * 0.75;
+            audio.playHurt();
+            sfx('fail');
+            showCallout(state.hp > 0 ? 'OUCH! WATCH OUT!' : 'OVERRUN!', 'warn');
+            if (!settings.reducedMotion) state.shake = 0.34;
+            updateHud();
+            if (state.hp <= 0) {
+              state.ended = true;
+              state.endResult = 'lose';
+              state.endMsg = 'The supermarket pests knocked you out!';
+              state.endTimer = 0.45;
+            }
+          }
+        }
+      }
+    }
+
+    function updatePlayer(dt) {
+      const p = state.player;
+      if (p.shoveCooldown > 0) p.shoveCooldown = Math.max(0, p.shoveCooldown - dt);
+      if (p.shoveAnim > 0) p.shoveAnim = Math.max(0, p.shoveAnim - dt);
+
+      if (input.pressed('Space')) attemptShove();
+
+      let mx = 0;
+      let mz = 0;
+      if (input.down('ArrowLeft') || input.down('KeyA')) mx -= 1;
+      if (input.down('ArrowRight') || input.down('KeyD')) mx += 1;
+      if (input.down('ArrowUp') || input.down('KeyW')) mz -= 1;
+      if (input.down('ArrowDown') || input.down('KeyS')) mz += 1;
+
+      if (p.lungeTimer > 0) {
+        p.lungeTimer = Math.max(0, p.lungeTimer - dt);
+        p.x += p.lungeX * dt;
+        p.z += p.lungeZ * dt;
+        const lungeHit = findPushTarget();
+        if (lungeHit) {
+          p.lungeTimer = 0;
+          p.yaw = Math.atan2(lungeHit.fallFx, lungeHit.fallFz);
+          triggerShelfFall(lungeHit.shelf, lungeHit.side, false);
+          updateHud();
+        }
+      } else if (mx !== 0 || mz !== 0) {
+        const len = Math.hypot(mx, mz);
+        mx /= len;
+        mz /= len;
+        p.vx = mx * PLAYER_SPEED;
+        p.vz = mz * PLAYER_SPEED;
+        p.x += p.vx * dt;
+        p.z += p.vz * dt;
+        p.yaw = Math.atan2(mx, mz);
+      } else {
+        p.vx = 0;
+        p.vz = 0;
+      }
+
+      // Arena bounds & standing shelf collision
+      const { halfW, halfD } = state.lvl;
+      p.x = clamp(p.x, -halfW + PLAYER_RADIUS + 0.15, halfW - PLAYER_RADIUS - 0.15);
+      p.z = clamp(p.z, -halfD + PLAYER_RADIUS + 0.15, halfD - PLAYER_RADIUS - 0.15);
+      for (const s of state.shelves) {
+        if (s.status !== 'standing') continue;
+        const resolved = resolveCircleObb(p.x, p.z, PLAYER_RADIUS, standingShelfObb(s));
+        p.x = resolved[0];
+        p.z = resolved[1];
+      }
+      p.x = clamp(p.x, -halfW + PLAYER_RADIUS + 0.15, halfW - PLAYER_RADIUS - 0.15);
+      p.z = clamp(p.z, -halfD + PLAYER_RADIUS + 0.15, halfD - PLAYER_RADIUS - 0.15);
+
+      // Animate player rig
+      const moving = Math.hypot(p.vx, p.vz) > 0.2;
+      const walkPhase = state.elapsed * 13;
+      p.vis.root.position.set(p.x, 0, p.z);
+      p.vis.root.rotation.y = p.yaw;
+      p.vis.bodyPivot.visible = state.invuln <= 0 || Math.floor(state.invuln * 16) % 2 === 0;
+
+      if (p.shoveAnim > 0) {
+        const t = p.shoveAnim / 0.22;
+        p.vis.armL.rotation.x = -1.45 * t;
+        p.vis.armR.rotation.x = -1.45 * t;
+        p.vis.bodyPivot.rotation.x = 0.22 * t;
+      } else if (moving) {
+        p.vis.legL.rotation.x = Math.sin(walkPhase) * 0.55;
+        p.vis.legR.rotation.x = -Math.sin(walkPhase) * 0.55;
+        p.vis.armL.rotation.x = -Math.sin(walkPhase) * 0.45 - 0.25;
+        p.vis.armR.rotation.x = Math.sin(walkPhase) * 0.45 - 0.25;
+        p.vis.bodyPivot.position.y = Math.abs(Math.sin(walkPhase)) * 0.06;
+        p.vis.bodyPivot.rotation.x = 0.06;
+      } else {
+        p.vis.legL.rotation.x = 0;
+        p.vis.legR.rotation.x = 0;
+        p.vis.armL.rotation.x = -0.35;
+        p.vis.armR.rotation.x = -0.35;
+        p.vis.bodyPivot.position.y = 0;
+        p.vis.bodyPivot.rotation.x = 0;
+      }
+    }
+
+    function updateEffects(dt) {
+      for (let i = state.debris.length - 1; i >= 0; i--) {
+        const d = state.debris[i];
+        d.life -= dt;
+        d.vy -= 14.5 * dt;
+        d.mesh.position.x += d.vx * dt;
+        d.mesh.position.y += d.vy * dt;
+        d.mesh.position.z += d.vz * dt;
+        d.mesh.rotation.x += d.rx * dt;
+        d.mesh.rotation.z += d.rz * dt;
+        if (d.mesh.position.y < 0.12) {
+          d.mesh.position.y = 0.12;
+          d.vy = Math.abs(d.vy) * 0.32;
+          d.vx *= 0.65;
+          d.vz *= 0.65;
+        }
+        if (d.life <= 0) {
+          worldGroup.remove(d.mesh);
+          state.debris.splice(i, 1);
+        }
+      }
+
+      for (let i = state.rings.length - 1; i >= 0; i--) {
+        const r = state.rings[i];
+        r.age += dt;
+        const p = r.age / r.maxAge;
+        if (p >= 1) {
+          worldGroup.remove(r.mesh);
+          state.rings.splice(i, 1);
+        } else {
+          const s = lerp(0.5, r.maxScale, p);
+          r.mesh.scale.set(s, s, 1);
+          r.mesh.material.opacity = (1 - p) * 0.85;
+        }
+      }
+    }
+
+    function checkRoundOutcome(dt) {
+      if (state.ended) {
+        state.endTimer -= dt;
+        if (state.endTimer <= 0) {
+          if (state.endResult === 'win') win(state.endMsg);
+          else lose(state.endMsg);
+        }
+        return;
+      }
+
+      const alivePests = state.pests.filter(p => p.alive).length;
+      if (alivePests === 0) {
+        state.ended = true;
+        state.endResult = 'win';
+        state.endMsg = state.levelIndex === LEVELS.length - 1
+          ? 'Every aisle cleared! You swept the midnight pest wave.'
+          : `All ${state.pests.length} pests flattened!`;
+        state.endTimer = 0.6;
+        showCallout('AISLE CLEAR!', 'chain');
+        return;
+      }
+
+      const activeShelves = state.shelves.some(s => s.status === 'standing' || s.status === 'falling');
+      if (!activeShelves && alivePests > 0) {
+        state.ended = true;
+        state.endResult = 'lose';
+        state.endMsg = `Missed! ${alivePests} pest${alivePests > 1 ? 's' : ''} slipped past the fallen shelves.`;
+        state.endTimer = 0.72;
+        showCallout('OUT OF SHELVES!', 'warn');
+      }
+    }
+
+    function updateCamera() {
+      const { halfW, halfD } = state.lvl;
+      const distZ = Math.max(8.4, halfD * 1.05 + 1.8);
+      const heightY = Math.max(16.8, halfW * 1.24 + 6.4);
+      const sx = state.shake > 0 && !settings.reducedMotion ? (Math.random() - 0.5) * state.shake : 0;
+      const sy = state.shake > 0 && !settings.reducedMotion ? (Math.random() - 0.5) * state.shake : 0;
+      camera.position.set(state.player.x * 0.12 + sx, heightY + sy, distZ);
+      camera.lookAt(state.player.x * 0.08, 0.2, -0.45);
+    }
+
+    function update(dt) {
+      if (state.calloutTimer > 0) {
+        state.calloutTimer -= dt;
+        if (state.calloutTimer <= 0) calloutEl.className = 'ss-callout';
+      }
+      if (state.invuln > 0) state.invuln = Math.max(0, state.invuln - dt);
+      if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 1.8);
+
+      if (state.hitstop > 0) {
+        state.hitstop -= dt;
+        updateEffects(dt * 0.25);
+        updateCamera();
+        return;
+      }
+
+      state.elapsed += dt;
+      updatePlayer(dt);
+      updateShelves(dt);
+      updatePests(dt);
+      updateEffects(dt);
+      updateTargetPreview();
+
+      // Subtle top-heavy sway on targeted shelf
+      if (state.target && !settings.reducedMotion) {
+        const s = state.target.shelf;
+        s.vis.body.rotation.z = Math.sin(state.elapsed * 7.5) * 0.022;
+      }
+
+      checkRoundOutcome(dt);
+      updateCamera();
+    }
+
+    function render() {
+      updateCamera();
+      renderer.render(scene, camera);
+    }
+
+    function resize(width, height) {
+      viewportW = width;
+      viewportH = height;
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height, false);
+    }
+
+    return { start, update, render, resize };
+  },
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,2179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mannequin Drill</title>
+  <style>
+    .md-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    .arcade:not([data-screen="play"]) .md-layer {
+      display: none;
+    }
+    .md-hud-bar {
+      position: absolute;
+      left: clamp(.6rem, 2vw, 1rem);
+      bottom: clamp(.6rem, 2vw, 1rem);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: .55rem;
+      padding: .45rem .75rem;
+      border-radius: .6rem;
+      border: 1px solid #ffffff2b;
+      background: #0d111ae6;
+      color: #f4f1ea;
+      font-size: .86rem;
+      font-weight: 600;
+      box-shadow: 0 8px 24px #0009;
+      backdrop-filter: blur(4px);
+    }
+    .md-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: .35rem;
+      padding: .16rem .52rem;
+      border-radius: 999px;
+      font-size: .75rem;
+      font-weight: 750;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+    }
+    .md-pill.upright {
+      background: #1b2f38;
+      color: #96e9de;
+      border: 1px solid #3fd4c266;
+    }
+    .md-pill.ready {
+      background: #3d3113;
+      color: #ffdd75;
+      border: 1px solid #f4c95daa;
+    }
+    .md-pill.sliding {
+      background: #1c3a2c;
+      color: #84f5b8;
+      border: 1px solid #42f59b88;
+    }
+    .md-pill.stalled {
+      background: #472515;
+      color: #ffb074;
+      border: 1px solid #ff8c42aa;
+    }
+    .md-pill.caught {
+      background: #4e151d;
+      color: #ff9494;
+      border: 1px solid #ff4d5eaa;
+    }
+    .md-meter {
+      width: 68px;
+      height: 7px;
+      border-radius: 999px;
+      background: #ffffff20;
+      overflow: hidden;
+    }
+    .md-meter-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #5be3d0, #f4c95d);
+      transition: width 40ms linear;
+    }
+    .md-surface {
+      color: #d6d0c4;
+      font-size: .8rem;
+    }
+    .md-callout {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      padding: .36rem .72rem;
+      border-radius: .5rem;
+      background: #101520ed;
+      border: 1.5px solid #f4c95dcc;
+      color: #fff3d1;
+      font-size: .82rem;
+      font-weight: 700;
+      white-space: nowrap;
+      box-shadow: 0 8px 22px #000a;
+    }
+    .md-callout::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 100%;
+      transform: translateX(-50%);
+      border: 6px solid transparent;
+      border-top-color: #f4c95dcc;
+    }
+    .md-banner {
+      position: absolute;
+      left: 50%;
+      top: 19%;
+      transform: translate(-50%, -50%) scale(.96);
+      padding: .38rem .9rem;
+      border-radius: 999px;
+      background: #42f59bf2;
+      color: #0d1613;
+      font-size: .88rem;
+      font-weight: 800;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+      box-shadow: 0 8px 24px #0006;
+      opacity: 0;
+      transition: opacity .16s ease, transform .16s ease;
+    }
+    .md-banner.show {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+    .md-vignette {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      transition: opacity .18s ease;
+      background: radial-gradient(circle at center, transparent 54%, #a81c2866 100%);
+    }
+    .md-vignette.show {
+      opacity: 1;
+    }
+  </style>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+import { mountGame } from '../../base/arcade-kit.js';
+
+const PLAYER_RADIUS = 0.35;
+const GUARD_RADIUS = 0.38;
+const UPRIGHT_MAX_SPEED = 7.8;
+const UPRIGHT_ACCEL = 13.0;
+const UPRIGHT_TURN_ACCEL = 34.0;
+const UPRIGHT_STOP_DECEL = 26.0;
+const FLOP_SPEED_MULT = 1.05;
+const FLOP_MIN_NUDGE = 0.7;
+const STAND_COOLDOWN = 0.16;
+const SWIPE_DURATION = 0.18;
+const SWIPE_HALF_ARC = 1.31; // ~75 deg each side (150 deg sweep)
+const CAUGHT_BEAT = 0.48;
+
+const SURFACE = {
+  marble: { label: 'Marble', friction: 5.2 },
+  waxed: { label: 'Waxed Sheen (Slick!)', friction: 2.1 },
+  carpet: { label: 'Velvet Carpet (High Friction)', friction: 12.5 },
+};
+
+const LEVELS = [
+  {
+    name: 'Night Shift',
+    hint: 'Arrows build speed. Hold Space right before the flashlight beam to slide under the swipe!',
+    width: 9.0,
+    depth: 14.0,
+    spawn: { x: 0, z: 5.5, angle: Math.PI },
+    exit: { x: 0, z: -6.35, w: 2.5, d: 1.3 },
+    zones: [],
+    obstacles: [
+      { kind: 'wall', x: -3.25, z: -0.3, w: 2.5, d: 1.4, h: 1.55 },
+      { kind: 'wall', x: 2.95, z: -0.3, w: 3.1, d: 1.4, h: 1.55 },
+      { kind: 'plinth', x: 3.2, z: 4.5, w: 1.2, d: 1.2, h: 1.15, sculpture: 'orb' },
+      { kind: 'plinth', x: -3.2, z: -4.4, w: 1.2, d: 1.2, h: 1.15, sculpture: 'prism' },
+    ],
+    guards: [
+      {
+        x: -1.65, z: -0.3, angle: Math.PI / 2,
+        sightRange: 5.5, sightHalfAngle: 0.72,
+        reactTime: 0.31, recoveryTime: 0.95, swipeReach: 2.75,
+        patrol: { type: 'scan', baseAngle: Math.PI / 2, sweepAngle: 0.05, speed: 1.1, pause: 0.45 },
+      },
+    ],
+  },
+  {
+    name: 'Corner Angle',
+    hint: 'You cannot steer once flopped. Swing wide to aim a diagonal slide behind the guard!',
+    width: 12.0,
+    depth: 13.0,
+    spawn: { x: -4.2, z: 4.8, angle: Math.PI / 2 },
+    exit: { x: -4.1, z: -5.85, w: 2.5, d: 1.3 },
+    zones: [
+      { type: 'carpet', x: -1.4, z: -4.8, w: 3.2, d: 2.2 },
+    ],
+    obstacles: [
+      { kind: 'wall', x: -2.4, z: 0.5, w: 7.2, d: 1.5, h: 1.6 },
+      { kind: 'plinth', x: 3.7, z: -4.3, w: 2.3, d: 1.8, h: 1.2, sculpture: 'torus' },
+      { kind: 'plinth', x: -4.4, z: -2.0, w: 1.4, d: 1.4, h: 1.15, sculpture: 'orb' },
+    ],
+    guards: [
+      {
+        x: 0.35, z: -2.5, angle: 0.68,
+        sightRange: 6.8, sightHalfAngle: 0.56,
+        reactTime: 0.35, recoveryTime: 0.80, swipeReach: 2.40,
+        patrol: { type: 'scan', baseAngle: 0.68, sweepAngle: 0.14, speed: 1.2, pause: 0.45 },
+      },
+    ],
+  },
+  {
+    name: 'Velvet & Wax',
+    hint: 'Velvet carpet kills slides fast! Sprint across it, then hold Space as you hit the gold wax.',
+    width: 10.5,
+    depth: 15.0,
+    spawn: { x: 0, z: 6.1, angle: Math.PI },
+    exit: { x: 0, z: -6.85, w: 2.5, d: 1.3 },
+    zones: [
+      { type: 'carpet', x: 0, z: 4.5, w: 9.8, d: 5.2 },
+      { type: 'waxed', x: 0, z: -0.9, w: 6.2, d: 5.6 },
+      { type: 'carpet', x: 0, z: -4.8, w: 9.8, d: 2.2 },
+    ],
+    obstacles: [
+      { kind: 'wall', x: -4.2, z: 0.6, w: 2.1, d: 1.4, h: 1.55 },
+      { kind: 'wall', x: 4.2, z: -1.8, w: 2.1, d: 1.4, h: 1.55 },
+    ],
+    guards: [
+      {
+        x: -2.4, z: 0.6, angle: Math.PI / 2,
+        sightRange: 7.6, sightHalfAngle: 0.48,
+        reactTime: 0.35, recoveryTime: 0.85, swipeReach: 2.40,
+        patrol: { type: 'scan', baseAngle: Math.PI / 2, sweepAngle: 0.08, speed: 1.3, pause: 0.4 },
+      },
+      {
+        x: 2.4, z: -1.8, angle: -Math.PI / 2,
+        sightRange: 7.6, sightHalfAngle: 0.48,
+        reactTime: 0.35, recoveryTime: 0.85, swipeReach: 2.40,
+        patrol: { type: 'scan', baseAngle: -Math.PI / 2, sweepAngle: 0.08, speed: 1.3, pause: 0.4 },
+      },
+    ],
+  },
+  {
+    name: 'Rotating Spotlight',
+    hint: 'Read the sweeping beams. Sprint behind plinths while they turn away, then slide behind the warden.',
+    width: 13.0,
+    depth: 14.0,
+    spawn: { x: 0, z: 5.7, angle: Math.PI },
+    exit: { x: 0, z: -6.35, w: 2.5, d: 1.3 },
+    zones: [
+      { type: 'waxed', x: 0, z: -0.5, w: 3.2, d: 4.8 },
+    ],
+    obstacles: [
+      { kind: 'plinth', x: -3.2, z: 0.2, w: 2.0, d: 1.8, h: 1.25, sculpture: 'prism' },
+      { kind: 'plinth', x: 3.2, z: 0.2, w: 2.0, d: 1.8, h: 1.25, sculpture: 'orb' },
+    ],
+    guards: [
+      {
+        x: -2.2, z: 2.8, angle: Math.PI * 0.42,
+        sightRange: 6.5, sightHalfAngle: 0.48,
+        reactTime: 0.30, recoveryTime: 0.72, swipeReach: 2.40,
+        patrol: { type: 'scan', baseAngle: Math.PI * 0.42, sweepAngle: 0.72, speed: 1.45, pause: 0.75 },
+      },
+      {
+        x: 0, z: -2.5, angle: 0,
+        sightRange: 6.8, sightHalfAngle: 0.50,
+        reactTime: 0.28, recoveryTime: 0.70, swipeReach: 2.45,
+        patrol: { type: 'scan', baseAngle: 0, sweepAngle: 1.25, speed: 1.55, pause: 0.70 },
+      },
+    ],
+  },
+  {
+    name: 'Double Shift',
+    hint: 'Time the patrol, glide diagonally along the gold wax, and brake on the upper carpet.',
+    width: 14.0,
+    depth: 15.0,
+    spawn: { x: -4.8, z: 5.8, angle: Math.PI * 0.8 },
+    exit: { x: 4.6, z: -6.85, w: 2.5, d: 1.3 },
+    zones: [
+      { type: 'waxed', x: 0.6, z: 0.0, w: 4.6, d: 6.4 },
+      { type: 'carpet', x: 4.2, z: -4.5, w: 4.6, d: 2.4 },
+    ],
+    obstacles: [
+      { kind: 'plinth', x: -2.5, z: 0.7, w: 2.4, d: 1.6, h: 1.25, sculpture: 'torus' },
+      { kind: 'plinth', x: 2.2, z: -1.7, w: 2.2, d: 1.6, h: 1.25, sculpture: 'prism' },
+      { kind: 'plinth', x: -5.1, z: -4.8, w: 2.0, d: 2.0, h: 1.25, sculpture: 'orb' },
+    ],
+    guards: [
+      {
+        x: -2.4, z: 3.1, angle: Math.PI * 0.35,
+        sightRange: 5.8, sightHalfAngle: 0.50,
+        reactTime: 0.30, recoveryTime: 0.70, swipeReach: 2.35,
+        patrol: {
+          type: 'path',
+          speed: 2.5,
+          points: [
+            { x: -2.4, z: 3.1, pause: 0.65, look: 0.35 },
+            { x: 3.1, z: 3.1, pause: 0.65, look: -0.35 },
+          ],
+        },
+      },
+      {
+        x: 4.8, z: -2.5, angle: -Math.PI * 0.62,
+        sightRange: 6.2, sightHalfAngle: 0.48,
+        reactTime: 0.28, recoveryTime: 0.68, swipeReach: 2.40,
+        patrol: { type: 'scan', baseAngle: -Math.PI * 0.62, sweepAngle: 0.55, speed: 1.4, pause: 0.75 },
+      },
+    ],
+  },
+  {
+    name: 'Grand Rotunda',
+    hint: 'Cross the carpet lobby at full sprint, ride the central wax past two guards, then clear the warden.',
+    width: 15.0,
+    depth: 16.0,
+    spawn: { x: 0, z: 6.4, angle: Math.PI },
+    exit: { x: 0, z: -7.35, w: 2.8, d: 1.3 },
+    zones: [
+      { type: 'carpet', x: 0, z: 5.0, w: 13.6, d: 3.4 },
+      { type: 'waxed', x: 0, z: -0.2, w: 3.8, d: 6.8 },
+      { type: 'carpet', x: -4.2, z: -5.1, w: 4.2, d: 2.0 },
+      { type: 'carpet', x: 4.2, z: -5.1, w: 4.2, d: 2.0 },
+    ],
+    obstacles: [
+      { kind: 'plinth', x: -3.7, z: -0.2, w: 2.2, d: 2.8, h: 1.3, sculpture: 'torus' },
+      { kind: 'plinth', x: 3.7, z: -0.2, w: 2.2, d: 2.8, h: 1.3, sculpture: 'prism' },
+      { kind: 'wall', x: -5.6, z: -4.6, w: 2.8, d: 1.2, h: 1.55 },
+      { kind: 'wall', x: 5.6, z: -4.6, w: 2.8, d: 1.2, h: 1.55 },
+    ],
+    guards: [
+      {
+        x: -4.2, z: 2.3, angle: Math.PI * 0.35,
+        sightRange: 5.6, sightHalfAngle: 0.52,
+        reactTime: 0.29, recoveryTime: 0.68, swipeReach: 2.35,
+        patrol: {
+          type: 'path',
+          speed: 2.75,
+          points: [
+            { x: -4.2, z: 2.3, pause: 0.55, look: 0.45 },
+            { x: 4.2, z: 2.3, pause: 0.55, look: -0.45 },
+          ],
+        },
+      },
+      {
+        x: 2.1, z: -1.3, angle: -Math.PI * 0.5,
+        sightRange: 5.8, sightHalfAngle: 0.48,
+        reactTime: 0.27, recoveryTime: 0.65, swipeReach: 2.40,
+        patrol: { type: 'scan', baseAngle: -Math.PI * 0.5, sweepAngle: 0.58, speed: 1.45, pause: 0.65 },
+      },
+      {
+        x: -2.0, z: -4.5, angle: Math.PI * 0.42,
+        sightRange: 6.2, sightHalfAngle: 0.48,
+        reactTime: 0.27, recoveryTime: 0.65, swipeReach: 2.40,
+        patrol: { type: 'scan', baseAngle: Math.PI * 0.42, sweepAngle: 0.68, speed: 1.55, pause: 0.68 },
+      },
+    ],
+  },
+];
+
+function wrapAngle(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function approachAngle(current, target, maxStep) {
+  const diff = wrapAngle(target - current);
+  if (Math.abs(diff) <= maxStep) return target;
+  return wrapAngle(current + Math.sign(diff) * maxStep);
+}
+
+function getFloorSurface(level, x, z) {
+  let type = 'marble';
+  for (const zone of level.zones) {
+    if (Math.abs(x - zone.x) <= zone.w * 0.5 && Math.abs(z - zone.z) <= zone.d * 0.5) {
+      type = zone.type;
+    }
+  }
+  return type;
+}
+
+function segmentIntersectsAABB(x0, z0, x1, z1, box) {
+  const minX = box.x - box.w * 0.5 + 0.02;
+  const maxX = box.x + box.w * 0.5 - 0.02;
+  const minZ = box.z - box.d * 0.5 + 0.02;
+  const maxZ = box.z + box.d * 0.5 - 0.02;
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  let tMin = 0;
+  let tMax = 1;
+
+  if (Math.abs(dx) < 1e-8) {
+    if (x0 < minX || x0 > maxX) return false;
+  } else {
+    let t1 = (minX - x0) / dx;
+    let t2 = (maxX - x0) / dx;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return false;
+  }
+
+  if (Math.abs(dz) < 1e-8) {
+    if (z0 < minZ || z0 > maxZ) return false;
+  } else {
+    let t1 = (minZ - z0) / dz;
+    let t2 = (maxZ - z0) / dz;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return false;
+  }
+
+  return tMax >= 0 && tMin <= 1;
+}
+
+function rayDistanceToAABB(ox, oz, dx, dz, box, maxDist) {
+  const minX = box.x - box.w * 0.5;
+  const maxX = box.x + box.w * 0.5;
+  const minZ = box.z - box.d * 0.5;
+  const maxZ = box.z + box.d * 0.5;
+  let tMin = 0;
+  let tMax = maxDist;
+
+  if (Math.abs(dx) < 1e-8) {
+    if (ox < minX || ox > maxX) return maxDist;
+  } else {
+    let t1 = (minX - ox) / dx;
+    let t2 = (maxX - ox) / dx;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return maxDist;
+  }
+
+  if (Math.abs(dz) < 1e-8) {
+    if (oz < minZ || oz > maxZ) return maxDist;
+  } else {
+    let t1 = (minZ - oz) / dz;
+    let t2 = (maxZ - oz) / dz;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return maxDist;
+  }
+
+  return tMin >= 0 && tMin < maxDist ? tMin : maxDist;
+}
+
+function hasLineOfSight(x0, z0, x1, z1, obstacles) {
+  for (const box of obstacles) {
+    if (segmentIntersectsAABB(x0, z0, x1, z1, box)) return false;
+  }
+  return true;
+}
+
+function resolveCircleBoundsAndObstacles(x, z, vx, vz, radius, level, deflect) {
+  const halfW = level.width * 0.5 - radius;
+  const halfD = level.depth * 0.5 - radius;
+  let nx = x;
+  let nz = z;
+  let nvx = vx;
+  let nvz = vz;
+  let hitImpact = 0;
+
+  if (nx < -halfW) {
+    nx = -halfW;
+    if (nvx < 0) {
+      hitImpact = Math.max(hitImpact, -nvx);
+      nvx = deflect ? -nvx * 0.14 : 0;
+      if (deflect) nvz *= 0.85;
+    }
+  } else if (nx > halfW) {
+    nx = halfW;
+    if (nvx > 0) {
+      hitImpact = Math.max(hitImpact, nvx);
+      nvx = deflect ? -nvx * 0.14 : 0;
+      if (deflect) nvz *= 0.85;
+    }
+  }
+
+  if (nz < -halfD) {
+    nz = -halfD;
+    if (nvz < 0) {
+      hitImpact = Math.max(hitImpact, -nvz);
+      nvz = deflect ? -nvz * 0.14 : 0;
+      if (deflect) nvx *= 0.85;
+    }
+  } else if (nz > halfD) {
+    nz = halfD;
+    if (nvz > 0) {
+      hitImpact = Math.max(hitImpact, nvz);
+      nvz = deflect ? -nvz * 0.14 : 0;
+      if (deflect) nvx *= 0.85;
+    }
+  }
+
+  for (const box of level.obstacles) {
+    const minX = box.x - box.w * 0.5;
+    const maxX = box.x + box.w * 0.5;
+    const minZ = box.z - box.d * 0.5;
+    const maxZ = box.z + box.d * 0.5;
+    const cx = Math.max(minX, Math.min(maxX, nx));
+    const cz = Math.max(minZ, Math.min(maxZ, nz));
+    const dx = nx - cx;
+    const dz = nz - cz;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < radius * radius) {
+      const d = Math.sqrt(d2);
+      let px = 0;
+      let pz = 0;
+      if (d > 1e-5) {
+        px = dx / d;
+        pz = dz / d;
+        nx += px * (radius - d);
+        nz += pz * (radius - d);
+      } else {
+        const leftPen = nx - minX;
+        const rightPen = maxX - nx;
+        const topPen = nz - minZ;
+        const botPen = maxZ - nz;
+        const minPen = Math.min(leftPen, rightPen, topPen, botPen);
+        if (minPen === leftPen) { px = -1; nx = minX - radius; }
+        else if (minPen === rightPen) { px = 1; nx = maxX + radius; }
+        else if (minPen === topPen) { pz = -1; nz = minZ - radius; }
+        else { pz = 1; nz = maxZ + radius; }
+      }
+      const vn = nvx * px + nvz * pz;
+      if (vn < 0) {
+        hitImpact = Math.max(hitImpact, -vn);
+        const factor = deflect ? 1.14 : 1.0;
+        nvx -= px * vn * factor;
+        nvz -= pz * vn * factor;
+        if (deflect) {
+          nvx *= 0.86;
+          nvz *= 0.86;
+        }
+      }
+    }
+  }
+
+  return { x: nx, z: nz, vx: nvx, vz: nvz, hitImpact };
+}
+
+function createProceduralTextures() {
+  const mkTex = (w, h, draw, repeatX = 1, repeatY = 1) => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    draw(c.getContext('2d'), w, h);
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  const marble = mkTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#d9d3c7';
+    g.fillRect(0, 0, w, h);
+    // Subtle checkerboard museum tiles
+    g.fillStyle = '#c8c1b3';
+    g.fillRect(0, 0, w / 2, h / 2);
+    g.fillRect(w / 2, h / 2, w / 2, h / 2);
+    // Subtle stone veins
+    let seed = 411;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    g.strokeStyle = 'rgba(130, 122, 110, 0.22)';
+    for (let i = 0; i < 18; i++) {
+      g.lineWidth = 0.8 + rand() * 1.4;
+      g.beginPath();
+      let vx = rand() * w;
+      let vy = rand() * h;
+      g.moveTo(vx, vy);
+      for (let s = 0; s < 4; s++) {
+        vx += (rand() - 0.5) * 70;
+        vy += (rand() - 0.5) * 70;
+        g.lineTo(vx, vy);
+      }
+      g.stroke();
+    }
+    g.strokeStyle = 'rgba(72, 68, 62, 0.26)';
+    g.lineWidth = 2;
+    g.strokeRect(0, 0, w, h);
+    g.beginPath();
+    g.moveTo(w / 2, 0); g.lineTo(w / 2, h);
+    g.moveTo(0, h / 2); g.lineTo(w, h / 2);
+    g.stroke();
+  });
+
+  const waxed = mkTex(256, 256, (g, w, h) => {
+    const grad = g.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, '#f4dca6');
+    grad.addColorStop(0.35, '#ffeec4');
+    grad.addColorStop(0.55, '#eccb82');
+    grad.addColorStop(1, '#f7e5b7');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, w, h);
+    // Glossy diagonal polish streaks
+    g.strokeStyle = 'rgba(255, 255, 255, 0.48)';
+    g.lineCap = 'round';
+    for (let i = -1; i < 7; i++) {
+      g.lineWidth = 6 + (i % 2) * 4;
+      g.beginPath();
+      g.moveTo(i * 44, 0);
+      g.lineTo(i * 44 + 85, h);
+      g.stroke();
+    }
+    g.strokeStyle = 'rgba(196, 145, 48, 0.35)';
+    g.lineWidth = 3;
+    g.strokeRect(2, 2, w - 4, h - 4);
+  });
+
+  const carpet = mkTex(128, 128, (g, w, h) => {
+    g.fillStyle = '#5a1624';
+    g.fillRect(0, 0, w, h);
+    g.strokeStyle = '#7c2437';
+    g.lineWidth = 3;
+    for (let y = -32; y <= h + 32; y += 32) {
+      for (let x = -32; x <= w + 32; x += 32) {
+        g.beginPath();
+        g.moveTo(x, y + 16);
+        g.lineTo(x + 16, y);
+        g.lineTo(x + 32, y + 16);
+        g.lineTo(x + 16, y + 32);
+        g.closePath();
+        g.stroke();
+      }
+    }
+    let seed = 882;
+    const rand = () => {
+      seed = (seed * 48271) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 240; i++) {
+      g.fillStyle = rand() > 0.5 ? 'rgba(255, 200, 140, 0.08)' : 'rgba(20, 5, 10, 0.14)';
+      g.fillRect(rand() * w, rand() * h, 2, 2);
+    }
+  });
+
+  const exitSign = mkTex(256, 96, (g, w, h) => {
+    g.fillStyle = '#0e281d';
+    g.fillRect(0, 0, w, h);
+    g.strokeStyle = '#6cf7b2';
+    g.lineWidth = 6;
+    g.strokeRect(5, 5, w - 10, h - 10);
+    g.fillStyle = '#89ffcb';
+    g.font = '900 54px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('EXIT', w / 2, h / 2 + 2);
+  });
+
+  const paintingA = mkTex(128, 96, (g, w, h) => {
+    g.fillStyle = '#ebe4d5';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#d14a34';
+    g.fillRect(14, 14, 46, 68);
+    g.fillStyle = '#244b7a';
+    g.beginPath();
+    g.arc(88, 48, 24, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#f0be4a';
+    g.fillRect(64, 14, 50, 16);
+  });
+
+  const paintingB = mkTex(128, 96, (g, w, h) => {
+    g.fillStyle = '#1d2738';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#e5b85c';
+    g.beginPath();
+    g.moveTo(20, 80); g.lineTo(64, 16); g.lineTo(108, 80); g.closePath();
+    g.fill();
+    g.fillStyle = '#4ad1b8';
+    g.fillRect(46, 52, 36, 28);
+  });
+
+  return { marble, waxed, carpet, exitSign, paintingA, paintingB };
+}
+
+class SoundSynth {
+  constructor(settings) {
+    this.settings = settings;
+    this.ctx = null;
+    this.slideGain = null;
+    this.slideFilter = null;
+    this.started = false;
+  }
+
+  ensure() {
+    if (this.settings.muted) return null;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!this.ctx) this.ctx = new AC();
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    if (!this.started && this.ctx.state === 'running') {
+      this.started = true;
+      const len = Math.floor(this.ctx.sampleRate * 1.2);
+      const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer;
+      src.loop = true;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 800;
+      filter.Q.value = 1.4;
+
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+
+      src.connect(filter).connect(gain).connect(this.ctx.destination);
+      src.start();
+      this.slideFilter = filter;
+      this.slideGain = gain;
+    }
+    return this.ctx;
+  }
+
+  setSlide(active, speedRatio, surfaceType) {
+    if (this.settings.muted || !this.slideGain || !this.ctx || this.ctx.state !== 'running') {
+      if (this.slideGain && this.ctx) {
+        this.slideGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.03);
+      }
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const targetGain = active && speedRatio > 0.04 ? Math.min(0.09, 0.015 + speedRatio * 0.075) : 0;
+    const baseFreq = surfaceType === 'waxed' ? 1450 : surfaceType === 'carpet' ? 420 : 880;
+    this.slideGain.gain.setTargetAtTime(targetGain, now, 0.03);
+    this.slideFilter.frequency.setTargetAtTime(baseFreq + speedRatio * 550, now, 0.04);
+  }
+
+  playStep() {
+    const ctx = this.ensure();
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(160 + Math.random() * 35, now);
+    osc.frequency.exponentialRampToValueAtTime(75, now + 0.045);
+    g.gain.setValueAtTime(0.032, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.055);
+  }
+
+  playFlop() {
+    const ctx = this.ensure();
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(195, now);
+    osc.frequency.exponentialRampToValueAtTime(62, now + 0.11);
+    g.gain.setValueAtTime(0.11, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  playStand() {
+    const ctx = this.ensure();
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(410, now + 0.08);
+    g.gain.setValueAtTime(0.055, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.10);
+  }
+
+  playAlert() {
+    const ctx = this.ensure();
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(640, now);
+    osc.frequency.exponentialRampToValueAtTime(920, now + 0.08);
+    g.gain.setValueAtTime(0.045, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  playSwipe() {
+    const ctx = this.ensure();
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(115, now + 0.16);
+    g.gain.setValueAtTime(0.055, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
+
+  playCleanDuck() {
+    const ctx = this.ensure();
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    [587.33, 880].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + i * 0.045);
+      g.gain.setValueAtTime(0.075, now + i * 0.045);
+      g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.045 + 0.18);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(now + i * 0.045);
+      osc.stop(now + i * 0.045 + 0.20);
+    });
+  }
+
+  playWallTap() {
+    const ctx = this.ensure();
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(135, now);
+    osc.frequency.exponentialRampToValueAtTime(55, now + 0.07);
+    g.gain.setValueAtTime(0.06, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.09);
+  }
+}
+
+function disposeGroup(group) {
+  group.traverse(obj => {
+    if (obj.geometry) obj.geometry.dispose();
+    if (obj.material) {
+      if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose());
+      else obj.material.dispose();
+    }
+  });
+  group.clear();
+}
+
+function buildConeBufferGeometry(segments = 28) {
+  const geom = new THREE.BufferGeometry();
+  const positions = new Float32Array((segments + 2) * 3);
+  const indices = [];
+  for (let i = 1; i <= segments; i++) {
+    indices.push(0, i, i + 1);
+  }
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geom.setIndex(indices);
+  return geom;
+}
+
+function updateConeGeometry(geom, originX, originZ, angle, halfAngle, range, blockingBoxes, segments = 28) {
+  const pos = geom.attributes.position.array;
+  pos[0] = 0;
+  pos[1] = 0;
+  pos[2] = 0;
+  for (let i = 0; i <= segments; i++) {
+    const a = angle - halfAngle + (i / segments) * (halfAngle * 2);
+    const dx = Math.sin(a);
+    const dz = Math.cos(a);
+    let dist = range;
+    for (const box of blockingBoxes) {
+      const hit = rayDistanceToAABB(originX, originZ, dx, dz, box, dist);
+      if (hit < dist) dist = hit;
+    }
+    const idx = (i + 1) * 3;
+    pos[idx] = dx * dist;
+    pos[idx + 1] = 0;
+    pos[idx + 2] = dz * dist;
+  }
+  geom.attributes.position.needsUpdate = true;
+}
+
+function buildSectorGeometry(innerR, outerR, halfArc, segments = 20) {
+  const geom = new THREE.BufferGeometry();
+  const positions = new Float32Array((segments + 1) * 2 * 3);
+  const indices = [];
+  for (let i = 0; i <= segments; i++) {
+    const a = -halfArc + (i / segments) * halfArc * 2;
+    const s = Math.sin(a);
+    const c = Math.cos(a);
+    const base = i * 6;
+    positions[base] = s * innerR;
+    positions[base + 1] = 0;
+    positions[base + 2] = c * innerR;
+    positions[base + 3] = s * outerR;
+    positions[base + 4] = 0;
+    positions[base + 5] = c * outerR;
+    if (i < segments) {
+      const v0 = i * 2;
+      indices.push(v0, v0 + 1, v0 + 3, v0, v0 + 3, v0 + 2);
+    }
+  }
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geom.setIndex(indices);
+  geom.computeVertexNormals();
+  return geom;
+}
+
+mountGame({
+  id: 'mannequin-drill',
+  title: 'Mannequin Drill',
+  tagline: 'Sprint upright across the gallery floor, then hold Space to flop and coast cleanly beneath the caretaker’s swipe.',
+  controls: 'Arrow keys steer while upright · Hold Space to flop & slide · R retry · Esc pause',
+  accent: '#f4c95d',
+  mode: '3d',
+  levels: LEVELS.map(({ name, hint }) => ({ name, hint })),
+
+  setup({ canvas, stage, input, win, lose, hint, sfx, settings }) {
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#0c1018');
+    scene.fog = new THREE.FogExp2('#0c1018', 0.015);
+
+    const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.2, 110);
+    const textures = createProceduralTextures();
+    const audio = new SoundSynth(settings);
+
+    const worldGroup = new THREE.Group();
+    const levelGroup = new THREE.Group();
+    const actorsGroup = new THREE.Group();
+    const fxGroup = new THREE.Group();
+    scene.add(worldGroup);
+    worldGroup.add(levelGroup, actorsGroup, fxGroup);
+
+    // Custom overlay UI inside stage
+    const hudNode = stage.querySelector('.arcade-hud');
+    const mdLayer = document.createElement('div');
+    mdLayer.className = 'md-layer';
+    const vignette = document.createElement('div');
+    vignette.className = 'md-vignette';
+    const hudBar = document.createElement('div');
+    hudBar.className = 'md-hud-bar';
+    const stageLabel = document.createElement('span');
+    const statePill = document.createElement('span');
+    statePill.className = 'md-pill upright';
+    const meter = document.createElement('div');
+    meter.className = 'md-meter';
+    const meterFill = document.createElement('div');
+    meterFill.className = 'md-meter-fill';
+    meter.append(meterFill);
+    const surfaceLabel = document.createElement('span');
+    surfaceLabel.className = 'md-surface';
+    hudBar.append(stageLabel, statePill, meter, surfaceLabel);
+
+    const callout = document.createElement('div');
+    callout.className = 'md-callout';
+    callout.hidden = true;
+    const banner = document.createElement('div');
+    banner.className = 'md-banner';
+    mdLayer.append(vignette, hudBar, callout, banner);
+    stage.insertBefore(mdLayer, hudNode);
+
+    // Base Lighting
+    const hemi = new THREE.HemisphereLight('#5c78a8', '#1d161b', 1.0);
+    scene.add(hemi);
+    const mainDir = new THREE.DirectionalLight('#fff2da', 1.35);
+    mainDir.position.set(7, 16, 9);
+    mainDir.castShadow = true;
+    mainDir.shadow.mapSize.set(1024, 1024);
+    mainDir.shadow.camera.near = 2;
+    mainDir.shadow.camera.far = 42;
+    mainDir.shadow.camera.left = -12;
+    mainDir.shadow.camera.right = 12;
+    mainDir.shadow.camera.top = 12;
+    mainDir.shadow.camera.bottom = -12;
+    mainDir.shadow.bias = -0.0015;
+    scene.add(mainDir);
+
+    const rimDir = new THREE.DirectionalLight('#6c92d4', 0.55);
+    rimDir.position.set(-9, 10, -8);
+    scene.add(rimDir);
+
+    // Materials
+    const matWoodIvory = new THREE.MeshStandardMaterial({ color: '#efe5d1', roughness: 0.42, metalness: 0.05 });
+    const matJoint = new THREE.MeshStandardMaterial({ color: '#3b332b', roughness: 0.5, metalness: 0.35 });
+    const matScarf = new THREE.MeshStandardMaterial({ color: '#2bd4bc', roughness: 0.55 });
+    const matGuardCoat = new THREE.MeshStandardMaterial({ color: '#222e47', roughness: 0.65 });
+    const matGuardCap = new THREE.MeshStandardMaterial({ color: '#182133', roughness: 0.55 });
+    const matBrass = new THREE.MeshStandardMaterial({ color: '#dfb15b', roughness: 0.28, metalness: 0.78 });
+    const matSkin = new THREE.MeshStandardMaterial({ color: '#e6c2a2', roughness: 0.6 });
+    const matDuster = new THREE.MeshStandardMaterial({ color: '#ff7b54', roughness: 0.85 });
+    const matWall = new THREE.MeshStandardMaterial({ color: '#232938', roughness: 0.8 });
+    const matPlinth = new THREE.MeshStandardMaterial({ color: '#ddd6c7', roughness: 0.45 });
+    const matRope = new THREE.MeshStandardMaterial({ color: '#9a2237', roughness: 0.82 });
+
+    // Build Articulated Mannequin Visual Rig
+    const playerGroup = new THREE.Group();
+    const baseRingMat = new THREE.MeshBasicMaterial({
+      color: '#5be3d0',
+      transparent: true,
+      opacity: 0.75,
+      side: THREE.DoubleSide,
+    });
+    const baseRing = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.42, 24), baseRingMat);
+    baseRing.rotation.x = -Math.PI / 2;
+    baseRing.position.y = 0.025;
+
+    const arrowTip = new THREE.Mesh(
+      new THREE.ConeGeometry(0.11, 0.24, 3),
+      new THREE.MeshBasicMaterial({ color: '#f4c95d' })
+    );
+    arrowTip.rotation.x = Math.PI / 2;
+    arrowTip.position.set(0, 0.04, 0.52);
+
+    const bodyPivot = new THREE.Group();
+    bodyPivot.position.set(0, 0.16, 0);
+
+    // Legs
+    const legGeo = new THREE.CylinderGeometry(0.068, 0.056, 0.56, 10);
+    const legL = new THREE.Mesh(legGeo, matWoodIvory);
+    legL.position.set(-0.11, 0.28, 0);
+    legL.castShadow = true;
+    const legR = new THREE.Mesh(legGeo, matWoodIvory);
+    legR.position.set(0.11, 0.28, 0);
+    legR.castShadow = true;
+
+    // Pelvis + Torso + Scarf + Head
+    const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 0.22, 12), matJoint);
+    pelvis.position.y = 0.60;
+    pelvis.castShadow = true;
+
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.15, 0.48, 12), matWoodIvory);
+    torso.position.y = 0.94;
+    torso.castShadow = true;
+
+    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.052, 10, 18), matScarf);
+    scarf.rotation.x = Math.PI / 2;
+    scarf.position.y = 1.19;
+    scarf.castShadow = true;
+
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.10, 8), matJoint);
+    neck.position.y = 1.24;
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.175, 16, 14), matWoodIvory);
+    head.scale.set(0.92, 1.08, 0.95);
+    head.position.y = 1.42;
+    head.castShadow = true;
+
+    // Arms
+    const armGeo = new THREE.CylinderGeometry(0.052, 0.044, 0.50, 10);
+    const armL = new THREE.Group();
+    armL.position.set(-0.24, 1.12, 0);
+    const armLMesh = new THREE.Mesh(armGeo, matWoodIvory);
+    armLMesh.position.y = -0.24;
+    armLMesh.castShadow = true;
+    armL.add(armLMesh);
+
+    const armR = new THREE.Group();
+    armR.position.set(0.24, 1.12, 0);
+    const armRMesh = new THREE.Mesh(armGeo, matWoodIvory);
+    armRMesh.position.y = -0.24;
+    armRMesh.castShadow = true;
+    armR.add(armRMesh);
+
+    bodyPivot.add(legL, legR, pelvis, torso, scarf, neck, head, armL, armR);
+    playerGroup.add(baseRing, arrowTip, bodyPivot);
+
+    // State
+    let currentLevelIndex = 0;
+    let level = LEVELS[0];
+    let blockingBoxes = [];
+    let guards = [];
+    let particles = [];
+    let trailRibbon = [];
+    let levelTime = 0;
+    let stepAccum = 0;
+    let bannerTimer = 0;
+    let shakeTimer = 0;
+    let hitstopTimer = 0;
+    let outcomeFired = false;
+    let caughtTimer = 0;
+    let caughtReason = '';
+    let viewWidth = 960;
+    let viewHeight = 540;
+    let baseCamPos = new THREE.Vector3(0, 16, 14);
+    let baseCamLook = new THREE.Vector3(0, 0, 0);
+    let exitDoorL = null;
+    let exitDoorR = null;
+    let exitGlowRing = null;
+
+    const player = {
+      x: 0, z: 0, vx: 0, vz: 0, angle: Math.PI,
+      flopped: false,
+      flopBlend: 0,
+      standCooldown: 0,
+      duckedSwipeCount: 0,
+      tumbleSpin: 0,
+    };
+
+    function createGuardVisual(spec) {
+      const root = new THREE.Group();
+      root.position.set(spec.x, 0, spec.z);
+
+      const torsoMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.27, 0.72, 12), matGuardCoat);
+      torsoMesh.position.y = 0.72;
+      torsoMesh.castShadow = true;
+
+      const legsMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.19, 0.42, 12), matGuardCap);
+      legsMesh.position.y = 0.22;
+      legsMesh.castShadow = true;
+
+      const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.18, 14, 12), matSkin);
+      headMesh.position.y = 1.24;
+      headMesh.castShadow = true;
+
+      const capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.19, 0.12, 14), matGuardCap);
+      capCrown.position.y = 1.38;
+      const capBrim = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.04, 0.18), matBrass);
+      capBrim.position.set(0, 1.34, 0.14);
+
+      // Flashlight in left hand
+      const torch = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.28, 10), matBrass);
+      torch.rotation.x = Math.PI / 2;
+      torch.position.set(-0.26, 0.84, 0.24);
+
+      // Sweeping Duster/Baton in right arm pivot at chest height (y = 0.96)
+      const armPivot = new THREE.Group();
+      armPivot.position.set(0, 0.96, 0.12);
+      const cane = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, spec.swipeReach * 0.85, 8), matBrass);
+      cane.rotation.x = Math.PI / 2;
+      cane.position.z = spec.swipeReach * 0.42;
+      cane.castShadow = true;
+      const dusterHead = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), matDuster);
+      dusterHead.scale.set(0.85, 0.85, 1.45);
+      dusterHead.position.z = spec.swipeReach * 0.86;
+      dusterHead.castShadow = true;
+      armPivot.add(cane, dusterHead);
+
+      // Alert floating emblem above head
+      const alertMat = new THREE.MeshBasicMaterial({ color: '#ffb84d' });
+      const alertBadge = new THREE.Mesh(new THREE.OctahedronGeometry(0.15, 0), alertMat);
+      alertBadge.position.y = 1.78;
+      alertBadge.visible = false;
+
+      // Dynamic raycasted floor cone
+      const coneGeom = buildConeBufferGeometry(28);
+      const coneMat = new THREE.MeshBasicMaterial({
+        color: '#ffd978',
+        transparent: true,
+        opacity: 0.26,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const coneMesh = new THREE.Mesh(coneGeom, coneMat);
+      coneMesh.position.y = 0.032;
+
+      // Chest-height swipe telegraph arc (y = 0.96) & faint floor projection (y = 0.038)
+      const swipeSectorGeo = buildSectorGeometry(0.45, spec.swipeReach, SWIPE_HALF_ARC, 20);
+      const swipePlaneMat = new THREE.MeshBasicMaterial({
+        color: '#ff6e42',
+        transparent: true,
+        opacity: 0.0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const swipeHighArc = new THREE.Mesh(swipeSectorGeo, swipePlaneMat);
+      swipeHighArc.position.y = 0.96;
+
+      const swipeFloorMat = new THREE.MeshBasicMaterial({
+        color: '#ff5238',
+        transparent: true,
+        opacity: 0.0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const swipeFloorArc = new THREE.Mesh(swipeSectorGeo, swipeFloorMat);
+      swipeFloorArc.position.y = 0.038;
+
+      const bodyGroup = new THREE.Group();
+      bodyGroup.add(legsMesh, torsoMesh, headMesh, capCrown, capBrim, torch, armPivot, alertBadge);
+      root.add(bodyGroup, coneMesh, swipeHighArc, swipeFloorArc);
+
+      return {
+        root, bodyGroup, armPivot, alertBadge, alertMat,
+        coneMesh, coneGeom, coneMat,
+        swipeHighArc, swipeFloorArc, swipePlaneMat, swipeFloorMat,
+      };
+    }
+
+    function showBanner(text) {
+      banner.textContent = text;
+      banner.classList.add('show');
+      bannerTimer = 0.85;
+    }
+
+    function spawnSpark(x, y, z, color, count, speed = 2.8) {
+      for (let i = 0; i < count; i++) {
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(0.08, 0.08, 0.08),
+          new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 })
+        );
+        mesh.position.set(x, y, z);
+        const a = Math.random() * Math.PI * 2;
+        const sp = speed * (0.45 + Math.random() * 0.75);
+        fxGroup.add(mesh);
+        particles.push({
+          mesh,
+          vx: Math.cos(a) * sp,
+          vy: 1.2 + Math.random() * 2.1,
+          vz: Math.sin(a) * sp,
+          life: 0.38 + Math.random() * 0.22,
+          maxLife: 0.55,
+        });
+      }
+    }
+
+    function spawnTrailMark(x, z, angle, surface) {
+      const col = surface === 'waxed' ? '#ffeaa0' : surface === 'carpet' ? '#b33b52' : '#eef7f4';
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.42, 0.55),
+        new THREE.MeshBasicMaterial({
+          color: col,
+          transparent: true,
+          opacity: 0.42,
+          depthWrite: false,
+        })
+      );
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.rotation.z = -angle;
+      mesh.position.set(x, 0.022, z);
+      fxGroup.add(mesh);
+      trailRibbon.push({ mesh, life: 0.52, maxLife: 0.52 });
+    }
+
+    function fitCamera() {
+      const padW = level.width + 2.4;
+      const padD = level.depth + 2.6;
+      const aspect = Math.max(0.75, viewWidth / Math.max(1, viewHeight));
+      const vFov = (camera.fov * Math.PI) / 180;
+      const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+      const distByW = (padW * 0.54) / Math.tan(hFov / 2);
+      const distByD = (padD * 0.55) / Math.tan(vFov / 2);
+      const camDist = Math.max(distByW, distByD, 15.5);
+
+      baseCamPos.set(0, camDist * 0.77, camDist * 0.64);
+      baseCamLook.set(0, 0.15, -0.35);
+      camera.position.copy(baseCamPos);
+      camera.lookAt(baseCamLook);
+    }
+
+    function buildLevel(levelIndex) {
+      currentLevelIndex = levelIndex;
+      level = LEVELS[levelIndex];
+
+      disposeGroup(levelGroup);
+      disposeGroup(actorsGroup);
+      disposeGroup(fxGroup);
+
+      particles = [];
+      trailRibbon = [];
+      guards = [];
+      blockingBoxes = [];
+      levelTime = 0;
+      stepAccum = 0;
+      bannerTimer = 0;
+      shakeTimer = 0;
+      hitstopTimer = 0;
+      outcomeFired = false;
+      caughtTimer = 0;
+      caughtReason = '';
+      banner.classList.remove('show');
+      vignette.classList.remove('show');
+      callout.hidden = true;
+
+      // Reset player
+      player.x = level.spawn.x;
+      player.z = level.spawn.z;
+      player.vx = 0;
+      player.vz = 0;
+      player.angle = level.spawn.angle;
+      player.flopped = false;
+      player.flopBlend = 0;
+      player.standCooldown = 0;
+      player.duckedSwipeCount = 0;
+      player.tumbleSpin = 0;
+
+      // Dark outer gallery floor surround
+      const surround = new THREE.Mesh(
+        new THREE.PlaneGeometry(level.width + 14, level.depth + 14),
+        new THREE.MeshStandardMaterial({ color: '#111520', roughness: 0.92 })
+      );
+      surround.rotation.x = -Math.PI / 2;
+      surround.position.y = -0.025;
+      surround.receiveShadow = true;
+      levelGroup.add(surround);
+
+      // Main Marble Gallery Floor
+      textures.marble.repeat.set(level.width * 0.45, level.depth * 0.45);
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(level.width, level.depth),
+        new THREE.MeshStandardMaterial({ map: textures.marble, roughness: 0.32, metalness: 0.08 })
+      );
+      floor.rotation.x = -Math.PI / 2;
+      floor.receiveShadow = true;
+      levelGroup.add(floor);
+
+      // Surface Friction Zones
+      level.zones.forEach((zone, idx) => {
+        if (zone.type === 'waxed') {
+          const waxTex = textures.waxed.clone();
+          waxTex.needsUpdate = true;
+          waxTex.repeat.set(Math.max(1, zone.w * 0.4), Math.max(1, zone.d * 0.4));
+          const mesh = new THREE.Mesh(
+            new THREE.PlaneGeometry(zone.w, zone.d),
+            new THREE.MeshStandardMaterial({
+              map: waxTex,
+              roughness: 0.08,
+              metalness: 0.25,
+              emissive: '#8f6920',
+              emissiveIntensity: 0.16,
+            })
+          );
+          mesh.rotation.x = -Math.PI / 2;
+          mesh.position.set(zone.x, 0.008 + idx * 0.001, zone.z);
+          mesh.receiveShadow = true;
+          levelGroup.add(mesh);
+          // Gold inlay border
+          const frame = new THREE.Mesh(
+            new THREE.BoxGeometry(zone.w + 0.08, 0.014, zone.d + 0.08),
+            matBrass
+          );
+          frame.position.set(zone.x, 0.004, zone.z);
+          levelGroup.add(frame);
+        } else if (zone.type === 'carpet') {
+          const carpTex = textures.carpet.clone();
+          carpTex.needsUpdate = true;
+          carpTex.repeat.set(Math.max(1, zone.w * 0.7), Math.max(1, zone.d * 0.7));
+          const mesh = new THREE.Mesh(
+            new THREE.BoxGeometry(zone.w, 0.032, zone.d),
+            new THREE.MeshStandardMaterial({ map: carpTex, roughness: 0.95 })
+          );
+          mesh.position.set(zone.x, 0.016, zone.z);
+          mesh.receiveShadow = true;
+          const trim = new THREE.Mesh(
+            new THREE.BoxGeometry(zone.w + 0.12, 0.022, zone.d + 0.12),
+            matBrass
+          );
+          trim.position.set(zone.x, 0.011, zone.z);
+          levelGroup.add(trim, mesh);
+        }
+      });
+
+      // Outer Perimeter Gallery Walls
+      const hw = level.width * 0.5;
+      const hd = level.depth * 0.5;
+      const wallThick = 0.55;
+      const wallH = 1.65;
+      const addWallMesh = (x, z, w, d, h) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), matWall);
+        m.position.set(x, h * 0.5, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.09, d + 0.08), matBrass);
+        cap.position.set(x, h + 0.03, z);
+        levelGroup.add(m, cap);
+      };
+
+      // West, East, South walls
+      addWallMesh(-hw - wallThick * 0.5, 0, wallThick, level.depth + wallThick * 2, wallH);
+      addWallMesh(hw + wallThick * 0.5, 0, wallThick, level.depth + wallThick * 2, wallH);
+      addWallMesh(0, hd + wallThick * 0.5, level.width, wallThick, wallH);
+
+      // North wall split around Exit Arch
+      const exLeft = level.exit.x - level.exit.w * 0.5;
+      const exRight = level.exit.x + level.exit.w * 0.5;
+      if (exLeft > -hw) {
+        const segW = exLeft - (-hw);
+        addWallMesh(-hw + segW * 0.5, -hd - wallThick * 0.5, segW, wallThick, wallH);
+      }
+      if (exRight < hw) {
+        const segW = hw - exRight;
+        addWallMesh(exRight + segW * 0.5, -hd - wallThick * 0.5, segW, wallThick, wallH);
+      }
+
+      // Framed decorative gallery paintings on north wall
+      const paintLeft = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.0), new THREE.MeshStandardMaterial({ map: textures.paintingA, roughness: 0.5 }));
+      paintLeft.position.set(-hw * 0.58, 1.02, -hd + 0.04);
+      const paintRight = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.0), new THREE.MeshStandardMaterial({ map: textures.paintingB, roughness: 0.5 }));
+      paintRight.position.set(hw * 0.58, 1.02, -hd + 0.04);
+      if (Math.abs(paintLeft.position.x - level.exit.x) > level.exit.w * 0.5 + 1.0) levelGroup.add(paintLeft);
+      if (Math.abs(paintRight.position.x - level.exit.x) > level.exit.w * 0.5 + 1.0) levelGroup.add(paintRight);
+
+      // Decorative velvet rope stanchions hugging south corners
+      [-hw + 0.4, hw - 0.4].forEach(sx => {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.72, 10), matBrass);
+        post.position.set(sx, 0.36, hd - 0.45);
+        levelGroup.add(post);
+      });
+
+      // Exit Archway & Glowing Beacon
+      const exitGroup = new THREE.Group();
+      exitGroup.position.set(level.exit.x, 0, -hd);
+      const exitMatFloor = new THREE.Mesh(
+        new THREE.PlaneGeometry(level.exit.w, 1.3),
+        new THREE.MeshBasicMaterial({ color: '#39e899', transparent: true, opacity: 0.34 })
+      );
+      exitMatFloor.rotation.x = -Math.PI / 2;
+      exitMatFloor.position.set(0, 0.019, 0.55);
+
+      exitGlowRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.55, 0.72, 24),
+        new THREE.MeshBasicMaterial({ color: '#84ffcb', transparent: true, opacity: 0.75, side: THREE.DoubleSide })
+      );
+      exitGlowRing.rotation.x = -Math.PI / 2;
+      exitGlowRing.position.set(0, 0.025, 0.55);
+
+      const pillarGeo = new THREE.BoxGeometry(0.24, 2.05, 0.45);
+      const pL = new THREE.Mesh(pillarGeo, matBrass);
+      pL.position.set(-level.exit.w * 0.5 - 0.12, 1.02, -0.1);
+      const pR = new THREE.Mesh(pillarGeo, matBrass);
+      pR.position.set(level.exit.w * 0.5 + 0.12, 1.02, -0.1);
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(level.exit.w + 0.52, 0.25, 0.48), matWall);
+      lintel.position.set(0, 2.08, -0.1);
+
+      const signMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(1.55, 0.52, 0.16),
+        new THREE.MeshStandardMaterial({
+          map: textures.exitSign,
+          emissiveMap: textures.exitSign,
+          emissive: '#59ffa9',
+          emissiveIntensity: 1.5,
+        })
+      );
+      signMesh.position.set(0, 2.28, 0.12);
+      signMesh.rotation.x = -0.32;
+
+      const doorMat = new THREE.MeshStandardMaterial({
+        color: '#205941',
+        emissive: '#144733',
+        emissiveIntensity: 0.5,
+        roughness: 0.3,
+        transparent: true,
+        opacity: 0.85,
+      });
+      exitDoorL = new THREE.Mesh(new THREE.BoxGeometry(level.exit.w * 0.46, 1.85, 0.08), doorMat);
+      exitDoorL.position.set(-level.exit.w * 0.34, 0.92, -0.22);
+      exitDoorL.rotation.y = -0.95;
+      exitDoorR = new THREE.Mesh(new THREE.BoxGeometry(level.exit.w * 0.46, 1.85, 0.08), doorMat);
+      exitDoorR.position.set(level.exit.w * 0.34, 0.92, -0.22);
+      exitDoorR.rotation.y = 0.95;
+
+      const exitLight = new THREE.PointLight('#46f7a4', 12, 7.5, 1.5);
+      exitLight.position.set(0, 1.75, 0.65);
+
+      exitGroup.add(exitMatFloor, exitGlowRing, pL, pR, lintel, signMesh, exitDoorL, exitDoorR, exitLight);
+      levelGroup.add(exitGroup);
+
+      // Obstacles (Walls & Display Plinths with Sculptures)
+      level.obstacles.forEach((obs) => {
+        blockingBoxes.push(obs);
+        if (obs.kind === 'wall') {
+          addWallMesh(obs.x, obs.z, obs.w, obs.d, obs.h);
+        } else {
+          const base = new THREE.Mesh(new THREE.BoxGeometry(obs.w, obs.h, obs.d), matPlinth);
+          base.position.set(obs.x, obs.h * 0.5, obs.z);
+          base.castShadow = true;
+          base.receiveShadow = true;
+          const trim = new THREE.Mesh(new THREE.BoxGeometry(obs.w + 0.08, 0.08, obs.d + 0.08), matBrass);
+          trim.position.set(obs.x, obs.h + 0.04, obs.z);
+          levelGroup.add(base, trim);
+
+          let sculpMesh;
+          if (obs.sculpture === 'torus') {
+            sculpMesh = new THREE.Mesh(new THREE.TorusKnotGeometry(0.32, 0.1, 48, 10), matBrass);
+            sculpMesh.position.set(obs.x, obs.h + 0.52, obs.z);
+          } else if (obs.sculpture === 'prism') {
+            sculpMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), matRope);
+            sculpMesh.position.set(obs.x, obs.h + 0.54, obs.z);
+          } else {
+            sculpMesh = new THREE.Mesh(new THREE.DodecahedronGeometry(0.38, 0), matBrass);
+            sculpMesh.position.set(obs.x, obs.h + 0.48, obs.z);
+          }
+          sculpMesh.castShadow = true;
+          levelGroup.add(sculpMesh);
+        }
+      });
+
+      // Spawn Guards
+      level.guards.forEach((spec) => {
+        const visual = createGuardVisual(spec);
+        actorsGroup.add(visual.root);
+        const g = {
+          spec,
+          x: spec.x,
+          z: spec.z,
+          homeX: spec.x,
+          homeZ: spec.z,
+          angle: spec.angle,
+          state: 'patrol', // patrol | approach | windup | swipe | recover
+          stateTimer: 0,
+          patrolTime: 0,
+          pathIdx: 0,
+          pathPause: 0,
+          targetX: spec.x,
+          targetZ: spec.z,
+          swipeAngle: spec.angle,
+          swipeHitChecked: false,
+          swipeDucked: false,
+          stallContactTime: 0,
+          visual,
+        };
+        updateConeGeometry(
+          g.visual.coneGeom, g.x, g.z, g.angle, spec.sightHalfAngle, spec.sightRange, blockingBoxes
+        );
+        g.visual.bodyGroup.rotation.y = g.angle;
+        guards.push(g);
+      });
+
+      actorsGroup.add(playerGroup);
+      syncPlayerVisual(0.016);
+      fitCamera();
+      updateHud();
+    }
+
+    function canGuardSeePlayer(g) {
+      if (player.flopped) return false;
+      const dx = player.x - g.x;
+      const dz = player.z - g.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > g.spec.sightRange) return false;
+      if (dist < 0.15) return true;
+      const fx = Math.sin(g.angle);
+      const fz = Math.cos(g.angle);
+      const dot = (dx * fx + dz * fz) / dist;
+      const cosHalf = Math.cos(g.spec.sightHalfAngle);
+      // Forward cone OR tight side peripheral (never behind back: dot <= 0 is safe!)
+      const inCone = dot >= cosHalf;
+      const inCloseSide = dist <= 1.15 && dot > 0.05;
+      if (!inCone && !inCloseSide) return false;
+      return hasLineOfSight(g.x, g.z, player.x, player.z, blockingBoxes);
+    }
+
+    function triggerCaught(reason) {
+      if (caughtTimer > 0 || outcomeFired) return;
+      caughtTimer = CAUGHT_BEAT;
+      caughtReason = reason;
+      hitstopTimer = 0.07;
+      if (!settings.reducedMotion) shakeTimer = 0.34;
+      audio.setSlide(false, 0, 'marble');
+      sfx('hit');
+      vignette.classList.add('show');
+      spawnSpark(player.x, 0.9, player.z, '#ff5c47', 16, 4.0);
+    }
+
+    function updateGuards(dt) {
+      for (const g of guards) {
+        const sp = g.spec;
+        const vis = g.visual;
+
+        if (g.state === 'patrol') {
+          vis.alertBadge.visible = false;
+          vis.coneMat.color.set('#ffd978');
+          vis.coneMat.opacity = 0.25;
+          vis.swipePlaneMat.opacity = 0;
+          vis.swipeFloorMat.opacity = 0;
+          vis.armPivot.rotation.y += (0.55 - vis.armPivot.rotation.y) * Math.min(1, dt * 10);
+
+          if (sp.patrol.type === 'scan') {
+            g.patrolTime += dt * sp.patrol.speed;
+            const cycle = Math.sin(g.patrolTime);
+            const targetAngle = sp.patrol.baseAngle + cycle * sp.patrol.sweepAngle;
+            g.angle = approachAngle(g.angle, targetAngle, dt * 3.4);
+          } else if (sp.patrol.type === 'path') {
+            const pts = sp.patrol.points;
+            const target = pts[g.pathIdx];
+            const dx = target.x - g.x;
+            const dz = target.z - g.z;
+            const d = Math.hypot(dx, dz);
+            if (d > 0.08) {
+              const step = Math.min(d, sp.patrol.speed * dt);
+              g.x += (dx / d) * step;
+              g.z += (dz / d) * step;
+              const moveAngle = Math.atan2(dx, dz);
+              g.angle = approachAngle(g.angle, moveAngle, dt * 5.2);
+            } else {
+              if (target.look !== undefined) {
+                g.angle = approachAngle(g.angle, target.look, dt * 4.5);
+              }
+              g.pathPause += dt;
+              if (g.pathPause >= (target.pause ?? 0.6)) {
+                g.pathPause = 0;
+                g.pathIdx = (g.pathIdx + 1) % pts.length;
+              }
+            }
+          }
+
+          if (canGuardSeePlayer(g)) {
+            const dist = Math.hypot(player.x - g.x, player.z - g.z);
+            g.targetX = player.x;
+            g.targetZ = player.z;
+            audio.playAlert();
+            if (dist <= sp.swipeReach + 0.65) {
+              g.state = 'windup';
+              g.stateTimer = sp.reactTime;
+              g.swipeAngle = Math.atan2(player.x - g.x, player.z - g.z);
+            } else {
+              g.state = 'approach';
+              g.stateTimer = 0.55;
+            }
+          }
+        } else if (g.state === 'approach') {
+          vis.alertBadge.visible = true;
+          vis.alertMat.color.set('#ffb84d');
+          vis.coneMat.color.set('#ffaa42');
+          vis.coneMat.opacity = 0.34;
+
+          if (canGuardSeePlayer(g)) {
+            g.targetX = player.x;
+            g.targetZ = player.z;
+            g.stateTimer = 0.45;
+          } else {
+            g.stateTimer -= dt;
+          }
+
+          const dx = g.targetX - g.x;
+          const dz = g.targetZ - g.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 0.1) {
+            const desiredAngle = Math.atan2(dx, dz);
+            g.angle = approachAngle(g.angle, desiredAngle, dt * 9.5);
+            const step = Math.min(d, 4.7 * dt);
+            const nextPos = resolveCircleBoundsAndObstacles(
+              g.x + (dx / d) * step,
+              g.z + (dz / d) * step,
+              0, 0, GUARD_RADIUS, level, false
+            );
+            g.x = nextPos.x;
+            g.z = nextPos.z;
+          }
+
+          const pDist = Math.hypot(player.x - g.x, player.z - g.z);
+          if (!player.flopped && pDist <= sp.swipeReach + 0.55 && canGuardSeePlayer(g)) {
+            g.state = 'windup';
+            g.stateTimer = sp.reactTime;
+            g.swipeAngle = Math.atan2(player.x - g.x, player.z - g.z);
+          } else if (g.stateTimer <= 0 || d <= 0.35) {
+            g.state = 'recover';
+            g.stateTimer = sp.recoveryTime * 0.7;
+          }
+        } else if (g.state === 'windup') {
+          vis.alertBadge.visible = true;
+          vis.alertMat.color.set('#ff4747');
+          vis.coneMat.color.set('#ff5c42');
+          vis.coneMat.opacity = 0.36;
+
+          const progress = 1 - g.stateTimer / sp.reactTime;
+          // Slight tracking only during early windup so well-timed slides feel fair
+          if (progress < 0.32 && !player.flopped) {
+            const targetA = Math.atan2(player.x - g.x, player.z - g.z);
+            g.swipeAngle = approachAngle(g.swipeAngle, targetA, dt * 5.0);
+          }
+          g.angle = approachAngle(g.angle, g.swipeAngle, dt * 11.0);
+          vis.armPivot.rotation.y = -SWIPE_HALF_ARC - 0.18;
+          vis.swipeHighArc.rotation.y = g.swipeAngle;
+          vis.swipeFloorArc.rotation.y = g.swipeAngle;
+          vis.swipePlaneMat.opacity = 0.25 + progress * 0.35;
+          vis.swipeFloorMat.opacity = 0.14 + progress * 0.20;
+
+          g.stateTimer -= dt;
+          if (g.stateTimer <= 0) {
+            g.state = 'swipe';
+            g.stateTimer = SWIPE_DURATION;
+            g.swipeHitChecked = false;
+            g.swipeDucked = false;
+            audio.playSwipe();
+            // Small forward lunge step
+            const stepPos = resolveCircleBoundsAndObstacles(
+              g.x + Math.sin(g.swipeAngle) * 0.34,
+              g.z + Math.cos(g.swipeAngle) * 0.34,
+              0, 0, GUARD_RADIUS, level, false
+            );
+            g.x = stepPos.x;
+            g.z = stepPos.z;
+          }
+        } else if (g.state === 'swipe') {
+          const t = 1 - Math.max(0, g.stateTimer) / SWIPE_DURATION;
+          const armRel = -SWIPE_HALF_ARC + t * (SWIPE_HALF_ARC * 2);
+          vis.armPivot.rotation.y = armRel;
+          vis.swipeHighArc.rotation.y = g.swipeAngle;
+          vis.swipeFloorArc.rotation.y = g.swipeAngle;
+          vis.swipePlaneMat.opacity = 0.62 * (1 - t * 0.4);
+          vis.swipeFloorMat.opacity = 0.28 * (1 - t * 0.5);
+
+          // Check swipe collision at chest height
+          const dx = player.x - g.x;
+          const dz = player.z - g.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist <= sp.swipeReach + PLAYER_RADIUS * 0.65) {
+            const pAngle = Math.atan2(dx, dz);
+            const relDiff = Math.abs(wrapAngle(pAngle - g.swipeAngle));
+            const armDiff = Math.abs(wrapAngle(pAngle - (g.swipeAngle + armRel)));
+            if (relDiff <= SWIPE_HALF_ARC + 0.18 && armDiff <= 0.55) {
+              if (!player.flopped) {
+                triggerCaught('Swiped while upright! Hold Space before the sweep to slide underneath.');
+              } else if (!g.swipeDucked) {
+                g.swipeDucked = true;
+                player.duckedSwipeCount++;
+                audio.playCleanDuck();
+                spawnSpark(player.x, 0.95, player.z, '#84f5b8', 10, 2.8);
+                showBanner('Clean Slide!');
+              }
+            }
+          }
+
+          g.stateTimer -= dt;
+          if (g.stateTimer <= 0) {
+            g.state = 'recover';
+            g.stateTimer = sp.recoveryTime;
+            vis.swipePlaneMat.opacity = 0;
+            vis.swipeFloorMat.opacity = 0;
+          }
+        } else if (g.state === 'recover') {
+          vis.alertBadge.visible = true;
+          vis.alertMat.color.set('#75c2ff');
+          vis.coneMat.color.set('#b8d6f5');
+          vis.coneMat.opacity = 0.18;
+          vis.swipePlaneMat.opacity = 0;
+          vis.swipeFloorMat.opacity = 0;
+          vis.armPivot.rotation.y += (0.55 - vis.armPivot.rotation.y) * Math.min(1, dt * 8);
+
+          // If player stands right in front of a recovering guard, cut recovery short!
+          if (canGuardSeePlayer(g) && g.stateTimer > 0.16) {
+            g.stateTimer = 0.16;
+          }
+
+          g.stateTimer -= dt;
+          if (g.stateTimer <= 0) {
+            let returning = false;
+            // Walk back toward patrol anchor if displaced by approach/lunge
+            if (sp.patrol.type === 'scan') {
+              const hx = g.homeX - g.x;
+              const hz = g.homeZ - g.z;
+              const hd = Math.hypot(hx, hz);
+              if (hd > 0.14) {
+                const step = Math.min(hd, 2.8 * dt);
+                g.x += (hx / hd) * step;
+                g.z += (hz / hd) * step;
+                g.angle = approachAngle(g.angle, Math.atan2(hx, hz), dt * 6);
+                returning = true;
+              }
+            }
+            if (!returning) g.state = 'patrol';
+          }
+        }
+
+        // Physical body collision with guard legs
+        const gx = player.x - g.x;
+        const gz = player.z - g.z;
+        const gd = Math.hypot(gx, gz);
+        const minBodyDist = PLAYER_RADIUS + GUARD_RADIUS;
+        if (gd < minBodyDist) {
+          if (!player.flopped) {
+            triggerCaught('Walked directly into the caretaker!');
+          } else {
+            const pSpeed = Math.hypot(player.vx, player.vz);
+            if (gd > 1e-4) {
+              const nx = gx / gd;
+              const nz = gz / gd;
+              player.x = g.x + nx * minBodyDist;
+              player.z = g.z + nz * minBodyDist;
+              const vn = player.vx * nx + player.vz * nz;
+              if (vn < 0) {
+                player.vx -= nx * vn * 1.1;
+                player.vz -= nz * vn * 1.1;
+              }
+              player.vx *= 0.62;
+              player.vz *= 0.62;
+            }
+            if (pSpeed < 0.65) {
+              g.stallContactTime += dt;
+              if (g.stallContactTime > 0.72) {
+                triggerCaught('Stalled at the caretaker’s feet — carry more speed before flopping!');
+              }
+            }
+          }
+        } else {
+          g.stallContactTime = Math.max(0, g.stallContactTime - dt * 2);
+        }
+
+        // Sync Guard 3D visuals
+        vis.root.position.set(g.x, 0, g.z);
+        vis.bodyGroup.rotation.y = g.angle;
+        if (vis.alertBadge.visible) {
+          vis.alertBadge.rotation.y += dt * 4.5;
+          vis.alertBadge.position.y = 1.78 + Math.sin(levelTime * 9) * 0.05;
+        }
+        updateConeGeometry(
+          vis.coneGeom, g.x, g.z, g.angle, sp.sightHalfAngle, sp.sightRange, blockingBoxes
+        );
+      }
+    }
+
+    function updatePlayer(dt) {
+      if (player.standCooldown > 0) player.standCooldown = Math.max(0, player.standCooldown - dt);
+
+      const spaceHeld = input.down('Space');
+      const surface = getFloorSurface(level, player.x, player.z);
+      const surfSpec = SURFACE[surface];
+
+      if (spaceHeld) {
+        if (!player.flopped && player.standCooldown <= 0) {
+          player.flopped = true;
+          audio.playFlop();
+          const curSpeed = Math.hypot(player.vx, player.vz);
+          if (curSpeed > 1.6) {
+            player.vx *= FLOP_SPEED_MULT;
+            player.vz *= FLOP_SPEED_MULT;
+            player.angle = Math.atan2(player.vx, player.vz);
+          } else {
+            const nudge = Math.max(curSpeed, FLOP_MIN_NUDGE);
+            player.vx = Math.sin(player.angle) * nudge;
+            player.vz = Math.cos(player.angle) * nudge;
+          }
+          spawnSpark(player.x, 0.25, player.z, '#e8dfd1', 6, 1.8);
+        }
+      } else if (player.flopped) {
+        player.flopped = false;
+        player.standCooldown = STAND_COOLDOWN;
+        audio.playStand();
+        const spd = Math.hypot(player.vx, player.vz);
+        if (spd > UPRIGHT_MAX_SPEED) {
+          const s = UPRIGHT_MAX_SPEED / spd;
+          player.vx *= s;
+          player.vz *= s;
+        }
+      }
+
+      if (player.flopped) {
+        // Coast without steering under current surface friction
+        const speed = Math.hypot(player.vx, player.vz);
+        if (speed > 0.001) {
+          const nextSpeed = Math.max(0, speed - surfSpec.friction * dt);
+          const ratio = nextSpeed / speed;
+          player.vx *= ratio;
+          player.vz *= ratio;
+        }
+        audio.setSlide(true, Math.min(1, speed / UPRIGHT_MAX_SPEED), surface);
+        if (speed > 1.3 && Math.floor(levelTime * 22) !== Math.floor((levelTime - dt) * 22)) {
+          spawnTrailMark(player.x, player.z, player.angle, surface);
+        }
+      } else {
+        audio.setSlide(false, 0, surface);
+        let ix = 0;
+        let iz = 0;
+        if (input.down('ArrowLeft')) ix -= 1;
+        if (input.down('ArrowRight')) ix += 1;
+        if (input.down('ArrowUp')) iz -= 1;
+        if (input.down('ArrowDown')) iz += 1;
+
+        const ilen = Math.hypot(ix, iz);
+        if (ilen > 0) {
+          ix /= ilen;
+          iz /= ilen;
+          const targetVx = ix * UPRIGHT_MAX_SPEED;
+          const targetVz = iz * UPRIGHT_MAX_SPEED;
+          const curSpeed = Math.hypot(player.vx, player.vz);
+          const curDot = curSpeed > 0.1 ? (player.vx * ix + player.vz * iz) / curSpeed : 1;
+          const accel = curDot < 0.35 ? UPRIGHT_TURN_ACCEL : UPRIGHT_ACCEL;
+
+          const dvx = targetVx - player.vx;
+          const dvz = targetVz - player.vz;
+          const dlen = Math.hypot(dvx, dvz);
+          if (dlen > 1e-4) {
+            const step = Math.min(dlen, accel * dt);
+            player.vx += (dvx / dlen) * step;
+            player.vz += (dvz / dlen) * step;
+          }
+          const newSpeed = Math.hypot(player.vx, player.vz);
+          if (newSpeed > 0.25) {
+            player.angle = approachAngle(player.angle, Math.atan2(ix, iz), dt * 14);
+          }
+          stepAccum += newSpeed * dt;
+          if (stepAccum >= 1.15) {
+            stepAccum = 0;
+            audio.playStep();
+          }
+        } else {
+          const speed = Math.hypot(player.vx, player.vz);
+          if (speed > 0.001) {
+            const nextSpeed = Math.max(0, speed - UPRIGHT_STOP_DECEL * dt);
+            const ratio = nextSpeed / speed;
+            player.vx *= ratio;
+            player.vz *= ratio;
+          }
+        }
+      }
+
+      const nextX = player.x + player.vx * dt;
+      const nextZ = player.z + player.vz * dt;
+      const res = resolveCircleBoundsAndObstacles(
+        nextX, nextZ, player.vx, player.vz, PLAYER_RADIUS, level, player.flopped
+      );
+      player.x = res.x;
+      player.z = res.z;
+      player.vx = res.vx;
+      player.vz = res.vz;
+
+      if (res.hitImpact > 2.2) {
+        audio.playWallTap();
+        spawnSpark(player.x, 0.35, player.z, '#d9cfc0', 5, 1.5);
+      }
+    }
+
+    function syncPlayerVisual(dt) {
+      const targetBlend = player.flopped ? 1 : 0;
+      player.flopBlend += (targetBlend - player.flopBlend) * Math.min(1, dt * 22);
+      const b = player.flopBlend;
+      const speed = Math.hypot(player.vx, player.vz);
+
+      playerGroup.position.set(player.x, 0, player.z);
+      playerGroup.rotation.y = player.angle + player.tumbleSpin;
+
+      // Tip forward smoothly onto chest when flopped while centering torso over collision circle
+      bodyPivot.rotation.x = b * (Math.PI * 0.47);
+      bodyPivot.position.set(0, 0.17 - b * 0.01, -b * 0.56);
+
+      if (b < 0.35 && speed > 0.35) {
+        const stride = Math.sin(levelTime * (6 + speed * 1.4)) * Math.min(1, speed / UPRIGHT_MAX_SPEED) * 0.55;
+        legL.rotation.x = stride;
+        legR.rotation.x = -stride;
+        armL.rotation.x = -stride * 0.85;
+        armR.rotation.x = stride * 0.85;
+      } else if (b >= 0.35) {
+        // Aeroplank pose while sliding
+        legL.rotation.x = 0.06;
+        legR.rotation.x = -0.06;
+        armL.rotation.x = -0.55;
+        armR.rotation.x = -0.55;
+      } else {
+        legL.rotation.x *= 0.8;
+        legR.rotation.x *= 0.8;
+        armL.rotation.x *= 0.8;
+        armR.rotation.x *= 0.8;
+      }
+
+      if (player.flopped) {
+        baseRingMat.color.set(speed < 0.4 ? '#ff9f4a' : '#42f59b');
+        baseRingMat.opacity = 0.85;
+      } else if (speed >= UPRIGHT_MAX_SPEED * 0.82) {
+        baseRingMat.color.set('#f4c95d');
+        baseRingMat.opacity = 0.9;
+      } else {
+        baseRingMat.color.set('#5be3d0');
+        baseRingMat.opacity = 0.65;
+      }
+      arrowTip.visible = !player.flopped || speed > 0.35;
+    }
+
+    function updateHud() {
+      const speed = Math.hypot(player.vx, player.vz);
+      const pct = Math.min(100, Math.round((speed / UPRIGHT_MAX_SPEED) * 100));
+      const surface = getFloorSurface(level, player.x, player.z);
+
+      stageLabel.textContent = `Stage ${currentLevelIndex + 1}/6 · ${level.name}`;
+      surfaceLabel.textContent = SURFACE[surface].label;
+      meterFill.style.width = `${pct}%`;
+
+      if (caughtTimer > 0) {
+        statePill.className = 'md-pill caught';
+        statePill.textContent = 'Caught!';
+      } else if (player.flopped) {
+        if (speed < 0.4) {
+          statePill.className = 'md-pill stalled';
+          statePill.textContent = 'Stalled · Release Space';
+        } else {
+          statePill.className = 'md-pill sliding';
+          statePill.textContent = 'Sliding (No Steer)';
+        }
+      } else if (speed >= UPRIGHT_MAX_SPEED * 0.82) {
+        statePill.className = 'md-pill ready';
+        statePill.textContent = 'Sprint Ready';
+      } else {
+        statePill.className = 'md-pill upright';
+        statePill.textContent = 'Upright';
+      }
+    }
+
+    function updateTutorialCallout() {
+      if (currentLevelIndex !== 0 || caughtTimer > 0) {
+        callout.hidden = true;
+        return;
+      }
+      const g = guards[0];
+      let msg = '';
+      if (!player.flopped && player.z > 1.7) {
+        const spd = Math.hypot(player.vx, player.vz);
+        msg = spd >= UPRIGHT_MAX_SPEED * 0.78
+          ? 'Hold SPACE now to slide under the beam!'
+          : 'Hold ↑ to build speed toward the beam';
+      } else if (player.flopped && player.z > -1.75) {
+        const spd = Math.hypot(player.vx, player.vz);
+        msg = spd < 0.35
+          ? 'Stalled! Release SPACE (careful of beam)'
+          : 'Keep holding SPACE — ducking low!';
+      } else if (player.z <= -1.75) {
+        msg = player.flopped
+          ? 'Past the beam! Release SPACE to stand safely'
+          : 'Safe behind guard! Head to EXIT';
+      } else if (g && g.state === 'windup') {
+        msg = 'Hold SPACE to flop under the swipe!';
+      }
+
+      if (!msg) {
+        callout.hidden = true;
+        return;
+      }
+      const wp = new THREE.Vector3(player.x, player.flopped ? 0.85 : 2.05, player.z);
+      wp.project(camera);
+      if (wp.z > 1) {
+        callout.hidden = true;
+        return;
+      }
+      callout.hidden = false;
+      callout.textContent = msg;
+      callout.style.left = `${((wp.x + 1) * 0.5) * viewWidth}px`;
+      callout.style.top = `${((1 - wp.y) * 0.5) * viewHeight}px`;
+    }
+
+    return {
+      start(levelIndex) {
+        audio.setSlide(false, 0, 'marble');
+        buildLevel(levelIndex);
+      },
+
+      resize(width, height) {
+        viewWidth = width;
+        viewHeight = height;
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(width, height, false);
+        camera.aspect = width / Math.max(1, height);
+        camera.updateProjectionMatrix();
+        fitCamera();
+      },
+
+      update(dt) {
+        levelTime += dt;
+        if (outcomeFired) return;
+
+        if (hitstopTimer > 0) {
+          hitstopTimer = Math.max(0, hitstopTimer - dt);
+          return;
+        }
+
+        if (bannerTimer > 0) {
+          bannerTimer -= dt;
+          if (bannerTimer <= 0) banner.classList.remove('show');
+        }
+
+        if (caughtTimer > 0) {
+          caughtTimer -= dt;
+          player.tumbleSpin += dt * 11;
+          player.flopBlend = Math.min(1, player.flopBlend + dt * 6);
+          syncPlayerVisual(dt);
+          updateHud();
+          if (caughtTimer <= 0) {
+            outcomeFired = true;
+            lose(caughtReason);
+          }
+        } else {
+          updatePlayer(dt);
+          updateGuards(dt);
+          syncPlayerVisual(dt);
+          updateHud();
+          updateTutorialCallout();
+
+          // Check Exit threshold
+          const ex = level.exit;
+          if (
+            Math.abs(player.x - ex.x) <= ex.w * 0.5 &&
+            player.z <= ex.z + ex.d * 0.5
+          ) {
+            outcomeFired = true;
+            audio.setSlide(false, 0, 'marble');
+            const summary = currentLevelIndex === LEVELS.length - 1
+              ? 'You slipped past the Grand Rotunda and escaped the night museum!'
+              : `Cleared ${level.name}!`;
+            win(summary);
+          }
+        }
+
+        // Update particles & slide ribbon trails
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.life -= dt;
+          if (p.life <= 0) {
+            fxGroup.remove(p.mesh);
+            p.mesh.geometry.dispose();
+            p.mesh.material.dispose();
+            particles.splice(i, 1);
+          } else {
+            p.vy -= 7.2 * dt;
+            p.mesh.position.x += p.vx * dt;
+            p.mesh.position.y = Math.max(0.03, p.mesh.position.y + p.vy * dt);
+            p.mesh.position.z += p.vz * dt;
+            p.mesh.material.opacity = p.life / p.maxLife;
+          }
+        }
+
+        for (let i = trailRibbon.length - 1; i >= 0; i--) {
+          const tr = trailRibbon[i];
+          tr.life -= dt;
+          if (tr.life <= 0) {
+            fxGroup.remove(tr.mesh);
+            tr.mesh.geometry.dispose();
+            tr.mesh.material.dispose();
+            trailRibbon.splice(i, 1);
+          } else {
+            tr.mesh.material.opacity = (tr.life / tr.maxLife) * 0.42;
+          }
+        }
+
+        if (exitGlowRing) {
+          const pulse = 1 + Math.sin(levelTime * 4) * 0.08;
+          exitGlowRing.scale.set(pulse, pulse, 1);
+        }
+
+        // Camera gentle tracking while keeping full museum & exit clearly framed
+        const followX = Math.max(-0.45, Math.min(0.45, player.x * 0.08));
+        const followZ = Math.max(-0.35, Math.min(0.35, player.z * 0.05));
+        if (shakeTimer > 0 && !settings.reducedMotion) {
+          shakeTimer = Math.max(0, shakeTimer - dt);
+          const amp = shakeTimer * 0.45;
+          camera.position.set(
+            baseCamPos.x + followX + (Math.random() - 0.5) * amp,
+            baseCamPos.y + (Math.random() - 0.5) * amp,
+            baseCamPos.z + followZ + (Math.random() - 0.5) * amp
+          );
+        } else {
+          camera.position.set(baseCamPos.x + followX, baseCamPos.y, baseCamPos.z + followZ);
+        }
+        camera.lookAt(baseCamLook.x + followX * 0.5, baseCamLook.y, baseCamLook.z + followZ * 0.4);
+      },
+
+      render() {
+        if (stage.parentElement?.dataset.screen !== 'play') {
+          audio.setSlide(false, 0, 'marble');
+        }
+        renderer.render(scene, camera);
+      },
+    };
+  },
+});
+</script>
+</body>
+</html>

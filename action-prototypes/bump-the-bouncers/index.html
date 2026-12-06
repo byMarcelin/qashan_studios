@@ -1,0 +1,1732 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Bump the Bouncers</title>
+</head>
+<body>
+<script type="module">
+import { mountGame } from '../../base/arcade-kit.js';
+
+const WIDTH = 960;
+const HEIGHT = 540;
+const ARENA_L = 36;
+const ARENA_R = 924;
+const ARENA_T = 54;
+const FLOOR_Y = 492;
+const FIXED_DT = 1 / 120;
+
+const PLAYER_HALF_W = 12;
+const PLAYER_H = 40;
+const MOVE_SPEED = 315;
+const JUMP_VEL = -565;
+const GRAVITY = 1500;
+
+const PUNCH_SPEED_GROUND = 740;
+const PUNCH_SPEED_AIR = 770;
+const PUNCH_SPEED_REBOUND = 940;
+const AIR_ANGLE = 36 * Math.PI / 180;
+const PINBALL_MIN_SPEED = 165;
+const CORNER_CLEARANCE = 50;
+
+const PAL = {
+  bgTop: '#090b16',
+  bgBot: '#18102b',
+  floor: '#121324',
+  floorLine: '#2b254a',
+  neonPink: '#ff3b9a',
+  neonCyan: '#38f2ff',
+  neonGold: '#ffd166',
+  neonViolet: '#8b5cf6',
+  bumperFill: '#1d1b33',
+  bumperTrim: '#ffd166',
+  catwalk: '#4deeea',
+  danger: '#ff4757',
+  text: '#f5f3ed',
+};
+
+function createAudio(settings) {
+  let ctx = null;
+  function ensure() {
+    if (settings.muted) return null;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    ctx ??= new AudioCtx();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    return ctx.state === 'running' ? ctx : null;
+  }
+  function unlock() {
+    if (settings.muted) return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    ctx ??= new AudioCtx();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  }
+  function tone(freqStart, freqEnd, dur, type = 'sine', gainVal = 0.08, delay = 0) {
+    const c = ensure();
+    if (!c) return;
+    const t0 = c.currentTime + delay;
+    const osc = c.createOscillator();
+    const g = c.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(20, freqStart), t0);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t0 + dur);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(gainVal, t0 + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g).connect(c.destination);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.01);
+  }
+  function noise(dur, gainVal = 0.05, highpass = 600) {
+    const c = ensure();
+    if (!c) return;
+    const len = Math.max(1, Math.floor(c.sampleRate * dur));
+    const buf = c.createBuffer(1, len, c.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    const filt = c.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.frequency.value = highpass;
+    const g = c.createGain();
+    g.gain.value = gainVal;
+    src.connect(filt).connect(g).connect(c.destination);
+    src.start();
+  }
+  return {
+    unlock,
+    jump() {
+      tone(210, 430, 0.09, 'triangle', 0.06);
+    },
+    whiff(isAir) {
+      noise(0.07, 0.04, isAir ? 1200 : 800);
+      tone(isAir ? 280 : 210, 120, 0.07, 'sine', 0.035);
+    },
+    punch(isRebound, isAir) {
+      noise(0.09, 0.08, 950);
+      tone(isRebound ? 190 : 150, 52, 0.13, 'triangle', 0.12);
+      if (isRebound) {
+        tone(520, 880, 0.15, 'sine', 0.08, 0.02);
+        tone(780, 1180, 0.16, 'triangle', 0.06, 0.04);
+      } else if (isAir) {
+        tone(420, 260, 0.10, 'sine', 0.05, 0.01);
+      }
+    },
+    cornerThud() {
+      tone(98, 52, 0.11, 'triangle', 0.08);
+      noise(0.05, 0.03, 300);
+    },
+    bank(combo) {
+      const base = Math.min(920, 390 + combo * 65);
+      tone(base, base * 1.45, 0.11, 'sine', 0.075);
+      tone(base * 1.5, base * 2, 0.09, 'triangle', 0.04, 0.02);
+    },
+    chain(combo) {
+      const base = Math.min(1100, 440 + combo * 90);
+      tone(140, 62, 0.11, 'triangle', 0.11);
+      tone(base, base * 1.25, 0.16, 'sine', 0.09, 0.01);
+      tone(base * 1.5, base * 1.85, 0.18, 'triangle', 0.05, 0.03);
+    },
+    ko() {
+      tone(220, 75, 0.18, 'sawtooth', 0.07);
+      tone(540, 1080, 0.22, 'sine', 0.08, 0.03);
+      noise(0.14, 0.07, 1400);
+    },
+    hurt() {
+      tone(160, 58, 0.22, 'sawtooth', 0.09);
+      tone(115, 48, 0.22, 'square', 0.05, 0.02);
+    },
+    telegraph() {
+      tone(660, 520, 0.07, 'square', 0.025);
+    }
+  };
+}
+
+// ---------- Geometry Helpers ----------
+function makeSegment(ax, ay, bx, by, nx, ny, kind = 'wall') {
+  return { ax, ay, bx, by, nx, ny, kind };
+}
+
+function closestPointOnSeg(px, py, s) {
+  const dx = s.bx - s.ax;
+  const dy = s.by - s.ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-8) return { x: s.ax, y: s.ay, t: 0 };
+  const t = Math.max(0, Math.min(1, ((px - s.ax) * dx + (py - s.ay) * dy) / lenSq));
+  return { x: s.ax + dx * t, y: s.ay + dy * t, t };
+}
+
+function buildWedgeSegments(pts, kind = 'bumper') {
+  // Compute signed area to orient outward normals consistently
+  let area = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    area += (a.x * b.y - b.x * a.y);
+  }
+  const sign = area >= 0 ? 1 : -1;
+  const segs = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    // Outward normal for CCW polygon in screen coords (y down):
+    // If area > 0 (CW in screen coords), outward normal is (dy/len, -dx/len)
+    const nx = sign * (dy / len);
+    const ny = sign * (-dx / len);
+    segs.push(makeSegment(a.x, a.y, b.x, b.y, nx, ny, kind));
+  }
+  return segs;
+}
+
+function buildLevelSegments(lvl) {
+  const segs = [
+    makeSegment(ARENA_L, ARENA_T, ARENA_L, FLOOR_Y, 1, 0, 'outer'),
+    makeSegment(ARENA_R, ARENA_T, ARENA_R, FLOOR_Y, -1, 0, 'outer'),
+    makeSegment(ARENA_L, ARENA_T, ARENA_R, ARENA_T, 0, 1, 'outer'),
+    makeSegment(ARENA_L, FLOOR_Y, ARENA_R, FLOOR_Y, 0, -1, 'floor'),
+  ];
+  for (const s of lvl.solids) {
+    segs.push(
+      makeSegment(s.x, s.y, s.x + s.w, s.y, 0, -1, s.kind || 'solid'),
+      makeSegment(s.x, s.y + s.h, s.x + s.w, s.y + s.h, 0, 1, s.kind || 'solid'),
+      makeSegment(s.x, s.y, s.x, s.y + s.h, -1, 0, s.kind || 'solid'),
+      makeSegment(s.x + s.w, s.y, s.x + s.w, s.y + s.h, 1, 0, s.kind || 'solid'),
+    );
+  }
+  for (const w of lvl.wedges) {
+    segs.push(...buildWedgeSegments(w.pts, w.kind || 'bumper'));
+  }
+  return segs;
+}
+
+// Raycast circle center against segments (inflated by radius r via quick iterative step or exact ray-capsule)
+function raycastCircleWall(cx, cy, dx, dy, r, maxDist, segments, catwalks) {
+  const step = 4;
+  const steps = Math.ceil(maxDist / step);
+  let x = cx;
+  let y = cy;
+  for (let i = 1; i <= steps; i++) {
+    const prevY = y;
+    x = cx + dx * (i * step);
+    y = cy + dy * (i * step);
+    // Check solid segments
+    for (const s of segments) {
+      const cp = closestPointOnSeg(x, y, s);
+      const vx = x - cp.x;
+      const vy = y - cp.y;
+      const dist = Math.hypot(vx, vy);
+      if (dist < r) {
+        let nx = dist > 1e-5 ? vx / dist : s.nx;
+        let ny = dist > 1e-5 ? vy / dist : s.ny;
+        // Prefer segment face normal when hitting middle of segment
+        if (cp.t > 0.02 && cp.t < 0.98) {
+          nx = s.nx;
+          ny = s.ny;
+        }
+        if (dx * nx + dy * ny < 0) {
+          return {
+            hit: true,
+            dist: i * step,
+            x: cp.x + nx * r,
+            y: cp.y + ny * r,
+            nx,
+            ny,
+            kind: s.kind,
+          };
+        }
+      }
+    }
+    // Check downward hit against catwalks
+    if (dy > 0.05) {
+      for (const c of catwalks) {
+        if (x >= c.x - r * 0.4 && x <= c.x + c.w + r * 0.4) {
+          if (prevY + r <= c.y + 6 && y + r >= c.y) {
+            return {
+              hit: true,
+              dist: i * step,
+              x,
+              y: c.y - r,
+              nx: 0,
+              ny: -1,
+              kind: 'catwalk',
+            };
+          }
+        }
+      }
+    }
+  }
+  return { hit: false, dist: maxDist, x, y, nx: 0, ny: 0, kind: 'none' };
+}
+
+// ---------- Levels (Tutorial + 5 Compact Stages) ----------
+const LEVELS = [
+  {
+    name: 'Bank Shot',
+    hint: 'Ground punch (Space) shoots level — bank off the neon wedge into both guards!',
+    par: 2,
+    tutorial: true,
+    player: { x: 155, y: 245, facing: 1 },
+    solids: [],
+    wedges: [
+      // Angled 56° neon wall bank on upper-right: reflects (1,0) down-left into (605, 468)
+      { pts: [{ x: 714, y: 140 }, { x: 822, y: 140 }, { x: 822, y: 300 }, { x: 805, y: 300 }], kind: 'bumper', label: 'BANK' },
+    ],
+    catwalks: [
+      { x: 64, y: 245, w: 420 },
+      { x: 64, y: 370, w: 135 },
+    ],
+    bouncers: [
+      { x: 325, y: 221, type: 'standard', hp: 2 },
+      { x: 605, y: 468, type: 'standard', hp: 2 },
+      { x: 510, y: 468, type: 'standard', hp: 2 },
+    ],
+  },
+  {
+    name: 'Drop & Pop',
+    hint: 'Jump (Up) and press Space in mid-air to angle down and bounce up to the VIP balcony!',
+    par: 2,
+    player: { x: 115, y: 492, facing: 1 },
+    solids: [
+      // Low booth divider blocks level floor shots, forcing an Air Punch bounce
+      { x: 430, y: 432, w: 34, h: 60, kind: 'booth' },
+    ],
+    wedges: [
+      // Top-right corner deflector to send cue ball back down/left for a juicy rebound
+      { pts: [{ x: 825, y: 54 }, { x: 924, y: 54 }, { x: 924, y: 155 }], kind: 'bumper', label: 'BANK' },
+    ],
+    catwalks: [
+      { x: 540, y: 244, w: 340 },
+      { x: 320, y: 368, w: 130 },
+    ],
+    bouncers: [
+      { x: 265, y: 468, type: 'standard', hp: 2 },
+      { x: 625, y: 220, type: 'standard', hp: 2 },
+      { x: 755, y: 220, type: 'standard', hp: 2 },
+    ],
+  },
+  {
+    name: 'Tilted Approach',
+    hint: 'Use the tilted ramp and overhead deflector to rain a bank into the lower pit!',
+    par: 3,
+    player: { x: 96, y: 492, facing: 1 },
+    solids: [
+      // Central VIP wall dividing the floor
+      { x: 486, y: 262, w: 34, h: 230, kind: 'booth' },
+    ],
+    wedges: [
+      // Walkable tilted floor approach on left leading up to mid-deck
+      { pts: [{ x: 155, y: 492 }, { x: 365, y: 492 }, { x: 365, y: 368 }], kind: 'ramp', label: 'RAMP' },
+      // Solid mid-deck platform attached to ramp
+      { pts: [{ x: 365, y: 368 }, { x: 486, y: 368 }, { x: 486, y: 492 }, { x: 365, y: 492 }], kind: 'solid' },
+      // Tilted ceiling deflector angling shots into the right pit
+      { pts: [{ x: 465, y: 54 }, { x: 840, y: 54 }, { x: 840, y: 178 }, { x: 465, y: 95 }], kind: 'bumper', label: 'BANK' },
+    ],
+    catwalks: [
+      { x: 635, y: 295, w: 230 },
+    ],
+    bouncers: [
+      { x: 424, y: 344, type: 'standard', hp: 2 },
+      { x: 645, y: 468, type: 'standard', hp: 2 },
+      { x: 790, y: 464, type: 'heavy', hp: 3 },
+      { x: 745, y: 271, type: 'standard', hp: 2 },
+    ],
+  },
+  {
+    name: 'Velvet Patrol',
+    hint: 'Avoid red Guard visors! Jump over or strike from behind to launch them up the ramp!',
+    par: 3,
+    player: { x: 95, y: 368, facing: 1 },
+    solids: [],
+    wedges: [
+      // Tilted kick-ramp on right bouncing level shots up to the VIP balcony
+      { pts: [{ x: 735, y: 492 }, { x: 924, y: 492 }, { x: 924, y: 365 }], kind: 'ramp', label: 'RAMP' },
+      // Left upper bank wedge
+      { pts: [{ x: 36, y: 54 }, { x: 145, y: 54 }, { x: 36, y: 165 }], kind: 'bumper', label: 'BANK' },
+    ],
+    catwalks: [
+      { x: 36, y: 368, w: 145 },
+      { x: 540, y: 235, w: 315 },
+      { x: 250, y: 295, w: 140 },
+    ],
+    bouncers: [
+      { x: 330, y: 468, type: 'guard', hp: 2, patrolMin: 185, patrolMax: 470, dir: 1 },
+      { x: 580, y: 468, type: 'guard', hp: 2, patrolMin: 490, patrolMax: 705, dir: -1 },
+      { x: 645, y: 211, type: 'standard', hp: 2 },
+      { x: 775, y: 207, type: 'heavy', hp: 3 },
+    ],
+  },
+  {
+    name: 'Crossfire VIP',
+    hint: 'Chain through the guard lane, then punch the rebound up onto the DJ booth!',
+    par: 3,
+    player: { x: 175, y: 492, facing: 1 },
+    solids: [],
+    wedges: [
+      // Left & right tilted side bumpers that rebound shots diagonally toward center/up
+      { pts: [{ x: 36, y: 295 }, { x: 145, y: 492 }, { x: 36, y: 492 }], kind: 'bumper', label: 'BANK' },
+      { pts: [{ x: 924, y: 295 }, { x: 924, y: 492 }, { x: 815, y: 492 }], kind: 'bumper', label: 'BANK' },
+      // Upper center ceiling splitter
+      { pts: [{ x: 430, y: 54 }, { x: 530, y: 54 }, { x: 480, y: 102 }], kind: 'bumper' },
+    ],
+    catwalks: [
+      { x: 345, y: 222, w: 270 },
+      { x: 115, y: 350, w: 145 },
+      { x: 700, y: 350, w: 145 },
+    ],
+    bouncers: [
+      { x: 255, y: 464, type: 'heavy', hp: 3 },
+      { x: 550, y: 468, type: 'guard', hp: 2, patrolMin: 360, patrolMax: 775, dir: -1 },
+      { x: 415, y: 198, type: 'standard', hp: 2 },
+      { x: 555, y: 194, type: 'heavy', hp: 3 },
+    ],
+  },
+  {
+    name: 'Last Call Penthouse',
+    hint: 'Master bank shots, moving guards, and rebound smashes to clear the penthouse!',
+    par: 4,
+    player: { x: 480, y: 158, facing: 1 },
+    solids: [],
+    wedges: [
+      // Corner ceiling deflectors
+      { pts: [{ x: 36, y: 54 }, { x: 185, y: 54 }, { x: 36, y: 175 }], kind: 'bumper', label: 'BANK' },
+      { pts: [{ x: 924, y: 54 }, { x: 924, y: 175 }, { x: 775, y: 54 }], kind: 'bumper', label: 'BANK' },
+      // Twin center floor kick-ramps meeting at a plinth
+      { pts: [{ x: 345, y: 492 }, { x: 440, y: 492 }, { x: 440, y: 428 }], kind: 'ramp', label: 'RAMP' },
+      { pts: [{ x: 440, y: 428 }, { x: 520, y: 428 }, { x: 520, y: 492 }, { x: 440, y: 492 }], kind: 'solid' },
+      { pts: [{ x: 520, y: 428 }, { x: 520, y: 492 }, { x: 615, y: 492 }], kind: 'ramp', label: 'RAMP' },
+    ],
+    catwalks: [
+      { x: 405, y: 158, w: 150 },
+      { x: 58, y: 242, w: 230 },
+      { x: 672, y: 242, w: 230 },
+    ],
+    bouncers: [
+      { x: 480, y: 400, type: 'heavy', hp: 3 },
+      { x: 195, y: 468, type: 'guard', hp: 2, patrolMin: 75, patrolMax: 325, dir: 1 },
+      { x: 765, y: 468, type: 'guard', hp: 2, patrolMin: 635, patrolMax: 885, dir: -1 },
+      { x: 165, y: 214, type: 'heavy', hp: 3 },
+      { x: 795, y: 214, type: 'heavy', hp: 3 },
+    ],
+  },
+];
+
+// ---------- Game Setup ----------
+mountGame({
+  id: 'bump-the-bouncers',
+  title: 'Bump the Bouncers',
+  tagline: 'Punch round nightclub bouncers into each other like pinballs. Ground punches go level; air punches angle down.',
+  controls: 'Left / Right: Move · Up: Jump · Space: Punch · R: Restart',
+  accent: '#ff3b9a',
+  levels: LEVELS.map(l => ({ name: l.name, hint: l.hint })),
+  mode: '2d',
+  setup({ ctx, input, win, lose, hint, settings }) {
+    const sfx = createAudio(settings);
+
+    let levelIndex = 0;
+    let levelData = LEVELS[0];
+    let segments = [];
+    let player = null;
+    let bouncers = [];
+    let particles = [];
+    let rings = [];
+    let callouts = [];
+    let eqBars = new Array(24).fill(0).map((_, i) => 0.25 + 0.4 * Math.abs(Math.sin(i * 0.7)));
+
+    let accumulator = 0;
+    let clock = 0;
+    let hitStop = 0;
+    let shake = 0;
+    let punchesUsed = 0;
+    let maxChain = 0;
+    let reboundHits = 0;
+    let endState = null; // null | { type: 'win'|'lose', timer: number, msg: string }
+    let firstMoveDone = false;
+
+    function addCallout(x, y, text, color = '#ffd166', scale = 1) {
+      callouts.push({ x, y, vy: -48, text, color, life: 0.95, maxLife: 0.95, scale });
+    }
+
+    function addRing(x, y, maxR, color, lw = 3.5) {
+      rings.push({ x, y, r: 8, maxR, color, lw, life: 0.28, maxLife: 0.28 });
+    }
+
+    function addSparks(x, y, count, color, speed = 260, angleOffset = 0) {
+      for (let i = 0; i < count; i++) {
+        const a = angleOffset + (i / count) * Math.PI * 2 + (i % 2) * 0.18;
+        const sp = speed * (0.55 + ((i * 37) % 10) / 16);
+        particles.push({
+          x, y,
+          vx: Math.cos(a) * sp,
+          vy: Math.sin(a) * sp,
+          r: 2.5 + (i % 3) * 1.1,
+          color,
+          life: 0.34 + (i % 4) * 0.06,
+          maxLife: 0.45,
+        });
+      }
+    }
+
+    function start(idx) {
+      levelIndex = idx;
+      levelData = LEVELS[idx];
+      segments = buildLevelSegments(levelData);
+      player = {
+        x: levelData.player.x,
+        y: levelData.player.y,
+        prevY: levelData.player.y,
+        vx: 0,
+        vy: 0,
+        facing: levelData.player.facing || 1,
+        grounded: false,
+        coyote: 0,
+        jumpBuf: 0,
+        punchBuf: 0,
+        punchCooldown: 0,
+        punchActive: 0,
+        punchIsAir: false,
+        punchHitId: -1,
+        hp: 3,
+        maxHp: 3,
+        invuln: 0,
+        squashX: 1,
+        squashY: 1,
+        walkPhase: 0,
+      };
+      bouncers = levelData.bouncers.map((b, i) => ({
+        id: i + 1,
+        x: b.x,
+        y: b.y,
+        prevX: b.x,
+        prevY: b.y,
+        vx: b.type === 'guard' ? (b.dir || 1) * 112 : 0,
+        vy: 0,
+        r: b.type === 'heavy' ? 28 : 24,
+        type: b.type,
+        hp: b.hp,
+        maxHp: b.hp,
+        facing: b.dir || -1,
+        patrolMin: b.patrolMin ?? ARENA_L + 40,
+        patrolMax: b.patrolMax ?? ARENA_R - 40,
+        state: b.type === 'guard' ? 'patrol' : 'idle', // idle | patrol | windup | shove | recover | pinball | ko_flight
+        stateTimer: 0,
+        pinballTimer: 0,
+        koTimer: 0,
+        bounces: 0,
+        chainHits: 0,
+        charged: false,
+        superCharged: false,
+        reboundReady: false,
+        cornerJam: false,
+        hitCooldowns: new Map(),
+        squashX: 1,
+        squashY: 1,
+        flash: 0,
+        trail: [],
+        dead: false,
+      }));
+      particles = [];
+      rings = [];
+      callouts = [];
+      accumulator = 0;
+      clock = 0;
+      hitStop = 0;
+      shake = 0;
+      punchesUsed = 0;
+      maxChain = 0;
+      reboundHits = 0;
+      endState = null;
+      firstMoveDone = false;
+      hint(levelData.hint);
+    }
+
+    function hurtPlayer(sourceX, reason) {
+      if (player.invuln > 0 || endState) return;
+      player.hp -= 1;
+      player.invuln = 1.05;
+      const pushDir = player.x >= sourceX ? 1 : -1;
+      player.vx = pushDir * 290;
+      player.vy = -260;
+      player.grounded = false;
+      player.squashX = 1.3;
+      player.squashY = 0.72;
+      hitStop = 0.045;
+      if (!settings.reducedMotion) shake = 10;
+      sfx.hurt();
+      addRing(player.x, player.y - 20, 46, PAL.danger, 4);
+      addSparks(player.x, player.y - 20, 12, PAL.danger, 260);
+      addCallout(player.x, player.y - 48, reason || 'SHOVED!', PAL.danger, 1.05);
+      if (player.hp <= 0) {
+        endState = {
+          type: 'lose',
+          timer: 0.42,
+          msg: 'Tossed out by the bouncers! Aim banks instead of brawling up close.',
+        };
+      }
+    }
+
+    function launchBouncer(b, dirX, dirY, speed, isRebound, isAir) {
+      // Detect Corner Jam: ground/level punch directly into a close vertical wall (< CORNER_CLEARANCE)
+      let isCornerJam = false;
+      if (Math.abs(dirY) < 0.25) {
+        const probe = raycastCircleWall(b.x, b.y, dirX, dirY, b.r, CORNER_CLEARANCE + 8, segments, []);
+        if (probe.hit && probe.dist < CORNER_CLEARANCE && Math.abs(probe.nx) > 0.75) {
+          isCornerJam = true;
+        }
+      }
+
+      if (isCornerJam) {
+        b.state = 'pinball';
+        b.pinballTimer = 0.34;
+        b.vx = dirX * 260;
+        b.vy = dirY * 260;
+        b.charged = false;
+        b.superCharged = false;
+        b.reboundReady = false;
+        b.cornerJam = true;
+        b.bounces = 0;
+        b.chainHits = 0;
+        b.flash = 0.14;
+        b.squashX = 0.78;
+        b.squashY = 1.24;
+        hitStop = 0.02;
+        sfx.cornerThud();
+        addSparks(b.x + dirX * b.r, b.y, 6, '#9ca3af', 150);
+        addCallout(b.x, b.y - b.r - 12, 'CORNER THUD! (0 DMG)', '#fb923c', 0.92);
+        return;
+      }
+
+      const dmg = isRebound ? 2 : 1;
+      b.hp -= dmg;
+      b.vx = dirX * speed;
+      b.vy = dirY * speed;
+      b.bounces = 0;
+      b.chainHits = 0;
+      b.cornerJam = false;
+      b.hitCooldowns.clear();
+      b.flash = 0.18;
+      b.squashX = 1.32;
+      b.squashY = 0.72;
+
+      if (isRebound) {
+        reboundHits += 1;
+        b.charged = true;
+        b.superCharged = true;
+        b.reboundReady = false;
+      } else {
+        b.charged = false;
+        b.superCharged = false;
+        b.reboundReady = false;
+      }
+
+      if (b.hp <= 0) {
+        b.state = 'ko_flight';
+        b.koTimer = 0.28;
+        b.charged = true;
+      } else {
+        b.state = 'pinball';
+        b.pinballTimer = 1.85;
+      }
+
+      hitStop = isRebound ? 0.055 : 0.036;
+      if (!settings.reducedMotion) shake = isRebound ? 9 : 5.5;
+      sfx.punch(isRebound, isAir);
+
+      const fxColor = isRebound ? PAL.neonPink : isAir ? PAL.neonGold : PAL.neonCyan;
+      addRing(b.x, b.y, isRebound ? 72 : 52, fxColor, isRebound ? 4.5 : 3);
+      addSparks(b.x, b.y, isRebound ? 16 : 10, fxColor, isRebound ? 360 : 250);
+
+      if (isRebound) {
+        addCallout(b.x, b.y - b.r - 16, 'REBOUND SMASH!', PAL.neonPink, 1.18);
+        if (levelData.tutorial) hint('Awesome rebound smash! Clear the room!');
+      } else if (isAir) {
+        addCallout(b.x, b.y - b.r - 12, 'AIR BANK!', PAL.neonGold, 1.0);
+      }
+      firstMoveDone = true;
+    }
+
+    function executeKO(b) {
+      if (b.dead) return;
+      b.dead = true;
+      sfx.ko();
+      if (!settings.reducedMotion) shake = Math.max(shake, 7);
+      addRing(b.x, b.y, 68, PAL.neonGold, 4);
+      addSparks(b.x, b.y, 18, PAL.neonGold, 340);
+      addSparks(b.x, b.y, 10, PAL.neonPink, 230, 0.3);
+      addCallout(b.x, b.y - b.r - 10, 'KO!', PAL.neonGold, 1.12);
+    }
+
+    function tryPunch() {
+      const isAir = !player.grounded;
+      const dirX = isAir ? player.facing * Math.cos(AIR_ANGLE) : player.facing;
+      const dirY = isAir ? Math.sin(AIR_ANGLE) : 0;
+
+      player.punchCooldown = 0.25;
+      player.punchActive = 0.14;
+      player.punchIsAir = isAir;
+      player.punchHitId = -1;
+      punchesUsed += 1;
+
+      if (isAir) {
+        player.vy = Math.min(player.vy, -75);
+        player.vx = player.facing * Math.max(Math.abs(player.vx), 130);
+      } else {
+        player.vx = player.facing * 200;
+      }
+
+      // Check immediate hit against closest valid bouncer in front
+      const reachX = player.x + player.facing * 34;
+      const reachY = isAir ? player.y + 2 : player.y - 20;
+      const reachR = isAir ? 50 : 42;
+
+      let best = null;
+      let bestScore = Infinity;
+      for (const b of bouncers) {
+        if (b.dead || b.state === 'ko_flight') continue;
+        const dx = b.x - reachX;
+        const dy = b.y - reachY;
+        const dist = Math.hypot(dx, dy);
+        // Must be within punch reach + bouncer radius, and generally in front (allow slight overlap behind)
+        const forwardDist = (b.x - player.x) * player.facing;
+        if (dist <= reachR + b.r && forwardDist >= -14) {
+          // Prioritize rebounding bouncers, then closest
+          const score = dist - (b.reboundReady ? 30 : 0);
+          if (score < bestScore) {
+            bestScore = score;
+            best = b;
+          }
+        }
+      }
+
+      if (best) {
+        player.punchHitId = best.id;
+        const isRebound = best.reboundReady || (best.state === 'pinball' && (best.bounces > 0 || best.chainHits > 0));
+        const speed = isRebound
+          ? PUNCH_SPEED_REBOUND
+          : (isAir ? PUNCH_SPEED_AIR : PUNCH_SPEED_GROUND);
+        if (isAir) {
+          player.vy = -195; // crisp stylish air-punch bounce
+        }
+        launchBouncer(best, dirX, dirY, speed, isRebound, isAir);
+      } else {
+        sfx.whiff(isAir);
+      }
+    }
+
+    function resolvePlayerGeometry() {
+      if (player.x - PLAYER_HALF_W < ARENA_L) {
+        player.x = ARENA_L + PLAYER_HALF_W;
+        if (player.vx < 0) player.vx = 0;
+      }
+      if (player.x + PLAYER_HALF_W > ARENA_R) {
+        player.x = ARENA_R - PLAYER_HALF_W;
+        if (player.vx > 0) player.vx = 0;
+      }
+      if (player.y - PLAYER_H < ARENA_T) {
+        player.y = ARENA_T + PLAYER_H;
+        if (player.vy < 0) player.vy = 0;
+      }
+      if (player.y >= FLOOR_Y) {
+        player.y = FLOOR_Y;
+        player.vy = 0;
+        player.grounded = true;
+      }
+
+      // Solid AABB boxes
+      for (const s of levelData.solids) {
+        const left = player.x - PLAYER_HALF_W;
+        const right = player.x + PLAYER_HALF_W;
+        const top = player.y - PLAYER_H;
+        const bot = player.y;
+        if (right > s.x && left < s.x + s.w && bot > s.y && top < s.y + s.h) {
+          if (player.prevY <= s.y + 6 && player.vy >= 0) {
+            player.y = s.y;
+            player.vy = 0;
+            player.grounded = true;
+          } else {
+            const penL = right - s.x;
+            const penR = (s.x + s.w) - left;
+            const penT = bot - s.y;
+            const penB = (s.y + s.h) - top;
+            const m = Math.min(penL, penR, penT, penB);
+            if (m === penL) { player.x = s.x - PLAYER_HALF_W; player.vx = Math.min(0, player.vx); }
+            else if (m === penR) { player.x = s.x + s.w + PLAYER_HALF_W; player.vx = Math.max(0, player.vx); }
+            else if (m === penB) { player.y = s.y + s.h + PLAYER_H; player.vy = Math.max(0, player.vy); }
+            else { player.y = s.y; player.vy = 0; player.grounded = true; }
+          }
+        }
+      }
+
+      // Solid wedges (walkable ramps vs bumper walls)
+      for (const w of levelData.wedges) {
+        const wSegs = buildWedgeSegments(w.pts, w.kind);
+        // Check walkable top slopes first
+        for (const seg of wSegs) {
+          if (seg.ny < -0.52) {
+            const minX = Math.min(seg.ax, seg.bx) - 5;
+            const maxX = Math.max(seg.ax, seg.bx) + 5;
+            if (player.x >= minX && player.x <= maxX && Math.abs(seg.bx - seg.ax) > 1) {
+              const t = Math.max(0, Math.min(1, (player.x - seg.ax) / (seg.bx - seg.ax)));
+              const slopeY = seg.ay + (seg.by - seg.ay) * t;
+              if (player.y >= slopeY - 2 && player.prevY <= slopeY + 14 && player.vy >= -40) {
+                player.y = slopeY;
+                player.vy = 0;
+                player.grounded = true;
+              }
+            }
+          }
+        }
+        // Push player body circle out of steep faces / undersides
+        const bodyR = 13;
+        const bodyY = player.y - 18;
+        for (const seg of wSegs) {
+          if (seg.ny < -0.52) continue;
+          const cp = closestPointOnSeg(player.x, bodyY, seg);
+          const dx = player.x - cp.x;
+          const dy = bodyY - cp.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < bodyR) {
+            const nx = dist > 1e-4 ? dx / dist : seg.nx;
+            const ny = dist > 1e-4 ? dy / dist : seg.ny;
+            const push = bodyR - dist;
+            player.x += nx * push;
+            player.y += ny * push;
+            const vn = player.vx * nx + player.vy * ny;
+            if (vn < 0) {
+              player.vx -= vn * nx;
+              player.vy -= vn * ny;
+            }
+          }
+        }
+      }
+
+      // One-way catwalks
+      for (const c of levelData.catwalks) {
+        if (player.vy >= 0 && player.prevY <= c.y + 6 && player.y >= c.y) {
+          if (player.x + PLAYER_HALF_W - 2 > c.x && player.x - PLAYER_HALF_W + 2 < c.x + c.w) {
+            player.y = c.y;
+            player.vy = 0;
+            player.grounded = true;
+          }
+        }
+      }
+    }
+
+    function stepBouncerStaticCollisions(b) {
+      const isFlight = b.state === 'pinball' || b.state === 'ko_flight';
+      const restitution = b.cornerJam ? 0.42 : (isFlight ? 0.96 : 0.25);
+
+      for (const s of segments) {
+        const cp = closestPointOnSeg(b.x, b.y, s);
+        const dx = b.x - cp.x;
+        const dy = b.y - cp.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < b.r) {
+          let nx = dist > 1e-5 ? dx / dist : s.nx;
+          let ny = dist > 1e-5 ? dy / dist : s.ny;
+          if (cp.t > 0.02 && cp.t < 0.98) {
+            nx = s.nx;
+            ny = s.ny;
+          }
+          const pen = b.r - dist;
+          b.x += nx * pen;
+          b.y += ny * pen;
+
+          const vn = b.vx * nx + b.vy * ny;
+          if (vn < 0) {
+            b.vx -= (1 + restitution) * vn * nx;
+            b.vy -= (1 + restitution) * vn * ny;
+
+            if (isFlight && !b.cornerJam && Math.hypot(b.vx, b.vy) > 160) {
+              b.bounces += 1;
+              b.charged = true;
+              b.reboundReady = true;
+              b.pinballTimer = Math.max(b.pinballTimer, 1.35);
+              b.flash = 0.14;
+              // Squash along impact normal
+              b.squashX = Math.abs(nx) > 0.5 ? 0.76 : 1.24;
+              b.squashY = Math.abs(ny) > 0.5 ? 0.76 : 1.24;
+              sfx.bank(b.bounces);
+              addRing(cp.x, cp.y, 34, PAL.neonGold, 2.5);
+              addSparks(cp.x, cp.y, 7, PAL.neonGold, 210);
+              if (b.bounces === 1 && levelData.tutorial) {
+                hint('Banked! Watch the chain, then punch the rebound with Space!');
+              }
+            }
+          }
+        }
+      }
+
+      // One-way catwalks for bouncers (pass through upward; bounce/stand downward)
+      for (const c of levelData.catwalks) {
+        if (b.vy >= 0 && (b.prevY + b.r) <= c.y + 8 && (b.y + b.r) >= c.y) {
+          if (b.x >= c.x - b.r * 0.4 && b.x <= c.x + c.w + b.r * 0.4) {
+            b.y = c.y - b.r;
+            if (isFlight && b.vy > 110) {
+              b.vy = -b.vy * 0.94;
+              b.bounces += 1;
+              b.charged = true;
+              b.reboundReady = true;
+              sfx.bank(b.bounces);
+              addRing(b.x, c.y, 28, PAL.catwalk, 2.5);
+            } else {
+              b.vy = 0;
+            }
+          }
+        }
+      }
+    }
+
+    function stepBouncerPairCollisions() {
+      for (let i = 0; i < bouncers.length; i++) {
+        const a = bouncers[i];
+        if (a.dead) continue;
+        for (let j = i + 1; j < bouncers.length; j++) {
+          const b = bouncers[j];
+          if (b.dead) continue;
+
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dist = Math.hypot(dx, dy);
+          const minDist = a.r + b.r;
+          if (dist < minDist) {
+            const nx = dist > 1e-4 ? dx / dist : 1;
+            const ny = dist > 1e-4 ? dy / dist : 0;
+            const overlap = minDist - dist;
+            a.x -= nx * overlap * 0.5;
+            a.y -= ny * overlap * 0.5;
+            b.x += nx * overlap * 0.5;
+            b.y += ny * overlap * 0.5;
+
+            const rvx = a.vx - b.vx;
+            const rvy = a.vy - b.vy;
+            const vn = rvx * nx + rvy * ny;
+            if (vn <= 0) continue;
+
+            const aFast = a.state === 'pinball' || a.state === 'ko_flight';
+            const bFast = b.state === 'pinball' || b.state === 'ko_flight';
+
+            // Elastic pinball impulse (e = 1.25 when fast so striker rebounds cleanly!)
+            const e = (aFast || bFast) ? 1.25 : 0.4;
+            const jImp = ((1 + e) * vn) / 2;
+            a.vx -= jImp * nx;
+            a.vy -= jImp * ny;
+            b.vx += jImp * nx;
+            b.vy += jImp * ny;
+
+            if (!aFast && !bFast) continue;
+            const cdA = a.hitCooldowns.get(b.id) || 0;
+            if (cdA > 0) continue;
+            a.hitCooldowns.set(b.id, 0.14);
+            b.hitCooldowns.set(a.id, 0.14);
+
+            // Determine striker & victim damage
+            const hitFromA = aFast && (!bFast || Math.hypot(a.vx, a.vy) >= Math.hypot(b.vx, b.vy));
+            const striker = hitFromA ? a : b;
+            const victim = hitFromA ? b : a;
+
+            const impactDmg = striker.superCharged ? 3 : (striker.charged ? 2 : 1);
+            victim.hp -= impactDmg;
+            victim.chainHits = striker.chainHits + 1;
+            maxChain = Math.max(maxChain, victim.chainHits + 1);
+            victim.charged = true;
+            victim.reboundReady = true;
+            victim.flash = 0.22;
+            victim.squashX = 0.72;
+            victim.squashY = 1.3;
+
+            striker.reboundReady = true;
+            striker.pinballTimer = Math.max(striker.pinballTimer, 1.45);
+            striker.flash = 0.18;
+            // Ensure striker retains readable rebound speed for second punch
+            const sSpeed = Math.hypot(striker.vx, striker.vy);
+            if (sSpeed < 135 && striker.state === 'pinball') {
+              const backX = -nx;
+              const backY = Math.min(-0.25, -ny);
+              const blen = Math.hypot(backX, backY) || 1;
+              striker.vx = (backX / blen) * 185;
+              striker.vy = (backY / blen) * 185;
+            }
+
+            if (victim.hp <= 0) {
+              victim.state = 'ko_flight';
+              victim.koTimer = 0.24;
+              // Ensure victim blasts forward along impact normal
+              const vSp = Math.hypot(victim.vx, victim.vy);
+              if (vSp < 480) {
+                victim.vx = (hitFromA ? nx : -nx) * 620;
+                victim.vy = (hitFromA ? ny : -ny) * 620;
+              }
+            } else {
+              victim.state = 'pinball';
+              victim.pinballTimer = 1.6;
+            }
+
+            if (striker.state === 'ko_flight') {
+              executeKO(striker);
+            }
+
+            hitStop = 0.045;
+            if (!settings.reducedMotion) shake = Math.max(shake, 8);
+            sfx.chain(victim.chainHits);
+            const mx = (a.x + b.x) * 0.5;
+            const my = (a.y + b.y) * 0.5;
+            addRing(mx, my, 64, PAL.neonCyan, 4);
+            addSparks(mx, my, 14, PAL.neonGold, 300);
+            const tag = striker.superCharged ? 'SUPER CHAIN!' : (striker.charged ? `BANK CHAIN x${victim.chainHits + 1}!` : `BUMP x${victim.chainHits + 1}!`);
+            addCallout(mx, my - 26, tag, striker.charged ? PAL.neonGold : PAL.neonCyan, 1.1);
+          }
+        }
+      }
+    }
+
+    function stepPhysics(dt) {
+      clock += dt;
+      if (endState) {
+        endState.timer -= dt;
+        if (endState.timer <= 0) {
+          if (endState.type === 'win') win(endState.msg);
+          else lose(endState.msg);
+        }
+        return;
+      }
+
+      if (hitStop > 0) {
+        hitStop = Math.max(0, hitStop - dt);
+        return;
+      }
+
+      // Player input & timers
+      player.prevY = player.y;
+      if (player.invuln > 0) player.invuln = Math.max(0, player.invuln - dt);
+      if (player.punchCooldown > 0) player.punchCooldown = Math.max(0, player.punchCooldown - dt);
+      if (player.punchActive > 0) player.punchActive = Math.max(0, player.punchActive - dt);
+      if (player.coyote > 0) player.coyote = Math.max(0, player.coyote - dt);
+      if (player.jumpBuf > 0) player.jumpBuf = Math.max(0, player.jumpBuf - dt);
+      if (player.punchBuf > 0) player.punchBuf = Math.max(0, player.punchBuf - dt);
+
+      const moveL = input.down('ArrowLeft') || input.down('KeyA');
+      const moveR = input.down('ArrowRight') || input.down('KeyD');
+      const moveDir = (moveR ? 1 : 0) - (moveL ? 1 : 0);
+
+      if (moveDir !== 0 && player.punchActive <= 0) {
+        player.facing = moveDir;
+      }
+
+      const targetVx = moveDir * MOVE_SPEED;
+      const accel = player.grounded ? (moveDir !== 0 ? 2700 : 2400) : (moveDir !== 0 ? 1950 : 650);
+      if (player.punchActive <= 0.04) {
+        if (player.vx < targetVx) player.vx = Math.min(targetVx, player.vx + accel * dt);
+        else if (player.vx > targetVx) player.vx = Math.max(targetVx, player.vx - accel * dt);
+      }
+
+      if (player.grounded) {
+        player.coyote = 0.09;
+      }
+      if (player.jumpBuf > 0 && player.coyote > 0) {
+        player.vy = JUMP_VEL;
+        player.grounded = false;
+        player.coyote = 0;
+        player.jumpBuf = 0;
+        player.squashX = 0.78;
+        player.squashY = 1.26;
+        sfx.jump();
+        addSparks(player.x, player.y, 5, '#c4b5fd', 120);
+      }
+
+      // Variable jump cut
+      const holdingJump = input.down('ArrowUp') || input.down('KeyW');
+      if (!holdingJump && player.vy < -210) {
+        player.vy *= Math.pow(0.06, dt);
+      }
+
+      if (player.punchBuf > 0 && player.punchCooldown <= 0) {
+        player.punchBuf = 0;
+        tryPunch();
+      }
+
+      player.vy = Math.min(920, player.vy + GRAVITY * dt);
+      const wasGrounded = player.grounded;
+      player.grounded = false;
+      player.x += player.vx * dt;
+      player.y += player.vy * dt;
+      resolvePlayerGeometry();
+
+      if (!wasGrounded && player.grounded) {
+        player.squashX = 1.22;
+        player.squashY = 0.8;
+      }
+      if (player.grounded && Math.abs(player.vx) > 25) {
+        player.walkPhase += dt * 15;
+      }
+      player.squashX += (1 - player.squashX) * Math.min(1, dt * 16);
+      player.squashY += (1 - player.squashY) * Math.min(1, dt * 16);
+
+      // Update bouncers
+      for (const b of bouncers) {
+        if (b.dead) continue;
+        b.prevX = b.x;
+        b.prevY = b.y;
+        b.flash = Math.max(0, b.flash - dt);
+        b.squashX += (1 - b.squashX) * Math.min(1, dt * 14);
+        b.squashY += (1 - b.squashY) * Math.min(1, dt * 14);
+        for (const [k, v] of b.hitCooldowns) {
+          if (v - dt <= 0) b.hitCooldowns.delete(k);
+          else b.hitCooldowns.set(k, v - dt);
+        }
+
+        const dxP = player.x - b.x;
+        const dyP = (player.y - 20) - b.y;
+        const distP = Math.hypot(dxP, dyP);
+
+        if (b.state === 'ko_flight') {
+          b.koTimer -= dt;
+          b.x += b.vx * dt;
+          b.y += b.vy * dt;
+          stepBouncerStaticCollisions(b);
+          if (b.koTimer <= 0 && !b.dead) {
+            executeKO(b);
+          }
+        } else if (b.state === 'pinball') {
+          b.pinballTimer -= dt;
+          const speed = Math.hypot(b.vx, b.vy);
+          const drag = b.cornerJam ? 0.08 : 0.80;
+          b.vx *= Math.pow(drag, dt);
+          b.vy *= Math.pow(drag, dt);
+
+          // Gentle gravity returns once pinball slows or timer runs low
+          if (b.pinballTimer < 0.35 || speed < PINBALL_MIN_SPEED) {
+            b.vy += 900 * dt;
+          }
+          b.x += b.vx * dt;
+          b.y += b.vy * dt;
+          stepBouncerStaticCollisions(b);
+
+          const postSpeed = Math.hypot(b.vx, b.vy);
+          if (b.cornerJam && b.pinballTimer <= 0) {
+            // Corner thud makes bouncer immediately angry and windup a shove!
+            b.cornerJam = false;
+            b.state = 'windup';
+            b.stateTimer = 0.24;
+            b.facing = dxP >= 0 ? 1 : -1;
+          } else if (b.pinballTimer <= 0 || (postSpeed < 72 && b.pinballTimer < 1.25)) {
+            b.state = b.type === 'guard' ? 'patrol' : 'idle';
+            b.reboundReady = false;
+            b.charged = false;
+            b.superCharged = false;
+            b.vx = b.type === 'guard' ? b.facing * 112 : 0;
+          }
+        } else {
+          // Idle / Patrol / Windup / Shove / Recover
+          b.vy += 1150 * dt;
+          if (b.state === 'patrol') {
+            b.vx = b.facing * 114;
+            if (b.x <= b.patrolMin && b.facing < 0) b.facing = 1;
+            if (b.x >= b.patrolMax && b.facing > 0) b.facing = -1;
+
+            // Moving Guard front visor contact check
+            const inFront = dxP * b.facing > 4;
+            if (inFront && distP < b.r + 12 && Math.abs(dyP) < b.r + 14) {
+              hurtPlayer(b.x, 'GUARDED!');
+            }
+          } else if (b.state === 'idle') {
+            b.vx *= Math.pow(0.01, dt);
+            // Step slightly away from vertical walls so bouncers never camp glued to corners
+            if (b.x < ARENA_L + b.r + 36) b.vx = 95;
+            else if (b.x > ARENA_R - b.r - 36) b.vx = -95;
+          } else if (b.state === 'recover') {
+            b.stateTimer -= dt;
+            b.vx *= Math.pow(0.02, dt);
+            if (b.stateTimer <= 0) {
+              b.state = b.type === 'guard' ? 'patrol' : 'idle';
+            }
+          } else if (b.state === 'windup') {
+            b.vx *= Math.pow(0.01, dt);
+            b.stateTimer -= dt;
+            if (b.stateTimer <= 0) {
+              b.state = 'shove';
+              b.stateTimer = 0.16;
+              b.vx = b.facing * 260;
+              addSparks(b.x + b.facing * b.r, b.y, 6, PAL.danger, 170);
+            }
+          } else if (b.state === 'shove') {
+            b.stateTimer -= dt;
+            if (distP < b.r + 18 && Math.abs(dyP) < b.r + 18) {
+              hurtPlayer(b.x, 'BOUNCER SHOVE!');
+            }
+            if (b.stateTimer <= 0) {
+              b.state = 'recover';
+              b.stateTimer = 0.55;
+            }
+          }
+
+          // Trigger shove windup if player lingers right next to an active bouncer
+          if ((b.state === 'idle' || b.state === 'patrol') && distP < b.r + 38 && Math.abs(dyP) < b.r + 22) {
+            b.state = 'windup';
+            b.stateTimer = levelData.tutorial ? 0.92 : 0.48;
+            b.facing = dxP >= 0 ? 1 : -1;
+            sfx.telegraph();
+          }
+
+          b.x += b.vx * dt;
+          b.y += b.vy * dt;
+          stepBouncerStaticCollisions(b);
+        }
+
+        // Record speed trail sample
+        const sp = Math.hypot(b.vx, b.vy);
+        if ((b.state === 'pinball' || b.state === 'ko_flight') && sp > 120) {
+          b.trail.push({ x: b.x, y: b.y, charged: b.charged, superCharged: b.superCharged });
+          if (b.trail.length > 16) b.trail.shift();
+        } else if (b.trail.length > 0) {
+          b.trail.shift();
+        }
+      }
+
+      stepBouncerPairCollisions();
+
+      // Check level clear
+      const alive = bouncers.filter(b => !b.dead).length;
+      if (alive === 0 && !endState) {
+        const rank = punchesUsed <= levelData.par ? 'Bank Master!' : 'Floor Cleared!';
+        const bonus = reboundHits > 0 ? ` · ${reboundHits} Rebound Smash` : '';
+        endState = {
+          type: 'win',
+          timer: 0.48,
+          msg: `${rank} (${punchesUsed} punch${punchesUsed === 1 ? '' : 'es'}, Par ${levelData.par}${bonus})`,
+        };
+      }
+    }
+
+    function update(dt) {
+      if (input.pressed('ArrowUp') || input.pressed('KeyW')) {
+        player.jumpBuf = 0.11;
+        sfx.unlock();
+      }
+      if (input.pressed('Space')) {
+        player.punchBuf = 0.10;
+        sfx.unlock();
+      }
+
+      // Cosmetic animations run smoothly outside hitStop
+      shake = Math.max(0, shake - dt * 32);
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.life -= dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += 420 * dt;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+      for (let i = rings.length - 1; i >= 0; i--) {
+        const r = rings[i];
+        r.life -= dt;
+        r.r += (r.maxR - r.r) * Math.min(1, dt * 16);
+        if (r.life <= 0) rings.splice(i, 1);
+      }
+      for (let i = callouts.length - 1; i >= 0; i--) {
+        const c = callouts[i];
+        c.life -= dt;
+        c.y += c.vy * dt;
+        c.vy *= Math.pow(0.25, dt);
+        if (c.life <= 0) callouts.splice(i, 1);
+      }
+      for (let i = 0; i < eqBars.length; i++) {
+        const target = 0.18 + 0.52 * Math.abs(Math.sin(clock * 4.2 + i * 0.55));
+        eqBars[i] += (target - eqBars[i]) * Math.min(1, dt * 8);
+      }
+
+      accumulator = Math.min(0.08, accumulator + dt);
+      while (accumulator >= FIXED_DT) {
+        stepPhysics(FIXED_DT);
+        accumulator -= FIXED_DT;
+      }
+    }
+
+    // ---------- Rendering ----------
+    function renderBackground() {
+      const bg = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+      bg.addColorStop(0, PAL.bgTop);
+      bg.addColorStop(1, PAL.bgBot);
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+      // Subtle art-deco club arches & background equalizer bars
+      ctx.save();
+      for (let i = 0; i < eqBars.length; i++) {
+        const bx = 56 + i * 36;
+        const bh = eqBars[i] * 175;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 59, 154, 0.08)' : 'rgba(56, 242, 255, 0.08)';
+        ctx.fillRect(bx, FLOOR_Y - bh, 22, bh);
+      }
+
+      // Spotlight cones
+      const sway = settings.reducedMotion ? 0 : Math.sin(clock * 0.8) * 35;
+      for (const [sx, col] of [[240 + sway, 'rgba(56, 242, 255, 0.055)'], [720 - sway, 'rgba(255, 59, 154, 0.055)']]) {
+        const cone = ctx.createLinearGradient(sx, 0, sx, FLOOR_Y);
+        cone.addColorStop(0, col);
+        cone.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = cone;
+        ctx.beginPath();
+        ctx.moveTo(sx - 25, 0);
+        ctx.lineTo(sx + 25, 0);
+        ctx.lineTo(sx + 165, FLOOR_Y);
+        ctx.lineTo(sx - 165, FLOOR_Y);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Subtle neon club sign outline in back
+      ctx.strokeStyle = 'rgba(255, 209, 102, 0.08)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(290, 92, 380, 74);
+      ctx.fillStyle = 'rgba(255, 209, 102, 0.09)';
+      ctx.font = '700 22px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('CLUB RICOCHET', WIDTH / 2, 136);
+      ctx.restore();
+
+      // Dancefloor baseboard & grid
+      ctx.fillStyle = PAL.floor;
+      ctx.fillRect(0, FLOOR_Y, WIDTH, HEIGHT - FLOOR_Y);
+      ctx.strokeStyle = PAL.neonPink;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(ARENA_L, FLOOR_Y);
+      ctx.lineTo(ARENA_R, FLOOR_Y);
+      ctx.stroke();
+
+      // Outer neon wall trim
+      ctx.strokeStyle = 'rgba(139, 92, 246, 0.55)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(ARENA_L, ARENA_T, ARENA_R - ARENA_L, FLOOR_Y - ARENA_T);
+    }
+
+    function renderGeometry() {
+      // Solid booth dividers
+      for (const s of levelData.solids) {
+        ctx.fillStyle = '#251a3a';
+        ctx.fillRect(s.x, s.y, s.w, s.h);
+        ctx.strokeStyle = PAL.neonPink;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(s.x, s.y, s.w, s.h);
+      }
+
+      // Wedges (bumper banks & tilted approaches)
+      for (const w of levelData.wedges) {
+        const isBank = w.kind === 'bumper';
+        ctx.save();
+        ctx.beginPath();
+        w.pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        ctx.closePath();
+        ctx.fillStyle = isBank ? '#251d3f' : '#1b263b';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = isBank ? PAL.neonGold : PAL.neonCyan;
+        ctx.stroke();
+
+        // Draw subtle chevron / label inside bumper
+        if (w.label) {
+          const cx = w.pts.reduce((a, p) => a + p.x, 0) / w.pts.length;
+          const cy = w.pts.reduce((a, p) => a + p.y, 0) / w.pts.length;
+          ctx.fillStyle = isBank ? 'rgba(255, 209, 102, 0.72)' : 'rgba(56, 242, 255, 0.72)';
+          ctx.font = '700 11px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(w.label, cx, cy);
+        }
+        ctx.restore();
+      }
+
+      // One-way glass VIP catwalks
+      for (const c of levelData.catwalks) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(77, 238, 234, 0.16)';
+        ctx.fillRect(c.x, c.y, c.w, 8);
+        ctx.strokeStyle = PAL.catwalk;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(c.x, c.y);
+        ctx.lineTo(c.x + c.w, c.y);
+        ctx.stroke();
+        // Dashed bottom indicates jump-through from below
+        ctx.setLineDash([6, 6]);
+        ctx.strokeStyle = 'rgba(77, 238, 234, 0.45)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(c.x + 4, c.y + 8);
+        ctx.lineTo(c.x + c.w - 4, c.y + 8);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    function renderAimPreview() {
+      if (endState) return;
+      const isAir = !player.grounded;
+      const reachX = player.x + player.facing * 34;
+      const reachY = isAir ? player.y + 2 : player.y - 20;
+      const reachR = isAir ? 52 : 44;
+
+      let target = null;
+      let bestDist = Infinity;
+      for (const b of bouncers) {
+        if (b.dead || b.state === 'ko_flight') continue;
+        const d = Math.hypot(b.x - reachX, b.y - reachY);
+        const forward = (b.x - player.x) * player.facing;
+        if (d <= reachR + b.r + 18 && forward >= -16 && d < bestDist) {
+          bestDist = d;
+          target = b;
+        }
+      }
+      if (!target) return;
+
+      const dirX = isAir ? player.facing * Math.cos(AIR_ANGLE) : player.facing;
+      const dirY = isAir ? Math.sin(AIR_ANGLE) : 0;
+
+      // First segment
+      const hit1 = raycastCircleWall(target.x, target.y, dirX, dirY, target.r, 560, segments, levelData.catwalks);
+      const isCorner = Math.abs(dirY) < 0.25 && hit1.hit && hit1.dist < CORNER_CLEARANCE && Math.abs(hit1.nx) > 0.75;
+
+      ctx.save();
+      ctx.setLineDash([6, 6]);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = isCorner ? 'rgba(251, 146, 60, 0.7)' : (isAir ? 'rgba(255, 209, 102, 0.72)' : 'rgba(56, 242, 255, 0.72)');
+      ctx.beginPath();
+      ctx.moveTo(target.x, target.y);
+      ctx.lineTo(hit1.x, hit1.y);
+      ctx.stroke();
+
+      // Predicted first bank arrow
+      if (hit1.hit && !isCorner) {
+        const dot = dirX * hit1.nx + dirY * hit1.ny;
+        const rx = dirX - 2 * dot * hit1.nx;
+        const ry = dirY - 2 * dot * hit1.ny;
+        const hit2 = raycastCircleWall(hit1.x, hit1.y, rx, ry, target.r, 240, segments, levelData.catwalks);
+        ctx.strokeStyle = 'rgba(255, 209, 102, 0.85)';
+        ctx.beginPath();
+        ctx.moveTo(hit1.x, hit1.y);
+        ctx.lineTo(hit2.x, hit2.y);
+        ctx.stroke();
+
+        ctx.setLineDash([]);
+        ctx.fillStyle = PAL.neonGold;
+        ctx.beginPath();
+        ctx.arc(hit1.x, hit1.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function renderBouncer(b) {
+      if (b.dead) return;
+
+      // Speed trail ribbon
+      if (b.trail.length > 1) {
+        ctx.save();
+        for (let i = 0; i < b.trail.length; i++) {
+          const t = b.trail[i];
+          const frac = (i + 1) / b.trail.length;
+          ctx.globalAlpha = frac * 0.34;
+          ctx.fillStyle = t.superCharged ? PAL.neonPink : (t.charged ? PAL.neonGold : PAL.neonCyan);
+          ctx.beginPath();
+          ctx.arc(t.x, t.y, b.r * (0.42 + frac * 0.52), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.scale(b.squashX, b.squashY);
+
+      // Rebound halo (invites second punch!)
+      if (b.reboundReady && b.state === 'pinball') {
+        const pulse = 1 + Math.sin(clock * 18) * 0.08;
+        ctx.strokeStyle = b.superCharged ? PAL.neonPink : PAL.neonCyan;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, (b.r + 8) * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Shove telegraph aura
+      if (b.state === 'windup') {
+        ctx.strokeStyle = PAL.danger;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(b.facing * 6, 0, b.r + 7, -0.9, 0.9);
+        ctx.stroke();
+      }
+
+      // Moving guard front shield arc
+      if (b.type === 'guard' && b.state === 'patrol') {
+        ctx.strokeStyle = 'rgba(255, 71, 87, 0.85)';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        const a0 = b.facing > 0 ? -0.75 : Math.PI - 0.75;
+        ctx.arc(0, 0, b.r + 5, a0, a0 + 1.5);
+        ctx.stroke();
+      }
+
+      // Round tuxedo body
+      const suitColor = b.flash > 0
+        ? '#ffffff'
+        : b.type === 'heavy'
+          ? '#3b152a'
+          : b.type === 'guard'
+            ? '#132a42'
+            : '#221c3f';
+      ctx.fillStyle = suitColor;
+      ctx.beginPath();
+      ctx.arc(0, 0, b.r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = b.superCharged
+        ? PAL.neonPink
+        : b.charged
+          ? PAL.neonGold
+          : b.type === 'heavy'
+            ? '#f59e0b'
+            : b.type === 'guard'
+              ? PAL.danger
+              : '#7c3aed';
+      ctx.stroke();
+
+      // White dress shirt V & bowtie
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.moveTo(-8, -4);
+      ctx.lineTo(8, -4);
+      ctx.lineTo(0, 12);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = b.type === 'heavy' ? PAL.neonGold : PAL.neonPink;
+      ctx.beginPath();
+      ctx.moveTo(-6, -2);
+      ctx.lineTo(6, 3);
+      ctx.lineTo(6, -2);
+      ctx.lineTo(-6, 3);
+      ctx.closePath();
+      ctx.fill();
+
+      // Shades / visor
+      const eyeX = b.facing * 4;
+      ctx.fillStyle = b.type === 'guard' ? PAL.danger : '#09090b';
+      ctx.fillRect(eyeX - 11, -13, 22, 6);
+      ctx.strokeStyle = b.type === 'heavy' ? PAL.neonGold : '#e2e8f0';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(eyeX - 11, -13, 22, 6);
+
+      ctx.restore();
+
+      // Crisp HP pips above bouncer
+      const pipGap = 11;
+      const startX = b.x - ((b.maxHp - 1) * pipGap) / 2;
+      for (let i = 0; i < b.maxHp; i++) {
+        ctx.fillStyle = i < b.hp ? (b.type === 'heavy' ? PAL.neonGold : PAL.neonCyan) : 'rgba(255,255,255,0.18)';
+        ctx.beginPath();
+        ctx.arc(startX + i * pipGap, b.y - b.r - 12, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (b.state === 'windup') {
+        ctx.fillStyle = PAL.danger;
+        ctx.font = '800 16px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('!', b.x, b.y - b.r - 22);
+      } else if (b.reboundReady && b.state === 'pinball') {
+        ctx.fillStyle = PAL.neonCyan;
+        ctx.font = '800 10px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('REBOUND', b.x, b.y - b.r - 22);
+      }
+    }
+
+    function renderPlayer() {
+      if (player.invuln > 0 && Math.floor(player.invuln * 18) % 2 === 0) return;
+
+      ctx.save();
+      ctx.translate(player.x, player.y);
+      ctx.scale(player.squashX, player.squashY);
+
+      // Legs
+      const stride = player.grounded ? Math.sin(player.walkPhase) * 5 : 4;
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-4, -12);
+      ctx.lineTo(-4 - stride, -1);
+      ctx.moveTo(4, -12);
+      ctx.lineTo(4 + stride, -1);
+      ctx.stroke();
+
+      // Jacket torso
+      ctx.fillStyle = PAL.neonCyan;
+      ctx.beginPath();
+      ctx.roundRect(-10, -30, 20, 19, 5);
+      ctx.fill();
+
+      // Head
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.arc(0, -35, 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Neon headband
+      ctx.fillStyle = PAL.neonPink;
+      ctx.fillRect(-8, -39, 16, 4);
+      // Bandana tail
+      ctx.beginPath();
+      ctx.moveTo(-player.facing * 7, -37);
+      ctx.lineTo(-player.facing * 16, -34);
+      ctx.lineTo(-player.facing * 14, -39);
+      ctx.closePath();
+      ctx.fill();
+
+      // Active punch glove & shock arc
+      if (player.punchActive > 0) {
+        const ang = player.punchIsAir ? AIR_ANGLE : 0;
+        const reach = 32;
+        const gx = player.facing * Math.cos(ang) * reach;
+        const gy = -20 + Math.sin(ang) * reach;
+
+        ctx.strokeStyle = player.punchIsAir ? PAL.neonGold : PAL.neonCyan;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(player.facing * 6, -21);
+        ctx.lineTo(gx, gy);
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(gx, gy, 7, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Ready fist
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(player.facing * 11, -18, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    function renderHUD() {
+      ctx.save();
+      const y = 516;
+      ctx.font = '700 13px system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+
+      // Hearts
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('HEARTS', 38, y);
+      for (let i = 0; i < player.maxHp; i++) {
+        ctx.fillStyle = i < player.hp ? PAL.neonPink : 'rgba(255,255,255,0.16)';
+        ctx.beginPath();
+        ctx.arc(104 + i * 18, y, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Stance indicator
+      ctx.font = '700 12px system-ui, sans-serif';
+      ctx.fillStyle = player.grounded ? PAL.neonCyan : PAL.neonGold;
+      ctx.fillText(player.grounded ? 'GROUND: LEVEL' : 'AIR: DOWN', 172, y);
+
+      // Stage title
+      const alive = bouncers.filter(b => !b.dead).length;
+      ctx.font = '700 13px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = PAL.text;
+      ctx.fillText(`STAGE ${levelIndex + 1}/${LEVELS.length} · ${levelData.name.toUpperCase()}`, 445, y);
+
+      ctx.fillStyle = alive > 0 ? PAL.neonGold : PAL.neonCyan;
+      ctx.fillText(`BOUNCERS: ${alive}`, 675, y);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = punchesUsed <= levelData.par ? PAL.neonCyan : '#cbd5e1';
+      ctx.fillText(`PUNCHES: ${punchesUsed} (PAR ${levelData.par})`, WIDTH - 38, y);
+      ctx.restore();
+    }
+
+    function render() {
+      ctx.save();
+      if (shake > 0.2 && !settings.reducedMotion) {
+        const sx = (Math.random() - 0.5) * shake;
+        const sy = (Math.random() - 0.5) * shake;
+        ctx.translate(sx, sy);
+      }
+
+      renderBackground();
+      renderGeometry();
+      renderAimPreview();
+
+      // Rings
+      for (const r of rings) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, r.life / r.maxLife);
+        ctx.strokeStyle = r.color;
+        ctx.lineWidth = r.lw;
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      for (const b of bouncers) renderBouncer(b);
+      renderPlayer();
+
+      // Particles
+      for (const p of particles) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Floating callouts
+      for (const c of callouts) {
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, (c.life / c.maxLife) * 1.4);
+        ctx.fillStyle = c.color;
+        ctx.font = `800 ${Math.round(14 * c.scale)}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText(c.text, c.x, c.y);
+        ctx.restore();
+      }
+
+      renderHUD();
+      ctx.restore();
+    }
+
+    // Expose read-only inspection hook for deterministic verification (safe, no mutation)
+    window.__BUMP_DEBUG__ = () => ({
+      level: levelIndex,
+      punchesUsed,
+      maxChain,
+      reboundHits,
+      player: { x: player.x, y: player.y, hp: player.hp, grounded: player.grounded },
+      bouncers: bouncers.map(b => ({ id: b.id, x: b.x, y: b.y, hp: b.hp, state: b.state, dead: b.dead, bounces: b.bounces })),
+      endState,
+    });
+
+    return { start, update, render };
+  },
+});
+</script>
+</body>
+</html>

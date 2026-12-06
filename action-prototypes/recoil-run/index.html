@@ -1,0 +1,974 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recoil Run</title>
+  <link rel="icon" href="data:,">
+</head>
+<body>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+import { mountGame } from '../../base/arcade-kit.js';
+
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+const SHAFT = { minX: -4.8, maxX: 4.8, minZ: -4.0, maxZ: 4.0 };
+const PLAYER_RADIUS = 0.42;
+const GRAVITY = 22.0;
+const RUN_SPEED = 6.8;
+const GROUND_ACCEL = 48.0;
+const GROUND_FRICTION = 38.0;
+const AIR_ACCEL = 17.5;
+const AIR_MAX_STEER = 6.6;
+const HOP_VY = 6.6;
+const KICK_VY = 13.4;
+const KICK_VH = 7.4;
+const KICK_TANGENT_BIAS = 3.3;
+const WALL_REACH = 1.75;
+const WALL_SLIDE_MAX_FALL = -4.2;
+const COYOTE_TIME = 0.14;
+const KICK_SAME_WALL_LOCK = 0.18;
+
+const COLORS = {
+  bg: '#10161e',
+  fog: '#111822',
+  beam: '#1d2734',
+  wallIdle: '#2c4152',
+  wallPad: '#387685',
+  wallActive: '#eaff5c',
+  wallFrontGlass: '#3bb5c9',
+  platSafe: '#355066',
+  platSafeTop: '#6ec6db',
+  platFast: '#5e4c28',
+  platFastTop: '#ffba42',
+  platGoal: '#1e5c52',
+  platGoalTop: '#4ef2c2',
+  pillar: '#263442',
+  compactor: '#261d22',
+  hazard: '#ff4d2e',
+  hazardGlow: '#ff7a3d',
+  playerBody: '#eaf4ff',
+  playerTrim: '#203040',
+  playerVisor: '#4ef2c2',
+  arrow: '#eaff5c',
+};
+
+function wallDef(id, side, coord, minT, maxT, minY, maxY, front = false) {
+  if (side === 'left') {
+    return { id, side, nx: 1, nz: 0, cx: coord, cz: (minT + maxT) / 2, halfSpan: (maxT - minT) / 2, minY, maxY, front };
+  }
+  if (side === 'right') {
+    return { id, side, nx: -1, nz: 0, cx: coord, cz: (minT + maxT) / 2, halfSpan: (maxT - minT) / 2, minY, maxY, front };
+  }
+  if (side === 'back') {
+    return { id, side, nx: 0, nz: 1, cx: (minT + maxT) / 2, cz: coord, halfSpan: (maxT - minT) / 2, minY, maxY, front };
+  }
+  return { id, side: 'front', nx: 0, nz: -1, cx: (minT + maxT) / 2, cz: coord, halfSpan: (maxT - minT) / 2, minY, maxY, front: true };
+}
+
+const LEVELS = [
+  {
+    name: 'First Kick',
+    hint: 'Step beside the glowing left wall and press Space to kick onto the broad hatch.',
+    compactorStartY: -2.2,
+    compactorSpeed: 0.45,
+    spawn: [-3.5, 0, 0],
+    platforms: [
+      { id: 'p0', minX: -4.8, maxX: -1.0, minZ: -2.6, maxZ: 2.6, y: 0, kind: 'safe' },
+      { id: 'goal', minX: 0.6, maxX: 4.8, minZ: -3.0, maxZ: 3.0, y: 2.3, kind: 'goal' },
+    ],
+    walls: [
+      wallDef('w0', 'left', -4.8, -3.0, 3.0, 0, 4.8),
+    ],
+    pillars: [],
+  },
+  {
+    name: 'Corner Switch',
+    hint: 'Choose a wall: kick off the left wall for the safe steps, or the front rail for the fast ledge.',
+    compactorStartY: -2.5,
+    compactorSpeed: 0.70,
+    spawn: [-3.4, 0, 2.3],
+    platforms: [
+      { id: 'p0', minX: -4.8, maxX: -1.0, minZ: 0.6, maxZ: 4.0, y: 0, kind: 'safe' },
+      { id: 'p1', minX: 1.2, maxX: 4.8, minZ: 0.5, maxZ: 4.0, y: 2.1, kind: 'safe' },
+      { id: 'p2', minX: 1.2, maxX: 4.8, minZ: -4.0, maxZ: -0.6, y: 4.2, kind: 'safe' },
+      { id: 'p_fast', minX: -4.8, maxX: -1.0, minZ: -4.0, maxZ: -0.6, y: 3.1, kind: 'fast' },
+      { id: 'goal', minX: -3.6, maxX: 2.8, minZ: -4.0, maxZ: -0.6, y: 6.2, kind: 'goal' },
+    ],
+    walls: [
+      wallDef('w_l0', 'left', -4.8, -4.0, 4.0, 0, 7.2),
+      wallDef('w_f0', 'front', 4.0, -4.8, -0.8, 0, 4.4, true),
+      wallDef('w_f1', 'front', 4.0, 1.0, 4.8, 1.8, 5.5, true),
+      wallDef('w_r1', 'right', 4.8, -4.0, 4.0, 1.8, 7.2),
+    ],
+    pillars: [],
+  },
+  {
+    name: 'Offset Steps',
+    hint: 'Hold Up or Down as you kick to angle toward offset ledges — or launch forward to skip one.',
+    compactorStartY: -2.6,
+    compactorSpeed: 0.84,
+    spawn: [-3.5, 0, 0],
+    platforms: [
+      { id: 'p0', minX: -4.8, maxX: -1.0, minZ: -1.7, maxZ: 1.7, y: 0, kind: 'safe' },
+      { id: 'p1', minX: 1.0, maxX: 4.8, minZ: -4.0, maxZ: -0.8, y: 2.2, kind: 'safe' },
+      { id: 'p2', minX: -4.8, maxX: -1.0, minZ: 0.8, maxZ: 4.0, y: 4.4, kind: 'safe' },
+      { id: 'p_fast', minX: 1.0, maxX: 4.8, minZ: -0.4, maxZ: 4.0, y: 3.1, kind: 'fast' },
+      { id: 'goal', minX: -4.8, maxX: -1.0, minZ: -4.0, maxZ: -0.2, y: 6.2, kind: 'goal' },
+    ],
+    walls: [
+      wallDef('w_l0', 'left', -4.8, -4.0, 4.0, 0, 7.5),
+      wallDef('w_r0', 'right', 4.8, -4.0, 4.0, 1.8, 7.2),
+      wallDef('w_f2', 'front', 4.0, -4.8, -0.8, 3.8, 7.2, true),
+    ],
+    pillars: [],
+  },
+  {
+    name: 'Central Pillar',
+    hint: 'Kick off the front rail to shortcut up the left side, or spiral right around the core.',
+    compactorStartY: -2.6,
+    compactorSpeed: 0.90,
+    spawn: [-3.2, 0, 2.4],
+    platforms: [
+      { id: 'p0', minX: -4.8, maxX: -1.4, minZ: 0.8, maxZ: 4.0, y: 0, kind: 'safe' },
+      { id: 'p1', minX: 1.4, maxX: 4.8, minZ: 0.8, maxZ: 4.0, y: 2.1, kind: 'safe' },
+      { id: 'p2', minX: 1.4, maxX: 4.8, minZ: -4.0, maxZ: -0.8, y: 4.2, kind: 'safe' },
+      { id: 'p_fast', minX: -4.8, maxX: -1.4, minZ: -4.0, maxZ: -0.8, y: 3.2, kind: 'fast' },
+      { id: 'goal', minX: -3.5, maxX: 3.0, minZ: -4.0, maxZ: -1.1, y: 6.3, kind: 'goal' },
+    ],
+    walls: [
+      wallDef('w_l0', 'left', -4.8, -4.0, 4.0, 0, 7.4),
+      wallDef('w_f_l', 'front', 4.0, -4.8, -1.2, 0, 4.2, true),
+      wallDef('w_f_r', 'front', 4.0, 1.2, 4.8, 1.8, 5.4, true),
+      wallDef('w_r', 'right', 4.8, -4.0, 4.0, 1.8, 7.4),
+      wallDef('w_pil_w', 'right', -1.0, -1.0, 1.0, 0, 7.0),
+      wallDef('w_pil_e', 'left', 1.0, -1.0, 1.0, 0, 7.0),
+      wallDef('w_pil_s', 'back', 1.0, -1.0, 1.0, 0, 7.0),
+      wallDef('w_pil_n', 'front', -1.0, -1.0, 1.0, 0, 7.0, true),
+    ],
+    pillars: [
+      { minX: -1.0, maxX: 1.0, minZ: -1.0, maxZ: 1.0, minY: -3.0, maxY: 7.4 },
+    ],
+  },
+  {
+    name: 'Twin Chain',
+    hint: 'Chain two wall kicks without landing to skip the first platform, or climb the safe zigzag.',
+    compactorStartY: -2.6,
+    compactorSpeed: 1.02,
+    spawn: [3.3, 0, 2.4],
+    platforms: [
+      { id: 'p0', minX: 1.4, maxX: 4.8, minZ: 0.8, maxZ: 4.0, y: 0, kind: 'safe' },
+      { id: 'p1', minX: -4.8, maxX: -1.4, minZ: 0.8, maxZ: 4.0, y: 2.2, kind: 'safe' },
+      { id: 'p2', minX: -4.8, maxX: -1.4, minZ: -4.0, maxZ: -0.8, y: 4.4, kind: 'safe' },
+      { id: 'p3', minX: 1.4, maxX: 4.8, minZ: -4.0, maxZ: -0.8, y: 6.6, kind: 'safe' },
+      { id: 'goal', minX: 1.0, maxX: 4.8, minZ: 0.8, maxZ: 4.0, y: 8.8, kind: 'goal' },
+    ],
+    walls: [
+      wallDef('w_r_bot', 'right', 4.8, -4.0, 4.0, 0, 9.8),
+      wallDef('w_f_r', 'front', 4.0, 1.2, 4.8, 0, 4.2, true),
+      wallDef('w_f_l', 'front', 4.0, -4.8, -1.2, 1.8, 5.5, true),
+      wallDef('w_l_all', 'left', -4.8, -4.0, 4.0, 1.8, 9.5),
+      wallDef('w_b_r', 'back', -4.0, 1.2, 4.8, 6.2, 9.8),
+    ],
+    pillars: [],
+  },
+  {
+    name: 'Shaft Top',
+    hint: 'Final climb! Launch straight into the center fast pad to skip rungs, or spiral up the edges.',
+    compactorStartY: -2.6,
+    compactorSpeed: 0.96,
+    spawn: [0, 0, 2.7],
+    platforms: [
+      { id: 'p0', minX: -2.0, maxX: 2.0, minZ: 1.0, maxZ: 4.0, y: 0, kind: 'safe' },
+      { id: 'p1', minX: -4.8, maxX: -1.4, minZ: -4.0, maxZ: -0.8, y: 2.2, kind: 'safe' },
+      { id: 'p2', minX: 1.4, maxX: 4.8, minZ: -4.0, maxZ: -0.8, y: 4.4, kind: 'safe' },
+      { id: 'p_fast', minX: -1.5, maxX: 1.5, minZ: -4.0, maxZ: -1.0, y: 3.1, kind: 'fast' },
+      { id: 'p3', minX: 1.4, maxX: 4.8, minZ: 0.8, maxZ: 4.0, y: 6.6, kind: 'safe' },
+      { id: 'p4', minX: -4.8, maxX: -1.4, minZ: 0.8, maxZ: 4.0, y: 8.8, kind: 'safe' },
+      { id: 'goal', minX: -3.0, maxX: 2.6, minZ: -4.0, maxZ: -0.6, y: 10.8, kind: 'goal' },
+    ],
+    walls: [
+      wallDef('w_f_bot', 'front', 4.0, -2.2, 2.2, 0, 4.0, true),
+      wallDef('w_f_top', 'front', 4.0, -4.8, -1.0, 8.2, 11.8, true),
+      wallDef('w_l_all', 'left', -4.8, -4.0, 4.0, 1.8, 11.8),
+      wallDef('w_r_all', 'right', 4.8, -4.0, 4.0, 4.0, 11.8),
+      wallDef('w_b_mid', 'back', -4.0, -2.0, 4.8, 2.8, 7.6),
+    ],
+    pillars: [],
+  },
+];
+
+mountGame({
+  id: 'recoil-run',
+  title: 'Recoil Run',
+  tagline: 'Kick off shaft walls. Outclimb the rising compactor.',
+  controls: 'Arrows steer · Space wall-kick (or hop) · R restart',
+  accent: '#eaff5c',
+  mode: '3d',
+  levels: LEVELS.map(({ name, hint }) => ({ name, hint })),
+  setup({ canvas, input, win, lose, hint, settings }) {
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.18;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(COLORS.bg);
+    scene.fog = new THREE.FogExp2(COLORS.fog, 0.022);
+
+    const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 120);
+
+    const hemi = new THREE.HemisphereLight('#cfe8ff', '#2c1816', 1.65);
+    const keyLight = new THREE.DirectionalLight('#fff2d6', 2.4);
+    keyLight.position.set(6, 16, 12);
+    const rimLight = new THREE.DirectionalLight('#67e4ff', 1.1);
+    rimLight.position.set(-9, 8, -6);
+    const compactorLight = new THREE.PointLight('#ff5a2a', 5.0, 14, 1.5);
+    scene.add(hemi, keyLight, rimLight, compactorLight);
+
+    const levelGroup = new THREE.Group();
+    const fxGroup = new THREE.Group();
+    scene.add(levelGroup, fxGroup);
+
+    // Reusable procedural audio
+    let audioCtx = null;
+    function playTone(freqStart, freqEnd, duration, type = 'triangle', volume = 0.08) {
+      if (settings.muted) return;
+      const Audio = window.AudioContext || window.webkitAudioContext;
+      if (!Audio) return;
+      audioCtx ??= new Audio();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      if (audioCtx.state !== 'running') return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd), now + duration);
+      gain.gain.setValueAtTime(volume, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + duration);
+    }
+
+    // Shared materials
+    const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.68, metalness: 0.25, ...extra });
+    const beamMat = mat(COLORS.beam, { metalness: 0.55, roughness: 0.45 });
+    const shaftWallMat = mat('#17202b', { metalness: 0.35, roughness: 0.85 });
+    const pillarMat = mat(COLORS.pillar, { metalness: 0.48, roughness: 0.52 });
+    const platSafeMat = mat(COLORS.platSafe);
+    const platSafeTopMat = mat(COLORS.platSafeTop, { roughness: 0.42, emissive: '#103542', emissiveIntensity: 0.4 });
+    const platFastMat = mat(COLORS.platFast);
+    const platFastTopMat = mat(COLORS.platFastTop, { roughness: 0.36, emissive: '#6e4206', emissiveIntensity: 0.45 });
+    const platGoalMat = mat(COLORS.platGoal);
+    const platGoalTopMat = mat(COLORS.platGoalTop, { roughness: 0.28, emissive: '#177558', emissiveIntensity: 0.65 });
+    const compactorBodyMat = mat(COLORS.compactor, { metalness: 0.62, roughness: 0.4 });
+    const hazardMat = mat(COLORS.hazard, { emissive: '#941a08', emissiveIntensity: 0.75, roughness: 0.35 });
+    const hazardPlaneMat = new THREE.MeshBasicMaterial({ color: '#ff4422', transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false });
+    const shadowMat = new THREE.MeshBasicMaterial({ color: '#06090e', transparent: true, opacity: 0.52, depthWrite: false });
+    const ringMat = new THREE.MeshBasicMaterial({ color: '#4ef2c2', transparent: true, opacity: 0.82, side: THREE.DoubleSide, depthWrite: false });
+
+    // Player mesh construction
+    const playerGroup = new THREE.Group();
+    const torsoMat = mat(COLORS.playerBody, { roughness: 0.32, metalness: 0.2 });
+    const trimMat = mat(COLORS.playerTrim, { roughness: 0.5, metalness: 0.6 });
+    const visorMat = new THREE.MeshStandardMaterial({ color: COLORS.playerVisor, emissive: COLORS.playerVisor, emissiveIntensity: 0.85, roughness: 0.2 });
+
+    const bodyPivot = new THREE.Group();
+    playerGroup.add(bodyPivot);
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.52, 0.38), torsoMat);
+    torso.position.y = 0.72;
+    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 0.22), trimMat);
+    pack.position.set(0, 0.74, -0.25);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, 0.40), torsoMat);
+    head.position.y = 1.15;
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.12, 0.08), visorMat);
+    visor.position.set(0, 1.15, 0.19);
+    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.44, 0.22), trimMat);
+    legL.position.set(-0.15, 0.24, 0);
+    const legR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.44, 0.22), trimMat);
+    legR.position.set(0.15, 0.24, 0);
+    bodyPivot.add(torso, pack, head, visor, legL, legR);
+    scene.add(playerGroup);
+
+    // Player drop shadow + landing ring
+    const dropShadow = new THREE.Mesh(new THREE.CircleGeometry(0.44, 24), shadowMat);
+    dropShadow.rotation.x = -Math.PI / 2;
+    const dropRing = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.53, 28), ringMat);
+    dropRing.rotation.x = -Math.PI / 2;
+    scene.add(dropShadow, dropRing);
+
+    // Kick direction preview arrow + parabolic arc dots (visible whenever a wall is highlighted)
+    const previewGroup = new THREE.Group();
+    const arrowMat = new THREE.MeshBasicMaterial({ color: COLORS.arrow, transparent: true, opacity: 0.94, depthTest: false });
+    const arrowShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.95, 10), arrowMat);
+    arrowShaft.position.y = 0.475;
+    const arrowHead = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.36, 12), arrowMat);
+    arrowHead.position.y = 1.08;
+    previewGroup.add(arrowShaft, arrowHead);
+    previewGroup.renderOrder = 10;
+    scene.add(previewGroup);
+
+    const arcDots = [];
+    const arcDotMat = new THREE.MeshBasicMaterial({ color: COLORS.arrow, transparent: true, opacity: 0.72, depthTest: false });
+    for (let i = 0; i < 4; i++) {
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.095 - i * 0.012, 10, 10), arcDotMat);
+      dot.renderOrder = 10;
+      dot.visible = false;
+      scene.add(dot);
+      arcDots.push(dot);
+    }
+
+    // Compactor assembly
+    const compactorGroup = new THREE.Group();
+    const compBase = new THREE.Mesh(new THREE.BoxGeometry(10.6, 1.1, 9.0), compactorBodyMat);
+    compBase.position.y = -0.58;
+    compactorGroup.add(compBase);
+    const dangerPlane = new THREE.Mesh(new THREE.PlaneGeometry(9.6, 8.0), hazardPlaneMat);
+    dangerPlane.rotation.x = -Math.PI / 2;
+    dangerPlane.position.y = 0.02;
+    compactorGroup.add(dangerPlane);
+
+    const rollers = [];
+    for (const rz of [-2.2, 0, 2.2]) {
+      const roller = new THREE.Group();
+      roller.position.set(0, -0.14, rz);
+      const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 9.4, 14), hazardMat);
+      axle.rotation.z = Math.PI / 2;
+      roller.add(axle);
+      for (let i = -4; i <= 4; i++) {
+        const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.62, 0.62), compactorBodyMat);
+        tooth.position.x = i * 1.0;
+        tooth.rotation.x = i * 0.45;
+        roller.add(tooth);
+      }
+      compactorGroup.add(roller);
+      rollers.push(roller);
+    }
+    for (const cx of [-4.5, 4.5]) {
+      for (const cz of [-3.7, 3.7]) {
+        const piston = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 8, 12), beamMat);
+        piston.position.set(cx, -4.5, cz);
+        compactorGroup.add(piston);
+      }
+    }
+    const rimStrip = new THREE.Mesh(new THREE.BoxGeometry(9.8, 0.16, 8.2), hazardMat);
+    rimStrip.position.y = -0.08;
+    compactorGroup.add(rimStrip);
+    scene.add(compactorGroup);
+
+    // State
+    let currentLevelIndex = 0;
+    let levelData = LEVELS[0];
+    let wallMeshes = [];
+    let goalBeacon = null;
+    let particles = [];
+    let state = null;
+
+    function clearGroup(group) {
+      while (group.children.length > 0) {
+        const child = group.children.pop();
+        child.traverse?.(node => {
+          if (node.geometry) node.geometry.dispose();
+          if (node.material && node.material !== beamMat && node.material !== shaftWallMat &&
+              node.material !== pillarMat && node.material !== platSafeMat && node.material !== platSafeTopMat &&
+              node.material !== platFastMat && node.material !== platFastTopMat && node.material !== platGoalMat &&
+              node.material !== platGoalTopMat) {
+            if (Array.isArray(node.material)) node.material.forEach(m => m.dispose());
+            else node.material.dispose();
+          }
+        });
+      }
+    }
+
+    function buildLevelGeometry(lvl) {
+      clearGroup(levelGroup);
+      clearGroup(fxGroup);
+      particles = [];
+      wallMeshes = [];
+      goalBeacon = null;
+
+      const maxPlatY = Math.max(...lvl.platforms.map(p => p.y));
+      const shaftTop = maxPlatY + 6.5;
+      const shaftBot = -9.0;
+      const shaftH = shaftTop - shaftBot;
+      const shaftMidY = (shaftTop + shaftBot) / 2;
+
+      // Back, Left, Right structural shaft enclosure (open front so camera sees everything)
+      const backShell = new THREE.Mesh(new THREE.BoxGeometry(10.4, shaftH, 0.4), shaftWallMat);
+      backShell.position.set(0, shaftMidY, SHAFT.minZ - 0.25);
+      const leftShell = new THREE.Mesh(new THREE.BoxGeometry(0.4, shaftH, 8.6), shaftWallMat);
+      leftShell.position.set(SHAFT.minX - 0.25, shaftMidY, 0);
+      const rightShell = new THREE.Mesh(new THREE.BoxGeometry(0.4, shaftH, 8.6), shaftWallMat);
+      rightShell.position.set(SHAFT.maxX + 0.25, shaftMidY, 0);
+      levelGroup.add(backShell, leftShell, rightShell);
+
+      // Corner structural I-beams and elevation ticks
+      for (const bx of [SHAFT.minX - 0.12, SHAFT.maxX + 0.12]) {
+        for (const bz of [SHAFT.minZ - 0.12, SHAFT.maxZ + 0.12]) {
+          const beam = new THREE.Mesh(new THREE.BoxGeometry(0.32, shaftH, 0.32), beamMat);
+          beam.position.set(bx, shaftMidY, bz);
+          levelGroup.add(beam);
+        }
+      }
+      for (let ry = 0; ry <= shaftTop; ry += 2.2) {
+        const rungL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.10, 7.6), beamMat);
+        rungL.position.set(SHAFT.minX - 0.04, ry, 0);
+        const rungR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.10, 7.6), beamMat);
+        rungR.position.set(SHAFT.maxX + 0.04, ry, 0);
+        const trussL = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.18, 0.3), beamMat);
+        trussL.position.set(SHAFT.minX - 0.8, ry, -0.5);
+        const trussR = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.18, 0.3), beamMat);
+        trussR.position.set(SHAFT.maxX + 0.8, ry, -0.5);
+        levelGroup.add(rungL, rungR, trussL, trussR);
+      }
+      for (const ox of [SHAFT.minX - 1.25, SHAFT.maxX + 1.25]) {
+        const outerPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, shaftH, 10), beamMat);
+        outerPipe.position.set(ox, shaftMidY, -0.5);
+        levelGroup.add(outerPipe);
+      }
+
+      // Pillars
+      for (const pil of lvl.pillars) {
+        const w = pil.maxX - pil.minX;
+        const d = pil.maxZ - pil.minZ;
+        const h = pil.maxY - pil.minY;
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), pillarMat);
+        mesh.position.set((pil.minX + pil.maxX) / 2, (pil.minY + pil.maxY) / 2, (pil.minZ + pil.maxZ) / 2);
+        levelGroup.add(mesh);
+      }
+
+      // Platforms
+      for (const plat of lvl.platforms) {
+        const w = plat.maxX - plat.minX;
+        const d = plat.maxZ - plat.minZ;
+        const cx = (plat.minX + plat.maxX) / 2;
+        const cz = (plat.minZ + plat.maxZ) / 2;
+        const bodyM = plat.kind === 'goal' ? platGoalMat : plat.kind === 'fast' ? platFastMat : platSafeMat;
+        const topM = plat.kind === 'goal' ? platGoalTopMat : plat.kind === 'fast' ? platFastTopMat : platSafeTopMat;
+
+        const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.34, d), bodyM);
+        base.position.set(cx, plat.y - 0.19, cz);
+        const top = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, 0.08, d + 0.04), topM);
+        top.position.set(cx, plat.y - 0.04, cz);
+        levelGroup.add(base, top);
+
+        if (plat.kind === 'goal') {
+          const ringG = new THREE.RingGeometry(Math.min(w, d) * 0.26, Math.min(w, d) * 0.36, 32);
+          const gMat = new THREE.MeshBasicMaterial({ color: '#8cffde', side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
+          goalBeacon = new THREE.Mesh(ringG, gMat);
+          goalBeacon.rotation.x = -Math.PI / 2;
+          goalBeacon.position.set(cx, plat.y + 0.04, cz);
+          levelGroup.add(goalBeacon);
+
+          const archMat = new THREE.MeshBasicMaterial({ color: '#4ef2c2', transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
+          const col = new THREE.Mesh(new THREE.CylinderGeometry(Math.min(w, d) * 0.28, Math.min(w, d) * 0.34, 3.2, 24, 1, true), archMat);
+          col.position.set(cx, plat.y + 1.6, cz);
+          levelGroup.add(col);
+        }
+      }
+
+      // Kickable Walls
+      for (const wall of lvl.walls) {
+        const span = wall.halfSpan * 2;
+        const h = wall.maxY - wall.minY;
+        const cy = (wall.minY + wall.maxY) / 2;
+
+        const panelGroup = new THREE.Group();
+        panelGroup.position.set(wall.cx + wall.nx * 0.05, cy, wall.cz + wall.nz * 0.05);
+        // Orient local +Z along wall normal
+        panelGroup.rotation.y = Math.atan2(wall.nx, wall.nz);
+
+        const isFront = wall.front === true;
+        const faceMat = isFront
+          ? new THREE.MeshBasicMaterial({ color: COLORS.wallFrontGlass, transparent: true, opacity: 0.05, side: THREE.DoubleSide, depthWrite: false })
+          : new THREE.MeshStandardMaterial({ color: COLORS.wallPad, emissive: '#0c242b', emissiveIntensity: 0.55, roughness: 0.45, metalness: 0.3 });
+
+        const faceMesh = new THREE.Mesh(new THREE.BoxGeometry(span - 0.12, h - 0.12, 0.08), faceMat);
+        const frameMat = new THREE.MeshStandardMaterial({ color: '#48687a', emissive: '#10242c', emissiveIntensity: 0.4, roughness: 0.4 });
+        const borderTop = new THREE.Mesh(new THREE.BoxGeometry(span, 0.14, 0.14), frameMat);
+        borderTop.position.y = h / 2 - 0.05;
+        const borderBot = new THREE.Mesh(new THREE.BoxGeometry(span, 0.14, 0.14), frameMat);
+        borderBot.position.y = -h / 2 + 0.05;
+        const borderL = new THREE.Mesh(new THREE.BoxGeometry(0.14, h, 0.14), frameMat);
+        borderL.position.x = -span / 2 + 0.05;
+        const borderR = new THREE.Mesh(new THREE.BoxGeometry(0.14, h, 0.14), frameMat);
+        borderR.position.x = span / 2 - 0.05;
+
+        // Vertical chevron bar to signal kick surface
+        const stripeMat = new THREE.MeshBasicMaterial({ color: '#67e4ff', transparent: true, opacity: isFront ? 0.55 : 0.72 });
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(span * 0.48, 0.16, 0.12), stripeMat);
+        stripe.position.y = 0;
+
+        panelGroup.add(faceMesh, borderTop, borderBot, borderL, borderR, stripe);
+        levelGroup.add(panelGroup);
+        wallMeshes.push({ wall, panelGroup, faceMat, frameMat, stripeMat, isFront });
+      }
+    }
+
+    function spawnBurst(x, y, z, nx, nz, colorHex) {
+      if (settings.reducedMotion) return;
+      const count = 9;
+      for (let i = 0; i < count; i++) {
+        const size = 0.10 + Math.random() * 0.08;
+        const pMat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1 });
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(size, size, size), pMat);
+        mesh.position.set(x, y, z);
+        fxGroup.add(mesh);
+        particles.push({
+          mesh,
+          mat: pMat,
+          vx: nx * (2.5 + Math.random() * 4.5) + (Math.random() - 0.5) * 4.2,
+          vy: 1.5 + Math.random() * 5.0,
+          vz: nz * (2.5 + Math.random() * 4.5) + (Math.random() - 0.5) * 4.2,
+          life: 0.36 + Math.random() * 0.18,
+          maxLife: 0.5,
+        });
+      }
+    }
+
+    function getSteerVector() {
+      let sx = 0;
+      let sz = 0;
+      if (input.down('ArrowLeft')) sx -= 1;
+      if (input.down('ArrowRight')) sx += 1;
+      if (input.down('ArrowUp')) sz -= 1;
+      if (input.down('ArrowDown')) sz += 1;
+      const len = Math.hypot(sx, sz);
+      if (len > 1) {
+        sx /= len;
+        sz /= len;
+      }
+      return { sx, sz };
+    }
+
+    function selectHighlightedWall(player, walls, sx, sz) {
+      let best = null;
+      let bestScore = -Infinity;
+      const py = player.y + 0.62;
+
+      for (const wall of walls) {
+        if (wall.id === player.lastKickedWallId && player.wallLockTimer > 0) continue;
+        if (py < wall.minY - 0.55 || py > wall.maxY + 0.35) continue;
+
+        const dx = player.x - wall.cx;
+        const dz = player.z - wall.cz;
+        const distNormal = dx * wall.nx + dz * wall.nz;
+        if (distNormal < -0.25 || distNormal > WALL_REACH) continue;
+
+        const tx = -wall.nz;
+        const tz = wall.nx;
+        const distTangent = Math.abs(dx * tx + dz * tz);
+        if (distTangent > wall.halfSpan + 0.45) continue;
+
+        const intoWall = -(sx * wall.nx + sz * wall.nz);
+        const proximityScore = (WALL_REACH - Math.max(0, distNormal)) * 2.2;
+        const steerScore = intoWall * 1.65;
+        const centerBonus = (1 - Math.min(1, distTangent / (wall.halfSpan + 0.45))) * 0.25;
+        const score = proximityScore + steerScore + centerBonus;
+
+        if (score > bestScore) {
+          bestScore = score;
+          best = wall;
+        }
+      }
+      return best;
+    }
+
+    function computeKickVelocity(wall, sx, sz) {
+      const tx = -wall.nz;
+      const tz = wall.nx;
+      const tangentInput = sx * tx + sz * tz;
+      return {
+        vx: wall.nx * KICK_VH + tx * tangentInput * KICK_TANGENT_BIAS,
+        vy: KICK_VY,
+        vz: wall.nz * KICK_VH + tz * tangentInput * KICK_TANGENT_BIAS,
+      };
+    }
+
+    function start(levelIndex) {
+      currentLevelIndex = levelIndex;
+      levelData = LEVELS[levelIndex];
+      buildLevelGeometry(levelData);
+
+      const [sx, sy, sz] = levelData.spawn;
+      state = {
+        time: 0,
+        kicks: 0,
+        landedIds: new Set(['p0']),
+        compactorY: levelData.compactorStartY,
+        shake: 0,
+        warnTimer: 0,
+        highlightedWall: null,
+        player: {
+          x: sx,
+          y: sy,
+          z: sz,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          yaw: 0,
+          grounded: true,
+          coyoteTimer: COYOTE_TIME,
+          lastKickedWallId: null,
+          wallLockTimer: 0,
+          squash: 1,
+          stride: 0,
+        },
+        cameraPos: new THREE.Vector3(sx * 0.25, sy + 4.8, 16.0),
+        cameraTarget: new THREE.Vector3(sx * 0.18, sy + 2.4, -0.4),
+      };
+
+      const { sx: ix, sz: iz } = getSteerVector();
+      state.highlightedWall = selectHighlightedWall(state.player, levelData.walls, ix, iz);
+      syncVisuals(0);
+      hint(levelData.hint);
+    }
+
+    function resolvePillars(p) {
+      for (const pil of levelData.pillars) {
+        if (p.y + 1.2 < pil.minY || p.y > pil.maxY) continue;
+        const closestX = clamp(p.x, pil.minX, pil.maxX);
+        const closestZ = clamp(p.z, pil.minZ, pil.maxZ);
+        const dx = p.x - closestX;
+        const dz = p.z - closestZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < PLAYER_RADIUS * PLAYER_RADIUS) {
+          if (distSq > 1e-6) {
+            const dist = Math.sqrt(distSq);
+            const push = PLAYER_RADIUS - dist;
+            p.x += (dx / dist) * push;
+            p.z += (dz / dist) * push;
+          } else {
+            const penL = Math.abs(p.x - pil.minX);
+            const penR = Math.abs(pil.maxX - p.x);
+            const penB = Math.abs(p.z - pil.minZ);
+            const penF = Math.abs(pil.maxZ - p.z);
+            const minPen = Math.min(penL, penR, penB, penF);
+            if (minPen === penL) p.x = pil.minX - PLAYER_RADIUS;
+            else if (minPen === penR) p.x = pil.maxX + PLAYER_RADIUS;
+            else if (minPen === penB) p.z = pil.minZ - PLAYER_RADIUS;
+            else p.z = pil.maxZ + PLAYER_RADIUS;
+          }
+        }
+      }
+    }
+
+    function update(dt) {
+      if (!state) return;
+      const p = state.player;
+      state.time += dt;
+      state.shake = Math.max(0, state.shake - dt * 2.8);
+      p.wallLockTimer = Math.max(0, p.wallLockTimer - dt);
+      p.squash = lerp(p.squash, 1, Math.min(1, dt * 14));
+
+      const { sx, sz } = getSteerVector();
+
+      // Update wall highlight BEFORE checking Space so Space ALWAYS uses highlightedWall
+      state.highlightedWall = selectHighlightedWall(p, levelData.walls, sx, sz);
+
+      if (input.pressed('Space')) {
+        if (state.highlightedWall) {
+          const wall = state.highlightedWall;
+          const kv = computeKickVelocity(wall, sx, sz);
+          p.vx = kv.vx;
+          p.vy = kv.vy;
+          p.vz = kv.vz;
+          p.grounded = false;
+          p.coyoteTimer = 0;
+          p.lastKickedWallId = wall.id;
+          p.wallLockTimer = KICK_SAME_WALL_LOCK;
+          p.squash = 1.32;
+          p.yaw = Math.atan2(p.vx, p.vz);
+          state.kicks += 1;
+          state.shake = settings.reducedMotion ? 0 : 0.24;
+          spawnBurst(p.x - wall.nx * 0.2, p.y + 0.55, p.z - wall.nz * 0.2, wall.nx, wall.nz, COLORS.wallActive);
+          playTone(230, 560, 0.13, 'triangle', 0.10);
+        } else if (p.grounded || p.coyoteTimer > 0) {
+          p.vy = HOP_VY;
+          p.grounded = false;
+          p.coyoteTimer = 0;
+          p.squash = 1.18;
+          playTone(300, 440, 0.08, 'sine', 0.06);
+        }
+      }
+
+      // Horizontal steering
+      if (p.grounded) {
+        if (sx !== 0 || sz !== 0) {
+          p.vx = lerp(p.vx, sx * RUN_SPEED, Math.min(1, GROUND_ACCEL * dt / RUN_SPEED));
+          p.vz = lerp(p.vz, sz * RUN_SPEED, Math.min(1, GROUND_ACCEL * dt / RUN_SPEED));
+        } else {
+          const speed = Math.hypot(p.vx, p.vz);
+          const drop = Math.min(speed, GROUND_FRICTION * dt);
+          if (speed > 0.001) {
+            p.vx *= (speed - drop) / speed;
+            p.vz *= (speed - drop) / speed;
+          }
+        }
+      } else {
+        p.vx += sx * AIR_ACCEL * dt;
+        p.vz += sz * AIR_ACCEL * dt;
+        const hSpeed = Math.hypot(p.vx, p.vz);
+        const maxAir = Math.max(AIR_MAX_STEER, KICK_VH + 1.8);
+        if (hSpeed > maxAir) {
+          p.vx = (p.vx / hSpeed) * maxAir;
+          p.vz = (p.vz / hSpeed) * maxAir;
+        }
+      }
+
+      // Gravity + gentle wall-slide when airborne next to a highlighted wall
+      p.vy -= GRAVITY * dt;
+      if (!p.grounded && state.highlightedWall && p.vy < WALL_SLIDE_MAX_FALL) {
+        p.vy = WALL_SLIDE_MAX_FALL;
+      }
+
+      const prevY = p.y;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+
+      // Clamp to outer shaft walls
+      if (p.x < SHAFT.minX + PLAYER_RADIUS) {
+        p.x = SHAFT.minX + PLAYER_RADIUS;
+        if (p.vx < 0) p.vx = 0;
+      } else if (p.x > SHAFT.maxX - PLAYER_RADIUS) {
+        p.x = SHAFT.maxX - PLAYER_RADIUS;
+        if (p.vx > 0) p.vx = 0;
+      }
+      if (p.z < SHAFT.minZ + PLAYER_RADIUS) {
+        p.z = SHAFT.minZ + PLAYER_RADIUS;
+        if (p.vz < 0) p.vz = 0;
+      } else if (p.z > SHAFT.maxZ - PLAYER_RADIUS) {
+        p.z = SHAFT.maxZ - PLAYER_RADIUS;
+        if (p.vz > 0) p.vz = 0;
+      }
+      resolvePillars(p);
+
+      // Platform landing resolution
+      let landedOn = null;
+      const footMargin = PLAYER_RADIUS * 0.72;
+      if (p.vy <= 0) {
+        for (const plat of levelData.platforms) {
+          if (p.x + footMargin >= plat.minX && p.x - footMargin <= plat.maxX &&
+              p.z + footMargin >= plat.minZ && p.z - footMargin <= plat.maxZ) {
+            if (prevY >= plat.y - 0.14 && p.y <= plat.y) {
+              p.y = plat.y;
+              if (!p.grounded && p.vy < -5) {
+                p.squash = 0.76;
+                spawnBurst(p.x, plat.y + 0.05, p.z, 0, 0, plat.kind === 'fast' ? COLORS.platFastTop : COLORS.platSafeTop);
+                playTone(150, 85, 0.08, 'triangle', 0.06);
+              }
+              p.vy = 0;
+              landedOn = plat;
+              break;
+            }
+          }
+        }
+      }
+
+      if (landedOn) {
+        p.grounded = true;
+        p.coyoteTimer = COYOTE_TIME;
+        p.lastKickedWallId = null;
+        state.landedIds.add(landedOn.id);
+        if (landedOn.kind === 'goal') {
+          const safeCount = levelData.platforms.filter(pl => pl.kind === 'safe').length;
+          const usedSafe = [...state.landedIds].filter(id => id.startsWith('p') && id !== 'p_fast').length;
+          const skipped = Math.max(0, safeCount - usedSafe);
+          const routeTag = (state.landedIds.has('p_fast') || skipped > 0)
+            ? `Fast route! (${skipped > 0 ? `${skipped} landing skipped · ` : ''}${state.time.toFixed(1)}s)`
+            : `Hatch reached! (${state.time.toFixed(1)}s · ${state.kicks} kicks)`;
+          win(routeTag);
+          return;
+        }
+      } else {
+        p.grounded = false;
+        p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
+      }
+
+      // Update facing yaw & walk stride
+      const hMag = Math.hypot(p.vx, p.vz);
+      if (hMag > 0.35) {
+        const targetYaw = Math.atan2(p.vx, p.vz);
+        let diff = targetYaw - p.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        p.yaw += diff * Math.min(1, dt * 14);
+      }
+      if (p.grounded && hMag > 0.4) p.stride += dt * hMag * 2.2;
+
+      // Refresh highlight after movement so render preview matches next frame's Space check
+      state.highlightedWall = selectHighlightedWall(p, levelData.walls, sx, sz);
+
+      // Advance rising compactor
+      state.compactorY += levelData.compactorSpeed * dt;
+      const gap = p.y - state.compactorY;
+      if (gap < 2.6 && gap > 0) {
+        state.warnTimer -= dt;
+        if (state.warnTimer <= 0) {
+          state.warnTimer = Math.max(0.28, gap * 0.24);
+          playTone(110, 82, 0.09, 'sawtooth', 0.045);
+        }
+      }
+
+      if (p.y <= state.compactorY + 0.05) {
+        state.shake = settings.reducedMotion ? 0 : 0.45;
+        spawnBurst(p.x, state.compactorY + 0.2, p.z, 0, 0, COLORS.hazard);
+        lose('Crushed by the rising compactor. Kick off glowing walls to stay ahead!');
+        return;
+      }
+
+      // Particles update
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const pt = particles[i];
+        pt.life -= dt;
+        if (pt.life <= 0) {
+          fxGroup.remove(pt.mesh);
+          pt.mesh.geometry.dispose();
+          pt.mat.dispose();
+          particles.splice(i, 1);
+          continue;
+        }
+        pt.vy -= GRAVITY * 0.55 * dt;
+        pt.mesh.position.x += pt.vx * dt;
+        pt.mesh.position.y += pt.vy * dt;
+        pt.mesh.position.z += pt.vz * dt;
+        pt.mat.opacity = clamp(pt.life / pt.maxLife, 0, 1);
+      }
+
+      syncVisuals(dt);
+    }
+
+    function syncVisuals(dt) {
+      const p = state.player;
+      playerGroup.position.set(p.x, p.y, p.z);
+      playerGroup.rotation.y = p.yaw;
+
+      const invSquash = 1 / Math.sqrt(Math.max(0.6, p.squash));
+      bodyPivot.scale.set(invSquash, p.squash, invSquash);
+
+      if (p.grounded) {
+        const swing = Math.sin(p.stride) * Math.min(0.65, Math.hypot(p.vx, p.vz) * 0.11);
+        legL.rotation.x = swing;
+        legR.rotation.x = -swing;
+      } else {
+        legL.rotation.x = -0.35;
+        legR.rotation.x = 0.45;
+      }
+
+      // Drop shadow onto highest surface directly below player
+      let floorY = state.compactorY + 0.03;
+      for (const plat of levelData.platforms) {
+        if (plat.y <= p.y + 0.05 &&
+            p.x >= plat.minX - 0.15 && p.x <= plat.maxX + 0.15 &&
+            p.z >= plat.minZ - 0.15 && p.z <= plat.maxZ + 0.15) {
+          if (plat.y > floorY) floorY = plat.y;
+        }
+      }
+      const heightAbove = Math.max(0, p.y - floorY);
+      const shadowScale = clamp(1 - heightAbove * 0.11, 0.35, 1);
+      dropShadow.position.set(p.x, floorY + 0.025, p.z);
+      dropShadow.scale.setScalar(shadowScale);
+      dropRing.position.set(p.x, floorY + 0.03, p.z);
+      dropRing.scale.setScalar(0.85 + (1 - shadowScale) * 0.45);
+      ringMat.opacity = p.grounded ? 0.25 : 0.78;
+
+      // Wall highlights & kick trajectory preview arrow
+      const activeWall = state.highlightedWall;
+      for (const entry of wallMeshes) {
+        const isHot = activeWall && entry.wall.id === activeWall.id;
+        if (entry.isFront) {
+          entry.faceMat.color.set(isHot ? COLORS.wallActive : COLORS.wallFrontGlass);
+          entry.faceMat.opacity = isHot ? 0.15 : 0.04;
+          entry.frameMat.color.set(isHot ? COLORS.wallActive : '#48687a');
+          entry.frameMat.emissive.set(isHot ? COLORS.wallActive : '#10242c');
+          entry.frameMat.emissiveIntensity = isHot ? 1.0 : 0.35;
+          entry.stripeMat.color.set(isHot ? COLORS.wallActive : '#67e4ff');
+          entry.stripeMat.opacity = isHot ? 0.95 : 0.42;
+        } else {
+          entry.faceMat.color.set(isHot ? '#6c7524' : COLORS.wallPad);
+          entry.faceMat.emissive.set(isHot ? COLORS.wallActive : '#0c242b');
+          entry.faceMat.emissiveIntensity = isHot ? 0.85 : 0.45;
+          entry.frameMat.emissive.set(isHot ? COLORS.wallActive : '#10242c');
+          entry.frameMat.emissiveIntensity = isHot ? 0.8 : 0.3;
+          entry.stripeMat.color.set(isHot ? '#ffffff' : '#67e4ff');
+        }
+      }
+
+      if (activeWall) {
+        const { sx, sz } = getSteerVector();
+        const kv = computeKickVelocity(activeWall, sx, sz);
+        const dir = new THREE.Vector3(kv.vx, kv.vy * 0.65, kv.vz).normalize();
+        previewGroup.visible = true;
+        previewGroup.position.set(p.x, p.y + 0.7, p.z);
+        previewGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+
+        for (let i = 0; i < arcDots.length; i++) {
+          const t = 0.22 + i * 0.16;
+          const dot = arcDots[i];
+          dot.visible = true;
+          dot.position.set(
+            clamp(p.x + kv.vx * t, SHAFT.minX + PLAYER_RADIUS, SHAFT.maxX - PLAYER_RADIUS),
+            p.y + 0.7 + kv.vy * t - 0.5 * GRAVITY * t * t,
+            clamp(p.z + kv.vz * t, SHAFT.minZ + PLAYER_RADIUS, SHAFT.maxZ - PLAYER_RADIUS)
+          );
+        }
+      } else {
+        previewGroup.visible = false;
+        for (const dot of arcDots) dot.visible = false;
+      }
+
+      // Compactor visuals
+      compactorGroup.position.y = state.compactorY;
+      compactorLight.position.set(p.x * 0.4, state.compactorY + 1.6, 0);
+      const pulse = 0.6 + Math.sin(state.time * 7.5) * 0.35;
+      hazardMat.emissiveIntensity = pulse;
+      for (let i = 0; i < rollers.length; i++) {
+        rollers[i].rotation.x += dt * (i % 2 === 0 ? 4.2 : -4.2);
+      }
+
+      if (goalBeacon) {
+        const s = 0.96 + Math.sin(state.time * 4) * 0.08;
+        goalBeacon.scale.setScalar(s);
+      }
+
+      // Camera smooth tracking: keep next surface & compactor readable
+      const desiredCamX = p.x * 0.22;
+      const desiredCamY = p.y + 4.9;
+      const desiredLookX = p.x * 0.16;
+      const desiredLookY = p.y + 2.4;
+      const camBlend = dt === 0 ? 1 : Math.min(1, dt * 6.5);
+      state.cameraPos.x = lerp(state.cameraPos.x, desiredCamX, camBlend);
+      state.cameraPos.y = lerp(state.cameraPos.y, desiredCamY, camBlend);
+      state.cameraTarget.x = lerp(state.cameraTarget.x, desiredLookX, camBlend);
+      state.cameraTarget.y = lerp(state.cameraTarget.y, desiredLookY, camBlend);
+
+      const shakeX = state.shake > 0 ? (Math.random() - 0.5) * state.shake : 0;
+      const shakeY = state.shake > 0 ? (Math.random() - 0.5) * state.shake : 0;
+      camera.position.set(state.cameraPos.x + shakeX, state.cameraPos.y + shakeY, state.cameraPos.z);
+      camera.lookAt(state.cameraTarget.x, state.cameraTarget.y, state.cameraTarget.z);
+    }
+
+    function render() {
+      renderer.render(scene, camera);
+    }
+
+    function resize(width, height) {
+      if (!width || !height) return;
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(width, height, false);
+    }
+
+    return { start, update, render, resize };
+  },
+});
+</script>
+</body>
+</html>

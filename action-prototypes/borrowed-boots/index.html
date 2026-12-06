@@ -1,0 +1,1559 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Borrowed Boots</title>
+  <link rel="icon" href="data:,">
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #10141c;
+    }
+  </style>
+</head>
+<body>
+<script type="module">
+import { mountGame } from '../../base/arcade-kit.js';
+
+const W = 960;
+const H = 540;
+const FIXED_DT = 1 / 120;
+
+// Body archetypes: identical inputs, distinct weight, momentum, jump arc, and perks.
+const BODIES = {
+  pawn: {
+    id: 'pawn',
+    label: 'Tin Pawn',
+    short: 'PAWN',
+    w: 26,
+    h: 38,
+    maxSpeed: 215,
+    accel: 1350,
+    decel: 1450,
+    airAccel: 1050,
+    jumpVel: -410,
+    gravity: 1050,
+    lungeSpeed: 520,
+    lungeDur: 0.19,
+    lungeRange: 118,
+    windFactor: 0.85,
+    heavy: false,
+    emberSafe: false,
+    boltSafe: false,
+    accent: '#94a3b8',
+    shellColor: '#526071',
+    trimColor: '#cbd5e1',
+    perk: 'Fragile starter · Swap fast!',
+  },
+  kettle: {
+    id: 'kettle',
+    label: 'Kettle Knight',
+    short: 'KETTLE',
+    w: 46,
+    h: 58,
+    maxSpeed: 235,
+    accel: 680,
+    decel: 310,
+    airAccel: 420,
+    jumpVel: -365,
+    gravity: 1280,
+    lungeSpeed: 500,
+    lungeDur: 0.21,
+    lungeRange: 130,
+    windFactor: 0.15,
+    heavy: true,
+    emberSafe: true,
+    boltSafe: true,
+    accent: '#fb923c',
+    shellColor: '#7c2d12',
+    trimColor: '#fdba74',
+    perk: 'Heavy momentum · Smashes brick · Heat & bolt armor',
+  },
+  spring: {
+    id: 'spring',
+    label: 'Spring Guard',
+    short: 'SPRING',
+    w: 28,
+    h: 36,
+    maxSpeed: 255,
+    accel: 1750,
+    decel: 1850,
+    airAccel: 1450,
+    jumpVel: -575,
+    gravity: 1040,
+    lungeSpeed: 560,
+    lungeDur: 0.19,
+    lungeRange: 124,
+    windFactor: 0.95,
+    heavy: false,
+    emberSafe: false,
+    boltSafe: false,
+    accent: '#2dd4bf',
+    shellColor: '#0f766e',
+    trimColor: '#99f6e4',
+    perk: 'High spring jump · Fits low vents · Light on glass',
+  },
+};
+
+const LEVELS = [
+  {
+    name: 'First Trade',
+    hint: 'Arrow keys move & jump · Space lunges into the Kettle Knight to steal its heavy body.',
+    spawn: { x: 80, y: 460, body: 'pawn', facing: 1 },
+    exit: { x: 865, y: 330 },
+    solids: [
+      { x: 0, y: 460, w: 960, h: 80 },
+      { x: 700, y: 330, w: 260, h: 24 },
+    ],
+    cracked: [
+      { x: 375, y: 260, w: 34, h: 200 },
+    ],
+    embers: [
+      { x: 445, y: 454, w: 72, h: 10 },
+    ],
+    fragile: [],
+    winds: [],
+    enemies: [
+      { kind: 'kettle', x: 235, y: 460, minX: 215, maxX: 265, facing: -1, calm: true },
+      { kind: 'spring', x: 605, y: 460, minX: 585, maxX: 635, facing: -1, calm: true },
+    ],
+  },
+  {
+    name: 'Two Weights',
+    hint: 'Smash the brick and embers as Kettle Knight, then swap to Spring Guard before the glass bridge.',
+    spawn: { x: 75, y: 460, body: 'kettle', facing: 1 },
+    exit: { x: 895, y: 330 },
+    solids: [
+      { x: 0, y: 460, w: 400, h: 80 },
+      { x: 575, y: 460, w: 385, h: 80 },
+      { x: 635, y: 330, w: 325, h: 22 },
+    ],
+    cracked: [
+      { x: 280, y: 250, w: 34, h: 210 },
+      { x: 790, y: 190, w: 34, h: 140 },
+    ],
+    embers: [
+      { x: 165, y: 454, w: 80, h: 10 },
+    ],
+    fragile: [
+      { x: 400, y: 460, w: 175, h: 16 },
+    ],
+    winds: [],
+    enemies: [
+      { kind: 'spring', x: 362, y: 460, minX: 342, maxX: 384, facing: -1, calm: true },
+      { kind: 'kettle', x: 695, y: 330, minX: 655, maxX: 760, facing: -1, calm: false },
+    ],
+  },
+  {
+    name: 'Low Beam, High Guard',
+    hint: 'Slip under the low beam as Spring Guard, then hijack the floor Kettle to deflect sniper bolts.',
+    spawn: { x: 75, y: 460, body: 'kettle', facing: 1 },
+    exit: { x: 908, y: 290 },
+    solids: [
+      { x: 0, y: 460, w: 960, h: 80 },
+      { x: 335, y: 0, w: 115, h: 416, hazardBeam: true },
+      { x: 420, y: 215, w: 175, h: 22 },
+      { x: 765, y: 420, w: 72, h: 40 },
+      { x: 845, y: 290, w: 115, h: 22 },
+    ],
+    cracked: [
+      { x: 635, y: 280, w: 34, h: 180 },
+    ],
+    embers: [
+      { x: 155, y: 454, w: 76, h: 10 },
+      { x: 682, y: 454, w: 74, h: 10 },
+    ],
+    fragile: [],
+    winds: [],
+    enemies: [
+      { kind: 'spring', x: 285, y: 460, minX: 255, maxX: 315, facing: -1, calm: true },
+      { kind: 'spring', x: 505, y: 215, minX: 445, maxX: 565, facing: 1, sniper: true },
+      { kind: 'kettle', x: 540, y: 460, minX: 475, maxX: 605, facing: -1, calm: false },
+      { kind: 'spring', x: 800, y: 420, minX: 780, maxX: 822, facing: -1, calm: true },
+    ],
+  },
+  {
+    name: 'Crosswind Foundry',
+    hint: 'Cross the fragile span lightly, then swap to Kettle Knight to march through the headwind.',
+    spawn: { x: 70, y: 260, body: 'spring', facing: 1 },
+    exit: { x: 905, y: 210 },
+    solids: [
+      { x: 0, y: 260, w: 150, h: 280 },
+      { x: 345, y: 340, w: 415, h: 200 },
+      { x: 765, y: 210, w: 195, h: 22 },
+    ],
+    cracked: [
+      { x: 632, y: 200, w: 34, h: 140 },
+    ],
+    embers: [
+      { x: 150, y: 518, w: 195, h: 22 },
+    ],
+    fragile: [
+      { x: 150, y: 340, w: 195, h: 16 },
+    ],
+    winds: [
+      { x: 448, y: 205, w: 175, h: 135, dir: -1, force: 340 },
+    ],
+    enemies: [
+      { kind: 'kettle', x: 400, y: 340, minX: 365, maxX: 432, facing: -1, calm: false },
+      { kind: 'spring', x: 705, y: 340, minX: 682, maxX: 738, facing: -1, calm: true },
+      { kind: 'spring', x: 828, y: 210, minX: 785, maxX: 865, facing: -1, sniper: true },
+    ],
+  },
+  {
+    name: 'The Choice Chamber',
+    hint: 'Neither body survives the wrong lane: swap up for glass & vents, or stay heavy for embers & brick.',
+    spawn: { x: 70, y: 460, body: 'kettle', facing: 1 },
+    exit: { x: 905, y: 460 },
+    solids: [
+      { x: 0, y: 460, w: 390, h: 80 },
+      { x: 500, y: 460, w: 460, h: 80 },
+      { x: 195, y: 325, w: 175, h: 20 },
+      { x: 500, y: 325, w: 96, h: 20 },
+      { x: 510, y: 0, w: 78, h: 281, hazardBeam: true },
+      { x: 735, y: 205, w: 145, h: 20 },
+    ],
+    cracked: [
+      { x: 312, y: 345, w: 34, h: 115 },
+      { x: 805, y: 320, w: 34, h: 140 },
+    ],
+    embers: [
+      { x: 215, y: 454, w: 80, h: 10 },
+      { x: 390, y: 522, w: 110, h: 18 },
+    ],
+    fragile: [
+      { x: 370, y: 325, w: 130, h: 16 },
+      { x: 390, y: 460, w: 110, h: 16 },
+    ],
+    winds: [
+      { x: 675, y: 340, w: 120, h: 120, dir: -1, force: 340 },
+    ],
+    enemies: [
+      { kind: 'spring', x: 145, y: 460, minX: 125, maxX: 175, facing: -1, calm: true },
+      { kind: 'spring', x: 365, y: 460, minX: 356, maxX: 380, facing: 1, calm: true },
+      { kind: 'kettle', x: 650, y: 460, minX: 622, maxX: 672, facing: -1, calm: false },
+      { kind: 'spring', x: 795, y: 205, minX: 755, maxX: 855, facing: -1, sniper: true },
+    ],
+  },
+  {
+    name: 'Clockwork Gauntlet',
+    hint: 'Chain four bodies through glass, headwind, crawl vents, and the final iron seal.',
+    spawn: { x: 65, y: 460, body: 'pawn', facing: 1 },
+    exit: { x: 642, y: 215 },
+    solids: [
+      { x: 0, y: 460, w: 195, h: 80 },
+      { x: 365, y: 460, w: 595, h: 80 },
+      { x: 450, y: 225, w: 130, h: 20 },
+      { x: 755, y: 0, w: 72, h: 416, hazardBeam: true },
+      { x: 855, y: 340, w: 105, h: 20 },
+      { x: 605, y: 215, w: 225, h: 22 },
+    ],
+    cracked: [
+      { x: 650, y: 310, w: 34, h: 150 },
+      { x: 702, y: 75, w: 34, h: 140 },
+    ],
+    embers: [
+      { x: 195, y: 522, w: 170, h: 18 },
+      { x: 575, y: 454, w: 62, h: 10 },
+    ],
+    fragile: [
+      { x: 195, y: 325, w: 170, h: 16 },
+    ],
+    winds: [
+      { x: 465, y: 335, w: 105, h: 125, dir: -1, force: 340 },
+    ],
+    enemies: [
+      { kind: 'spring', x: 152, y: 460, minX: 120, maxX: 176, facing: -1, calm: true },
+      { kind: 'kettle', x: 415, y: 460, minX: 385, maxX: 450, facing: -1, calm: false },
+      { kind: 'spring', x: 515, y: 225, minX: 472, maxX: 558, facing: 1, sniper: true },
+      { kind: 'spring', x: 718, y: 460, minX: 696, maxX: 742, facing: -1, calm: true },
+      { kind: 'kettle', x: 780, y: 215, minX: 752, maxX: 810, facing: -1, calm: false },
+    ],
+  },
+];
+
+function createAudio(settings) {
+  let ctx = null;
+  function ensure() {
+    if (settings.muted) return null;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    ctx ??= new AC();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    return ctx.state === 'running' ? ctx : null;
+  }
+
+  function tone(f0, f1, dur, type = 'triangle', gainPeak = 0.08, delay = 0) {
+    const ac = ensure();
+    if (!ac) return;
+    const t0 = ac.currentTime + delay;
+    const osc = ac.createOscillator();
+    const g = ac.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(30, f0), t0);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t0 + dur);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(gainPeak, t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g).connect(ac.destination);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.02);
+  }
+
+  return {
+    jump(bodyId) {
+      if (bodyId === 'spring') {
+        tone(220, 620, 0.16, 'sine', 0.08);
+        tone(330, 740, 0.12, 'triangle', 0.04, 0.02);
+      } else if (bodyId === 'kettle') {
+        tone(125, 68, 0.13, 'triangle', 0.09);
+      } else {
+        tone(240, 410, 0.11, 'sine', 0.06);
+      }
+    },
+    land(heavy) {
+      if (heavy) tone(92, 36, 0.14, 'triangle', 0.11);
+      else tone(170, 95, 0.06, 'sine', 0.04);
+    },
+    lunge() {
+      tone(290, 520, 0.1, 'sawtooth', 0.045);
+    },
+    swap(targetBodyId) {
+      tone(190, 640, 0.15, 'triangle', 0.09);
+      if (targetBodyId === 'kettle') {
+        tone(140, 58, 0.18, 'square', 0.055, 0.02);
+      } else {
+        tone(420, 880, 0.14, 'sine', 0.07, 0.025);
+      }
+    },
+    smash() {
+      tone(150, 42, 0.22, 'sawtooth', 0.1);
+      tone(280, 90, 0.14, 'square', 0.06);
+    },
+    deflect() {
+      tone(980, 1340, 0.11, 'triangle', 0.08);
+      tone(640, 420, 0.08, 'sine', 0.05, 0.02);
+    },
+    crack() {
+      tone(680, 290, 0.13, 'triangle', 0.07);
+    },
+    shatter() {
+      tone(240, 54, 0.28, 'sawtooth', 0.1);
+      tone(420, 110, 0.2, 'triangle', 0.07, 0.03);
+    },
+  };
+}
+
+function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+mountGame({
+  id: 'borrowed-boots',
+  title: 'Borrowed Boots',
+  tagline: 'Lunge into iron knights and spring guards to steal their bodies and fling your old shell behind you.',
+  controls: 'Left / Right move · Up jumps · Space lunges & swaps · R restarts · Esc pauses',
+  accent: '#fbbf24',
+  levels: LEVELS.map(({ name, hint }) => ({ name, hint })),
+  setup({ ctx, input, win, lose, hint, sfx, settings }) {
+    const audio = createAudio(settings);
+    let state = null;
+
+    function buildLevel(idx) {
+      const def = LEVELS[idx];
+      const spawnSpec = BODIES[def.spawn.body];
+      state = {
+        idx,
+        def,
+        time: 0,
+        accumulator: 0,
+        hitstop: 0,
+        shake: 0,
+        swaps: 0,
+        outcome: null, // { kind: 'win'|'lose', message, timer }
+        player: {
+          x: def.spawn.x,
+          y: def.spawn.y,
+          vx: 0,
+          vy: 0,
+          body: def.spawn.body,
+          w: spawnSpec.w,
+          h: spawnSpec.h,
+          facing: def.spawn.facing,
+          onGround: true,
+          coyote: 0.1,
+          jumpBuf: 0,
+          lungeTimer: 0,
+          lungeCd: 0,
+          airLungeUsed: false,
+          invuln: 0,
+          swapFlash: 0,
+          stepPhase: 0,
+          squash: 0,
+          skidding: false,
+        },
+        solids: def.solids.map(s => ({ ...s })),
+        cracked: def.cracked.map(c => ({ ...c, broken: false })),
+        embers: def.embers.map(e => ({ ...e })),
+        fragile: def.fragile.map(f => ({ ...f, broken: false, stress: 0 })),
+        winds: def.winds.map(w => ({ ...w })),
+        enemies: def.enemies.map((e, i) => {
+          const b = BODIES[e.kind];
+          return {
+            id: i,
+            kind: e.kind,
+            x: e.x,
+            y: e.y,
+            vx: e.calm ? 0 : e.facing * 42,
+            vy: 0,
+            w: b.w,
+            h: b.h,
+            minX: e.minX,
+            maxX: e.maxX,
+            facing: e.facing,
+            calm: Boolean(e.calm),
+            sniper: Boolean(e.sniper),
+            alive: true,
+            state: 'patrol', // patrol | windup | charge | recover
+            stateTimer: 0.6 + (i % 3) * 0.25,
+            fireTimer: 0.85 + (i % 2) * 0.35,
+            stepPhase: i * 1.4,
+          };
+        }),
+        shells: [],
+        bolts: [],
+        particles: [],
+        rings: [],
+        targetEnemyId: null,
+        bannerTimer: 1.5,
+      };
+    }
+
+    function addShake(amount) {
+      if (!settings.reducedMotion) state.shake = Math.max(state.shake, amount);
+    }
+
+    function emitParticles(x, y, color, count, speed = 130, upBias = 60, size = 4) {
+      const n = settings.reducedMotion ? Math.min(3, count) : count;
+      for (let i = 0; i < n; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const mag = (0.35 + Math.random() * 0.85) * speed;
+        state.particles.push({
+          x,
+          y,
+          vx: Math.cos(ang) * mag,
+          vy: Math.sin(ang) * mag - upBias,
+          life: 0.28 + Math.random() * 0.3,
+          maxLife: 0.58,
+          color,
+          size: size * (0.65 + Math.random() * 0.6),
+          gravity: 480,
+        });
+      }
+    }
+
+    function addRing(x, y, color, maxR = 48) {
+      state.rings.push({ x, y, r: 8, maxR, color, life: 0.26, maxLife: 0.26 });
+    }
+
+    function triggerFail(reason) {
+      if (state.outcome) return;
+      const p = state.player;
+      audio.shatter();
+      addShake(10);
+      emitParticles(p.x, p.y - p.h * 0.5, BODIES[p.body].accent, 18, 210, 90, 5);
+      emitParticles(p.x, p.y - p.h * 0.5, '#f87171', 12, 170, 70, 4);
+      addRing(p.x, p.y - p.h * 0.5, '#f87171', 64);
+      state.outcome = { kind: 'lose', message: reason, timer: 0.52 };
+    }
+
+    function triggerWin() {
+      if (state.outcome) return;
+      const p = state.player;
+      audio.swap(p.body);
+      emitParticles(state.def.exit.x, state.def.exit.y - 30, '#34d399', 22, 180, 90, 5);
+      addRing(state.def.exit.x, state.def.exit.y - 30, '#34d399', 72);
+      const summary = `Cleared "${state.def.name}" in ${state.time.toFixed(1)}s with ${state.swaps} ${state.swaps === 1 ? 'swap' : 'swaps'}.`;
+      state.outcome = { kind: 'win', message: summary, timer: 0.32 };
+    }
+
+    function start(levelIndex) {
+      buildLevel(levelIndex);
+      hint(LEVELS[levelIndex].hint);
+    }
+
+    function getBlockingRects(includeCracked = true) {
+      const list = [...state.solids];
+      for (const f of state.fragile) {
+        if (!f.broken) list.push(f);
+      }
+      if (includeCracked) {
+        for (const c of state.cracked) {
+          if (!c.broken) list.push(c);
+        }
+      }
+      return list;
+    }
+
+    function findSwapCandidate() {
+      const p = state.player;
+      const spec = BODIES[p.body];
+      const range = spec.lungeRange;
+      const pMidY = p.y - p.h * 0.5;
+      let best = null;
+      let bestScore = Infinity;
+
+      for (const e of state.enemies) {
+        if (!e.alive) continue;
+        const dx = e.x - p.x;
+        if (dx * p.facing < -14) continue;
+        if (Math.abs(dx) > range + e.w * 0.5) continue;
+        const eMidY = e.y - e.h * 0.5;
+        const dy = Math.abs(eMidY - pMidY);
+        if (dy > 62) continue;
+        const score = Math.abs(dx) + dy * 0.9;
+        if (score < bestScore) {
+          bestScore = score;
+          best = e;
+        }
+      }
+      return best;
+    }
+
+    function performSwap(target) {
+      const p = state.player;
+      const oldBody = p.body;
+      const oldSpec = BODIES[oldBody];
+      const newSpec = BODIES[target.kind];
+
+      // Throw the old shell backward!
+      const dir = p.facing;
+      const throwSpeed = oldBody === 'kettle' ? 235 : 310;
+      state.shells.push({
+        x: p.x,
+        y: p.y,
+        vx: -dir * throwSpeed,
+        vy: oldBody === 'kettle' ? -215 : -275,
+        kind: oldBody,
+        w: oldSpec.w,
+        h: oldSpec.h,
+        facing: dir,
+        angle: 0,
+        angVel: -dir * (oldBody === 'kettle' ? 7.5 : 12),
+        onGround: false,
+        settled: false,
+        life: 6.5,
+      });
+
+      // Transfer soul trail particles from old position to target
+      const midX = (p.x + target.x) * 0.5;
+      const midY = (p.y - p.h * 0.5 + target.y - target.h * 0.5) * 0.5;
+      emitParticles(p.x, p.y - p.h * 0.5, '#fef08a', 10, 150, 50, 4);
+      emitParticles(midX, midY, '#38bdf8', 10, 160, 40, 4);
+      emitParticles(target.x, target.y - target.h * 0.5, newSpec.accent, 14, 180, 70, 5);
+      addRing(target.x, target.y - target.h * 0.5, '#fde047', 62);
+
+      // Put player into target's body
+      target.alive = false;
+      p.x = target.x;
+      p.y = target.y;
+      p.body = target.kind;
+      p.w = newSpec.w;
+      p.h = newSpec.h;
+      p.vx = dir * (target.kind === 'kettle' ? 135 : 155);
+      p.vy = -125;
+      p.onGround = false;
+      p.lungeTimer = 0;
+      p.lungeCd = 0.14;
+      p.airLungeUsed = false;
+      p.invuln = 0.22;
+      p.swapFlash = 0.45;
+      p.squash = 0.28;
+      state.swaps += 1;
+      state.hitstop = settings.reducedMotion ? 0 : 0.055;
+      addShake(7);
+      audio.swap(target.kind);
+      sfx('click');
+
+      if (state.idx === 0) {
+        if (target.kind === 'kettle') {
+          hint('Kettle Knight! Smash straight through the cracked brick wall and stomp across the embers.');
+        } else if (target.kind === 'spring') {
+          hint('Spring Guard! Your kettle shell flew back — press Up to leap onto the high exit ledge.');
+        }
+      }
+    }
+
+    function smashCracked(wall) {
+      wall.broken = true;
+      audio.smash();
+      addShake(8);
+      state.hitstop = settings.reducedMotion ? 0 : 0.035;
+      emitParticles(wall.x + wall.w * 0.5, wall.y + wall.h * 0.5, '#c2410c', 22, 220, 80, 6);
+      emitParticles(wall.x + wall.w * 0.5, wall.y + wall.h * 0.5, '#fdba74', 10, 160, 110, 4);
+      addRing(wall.x + wall.w * 0.5, wall.y + wall.h * 0.5, '#fb923c', 56);
+    }
+
+    function breakFragile(bridge) {
+      if (bridge.broken) return;
+      bridge.broken = true;
+      audio.crack();
+      addShake(5);
+      emitParticles(bridge.x + bridge.w * 0.5, bridge.y + 8, '#67e8f9', 18, 170, 40, 5);
+    }
+
+    function resolveHorizontalCollisions(p, spec, prevX) {
+      const left = p.x - p.w * 0.5;
+      const top = p.y - p.h;
+      for (const c of state.cracked) {
+        if (c.broken) continue;
+        if (rectsOverlap(left, top, p.w, p.h, c.x, c.y, c.w, c.h)) {
+          if (spec.heavy && (Math.abs(p.vx) > 95 || p.lungeTimer > 0)) {
+            smashCracked(c);
+          } else {
+            if (prevX <= c.x) p.x = c.x - p.w * 0.5;
+            else p.x = c.x + c.w + p.w * 0.5;
+            if (!spec.heavy && p.lungeTimer > 0) {
+              p.vx = -p.facing * 170;
+              p.lungeTimer = 0;
+              audio.deflect();
+              emitParticles(p.x, p.y - p.h * 0.5, '#99f6e4', 8, 110, 40, 3);
+            } else {
+              p.vx = 0;
+            }
+          }
+        }
+      }
+
+      const solids = getBlockingRects(false);
+      for (const s of solids) {
+        if (rectsOverlap(p.x - p.w * 0.5, p.y - p.h, p.w, p.h, s.x, s.y, s.w, s.h)) {
+          if (prevX <= s.x + s.w * 0.5) {
+            p.x = s.x - p.w * 0.5;
+          } else {
+            p.x = s.x + s.w + p.w * 0.5;
+          }
+          p.vx = 0;
+        }
+      }
+      p.x = clamp(p.x, p.w * 0.5, W - p.w * 0.5);
+    }
+
+    function resolveVerticalCollisions(p, spec, prevY) {
+      const wasOnGround = p.onGround;
+      p.onGround = false;
+      const solids = getBlockingRects(true);
+
+      for (const s of solids) {
+        if (!rectsOverlap(p.x - p.w * 0.5, p.y - p.h, p.w, p.h, s.x, s.y, s.w, s.h)) continue;
+        if (p.vy >= 0 && prevY <= s.y + 10) {
+          p.y = s.y;
+          if (!wasOnGround && p.vy > 190) {
+            p.squash = spec.heavy ? 0.34 : 0.22;
+            audio.land(spec.heavy);
+            if (spec.heavy) {
+              addShake(3.5);
+              emitParticles(p.x, p.y, '#cbd5e1', 7, 90, 20, 4);
+            }
+          }
+          p.vy = 0;
+          p.onGround = true;
+          p.coyote = 0.1;
+          p.airLungeUsed = false;
+        } else if (p.vy < 0 && prevY - p.h >= s.y + s.h - 12) {
+          p.y = s.y + s.h + p.h;
+          p.vy = 0;
+        }
+      }
+
+      // Check fragile bridge load if standing on one
+      if (p.onGround && spec.heavy) {
+        for (const f of state.fragile) {
+          if (!f.broken && Math.abs(p.y - f.y) <= 2 && p.x + p.w * 0.4 > f.x && p.x - p.w * 0.4 < f.x + f.w) {
+            f.stress += FIXED_DT;
+            if (f.stress > 0.09) {
+              breakFragile(f);
+              p.onGround = false;
+              triggerFail('Heavy Kettle Knights shatter thin glass bridges — swap to Spring Guard first!');
+            }
+          }
+        }
+      }
+    }
+
+    function stepSimulation(dt, jumpPressed, lungePressed) {
+      state.time += dt;
+      if (state.bannerTimer > 0) state.bannerTimer = Math.max(0, state.bannerTimer - dt);
+
+      if (state.outcome) {
+        state.outcome.timer -= dt;
+        if (state.outcome.timer <= 0) {
+          if (state.outcome.kind === 'win') win(state.outcome.message);
+          else lose(state.outcome.message);
+        }
+        return;
+      }
+
+      if (state.hitstop > 0) {
+        state.hitstop = Math.max(0, state.hitstop - dt);
+        return;
+      }
+
+      const p = state.player;
+      const spec = BODIES[p.body];
+      p.invuln = Math.max(0, p.invuln - dt);
+      p.swapFlash = Math.max(0, p.swapFlash - dt);
+      p.lungeCd = Math.max(0, p.lungeCd - dt);
+      p.squash = Math.max(0, p.squash - dt * 2.2);
+
+      const moveLeft = input.down('ArrowLeft') || input.down('KeyA');
+      const moveRight = input.down('ArrowRight') || input.down('KeyD');
+      const moveDir = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
+
+      if (moveDir !== 0 && p.lungeTimer <= 0) p.facing = moveDir;
+
+      if (jumpPressed) p.jumpBuf = 0.11;
+      else p.jumpBuf = Math.max(0, p.jumpBuf - dt);
+
+      if (!p.onGround) p.coyote = Math.max(0, p.coyote - dt);
+
+      // Lunge trigger
+      if (lungePressed && p.lungeCd <= 0 && p.lungeTimer <= 0 && (p.onGround || !p.airLungeUsed)) {
+        p.lungeTimer = spec.lungeDur;
+        p.lungeCd = 0.22;
+        if (!p.onGround) p.airLungeUsed = true;
+        p.vx = p.facing * spec.lungeSpeed;
+        p.vy = Math.min(p.vy, -35);
+        audio.lunge();
+        emitParticles(p.x - p.facing * 12, p.y - p.h * 0.5, '#fef08a', 7, 110, 20, 3);
+      }
+
+      // Horizontal movement / momentum
+      p.skidding = false;
+      if (p.lungeTimer > 0) {
+        p.lungeTimer -= dt;
+        p.vx = p.facing * spec.lungeSpeed;
+        if (Math.random() < 0.55) {
+          emitParticles(p.x - p.facing * 14, p.y - p.h * 0.5, '#38bdf8', 1, 40, 10, 3);
+        }
+      } else {
+        const targetV = moveDir * spec.maxSpeed;
+        const rate = p.onGround
+          ? (moveDir === 0 ? spec.decel : (Math.sign(p.vx) !== 0 && Math.sign(p.vx) !== moveDir ? spec.accel * 1.35 : spec.accel))
+          : spec.airAccel;
+        if (p.vx < targetV) p.vx = Math.min(targetV, p.vx + rate * dt);
+        else if (p.vx > targetV) p.vx = Math.max(targetV, p.vx - rate * dt);
+
+        if (p.onGround && spec.heavy && Math.abs(p.vx) > 95 && moveDir !== Math.sign(p.vx)) {
+          p.skidding = true;
+          if (Math.random() < 0.3) emitParticles(p.x, p.y - 2, '#fb923c', 1, 60, 30, 3);
+        }
+      }
+
+      // Wind zone offset (light bodies get pushed backward, heavy Kettle Knights push through)
+      let windVx = 0;
+      for (const w of state.winds) {
+        if (rectsOverlap(p.x - p.w * 0.5, p.y - p.h, p.w, p.h, w.x, w.y, w.w, w.h)) {
+          windVx += w.dir * w.force * spec.windFactor;
+        }
+      }
+
+      // Jump execution
+      if (p.jumpBuf > 0 && p.coyote > 0) {
+        p.vy = spec.jumpVel;
+        p.onGround = false;
+        p.coyote = 0;
+        p.jumpBuf = 0;
+        p.lungeTimer = 0;
+        p.squash = 0.25;
+        audio.jump(p.body);
+        emitParticles(p.x, p.y, spec.accent, 6, 85, 35, 3);
+      }
+
+      // Gravity
+      const gravScale = p.lungeTimer > 0 ? 0.35 : 1;
+      p.vy = Math.min(760, p.vy + spec.gravity * gravScale * dt);
+
+      const prevX = p.x;
+      const prevY = p.y;
+      p.x += (p.vx + (p.lungeTimer > 0 ? 0 : windVx)) * dt;
+      resolveHorizontalCollisions(p, spec, prevX);
+      p.y += p.vy * dt;
+      resolveVerticalCollisions(p, spec, prevY);
+
+      if (p.onGround && Math.abs(p.vx) > 25) {
+        p.stepPhase += dt * (spec.heavy ? 7.5 : 13);
+      }
+
+      // Pit fall
+      if (p.y - p.h > H + 12) {
+        triggerFail('Fell into the foundry pit!');
+        return;
+      }
+
+      // Ember grates
+      for (const e of state.embers) {
+        if (rectsOverlap(p.x - p.w * 0.4, p.y - p.h + 4, p.w * 0.8, p.h - 2, e.x, e.y, e.w, e.h)) {
+          if (!spec.emberSafe) {
+            triggerFail('Burned on the ember grate — only heavy Kettle Knights can walk over heat!');
+            return;
+          } else if (Math.random() < 0.22) {
+            emitParticles(p.x, p.y - 2, '#fb923c', 1, 70, 50, 3);
+          }
+        }
+      }
+
+      // Lunge hit check against enemies (with slight horizontal reach extension for crisp swaps)
+      if (p.lungeTimer > 0) {
+        const reach = p.lungeTimer > 0 ? 12 : 0;
+        const lx = p.x - p.w * 0.5 + (p.facing < 0 ? -reach : 0);
+        const lw = p.w + reach;
+        for (const e of state.enemies) {
+          if (!e.alive) continue;
+          if (rectsOverlap(lx, p.y - p.h - 6, lw, p.h + 12, e.x - e.w * 0.5, e.y - e.h, e.w, e.h)) {
+            performSwap(e);
+            break;
+          }
+        }
+      }
+
+      // Update target preview reticle
+      const cand = findSwapCandidate();
+      state.targetEnemyId = cand ? cand.id : null;
+
+      // Update enemies
+      for (const e of state.enemies) {
+        if (!e.alive) continue;
+        const eb = BODIES[e.kind];
+        e.stepPhase += dt * 7;
+
+        if (e.sniper) {
+          // Elevated Spring Guard sniper: paces slowly & fires telegraphed Cinder Bolts
+          e.x += e.facing * 26 * dt;
+          if (e.x < e.minX) { e.x = e.minX; e.facing = 1; }
+          if (e.x > e.maxX) { e.x = e.maxX; e.facing = -1; }
+          e.fireTimer -= dt;
+          if (e.fireTimer <= 0) {
+            e.fireTimer = 1.65;
+            const sx = e.x;
+            const sy = e.y - e.h * 0.62;
+            const dx = p.x - sx;
+            const dy = (p.y - p.h * 0.55) - sy;
+            const len = Math.hypot(dx, dy) || 1;
+            const speed = 225;
+            state.bolts.push({
+              x: sx,
+              y: sy,
+              vx: (dx / len) * speed,
+              vy: (dy / len) * speed,
+              r: 7,
+              life: 4.5,
+            });
+            emitParticles(sx, sy, '#fb923c', 5, 90, 20, 3);
+          }
+        } else if (!e.calm) {
+          const dist = Math.abs(p.x - e.x);
+          const sameLane = Math.abs((p.y - p.h * 0.5) - (e.y - e.h * 0.5)) < 54;
+          if (e.state === 'patrol') {
+            if (e.vx === 0) e.vx = e.facing * 42;
+            e.x += e.vx * dt;
+            if (e.x < e.minX) { e.x = e.minX; e.facing = 1; e.vx = 42; }
+            if (e.x > e.maxX) { e.x = e.maxX; e.facing = -1; e.vx = -42; }
+            if (e.kind === 'kettle' && sameLane && dist < 135 && p.invuln <= 0) {
+              e.state = 'windup';
+              e.stateTimer = 0.68;
+              e.facing = p.x >= e.x ? 1 : -1;
+              e.vx = 0;
+            }
+          } else if (e.state === 'windup') {
+            e.stateTimer -= dt;
+            if (e.stateTimer <= 0) {
+              e.state = 'charge';
+              e.stateTimer = 0.42;
+              e.vx = e.facing * 185;
+            }
+          } else if (e.state === 'charge') {
+            e.stateTimer -= dt;
+            e.x = clamp(e.x + e.vx * dt, e.minX, e.maxX);
+            if (e.stateTimer <= 0 || e.x === e.minX || e.x === e.maxX) {
+              e.state = 'recover';
+              e.stateTimer = 0.55;
+              e.vx = 0;
+            }
+          } else if (e.state === 'recover') {
+            e.stateTimer -= dt;
+            if (e.stateTimer <= 0) {
+              e.state = 'patrol';
+              e.vx = e.facing * 42;
+            }
+          }
+        }
+
+        // Check active enemy ram hazard (only active charges hurt!)
+        if (e.state === 'charge' && p.lungeTimer <= 0 && p.invuln <= 0) {
+          if (rectsOverlap(p.x - p.w * 0.45, p.y - p.h + 4, p.w * 0.9, p.h - 4,
+                           e.x - e.w * 0.5, e.y - e.h, e.w, e.h)) {
+            triggerFail('Ram-struck by a Kettle Knight — press Space to lunge and hijack it first!');
+            return;
+          }
+        }
+      }
+
+      // Update Cinder Bolts
+      for (let i = state.bolts.length - 1; i >= 0; i--) {
+        const b = state.bolts[i];
+        b.life -= dt;
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+
+        // Check hit on player
+        if (p.invuln <= 0 && rectsOverlap(b.x - b.r, b.y - b.r, b.r * 2, b.r * 2,
+            p.x - p.w * 0.5, p.y - p.h, p.w, p.h)) {
+          if (spec.boltSafe) {
+            // Deflect off Kettle Knight's heavy iron dome!
+            audio.deflect();
+            emitParticles(b.x, b.y, '#fde047', 10, 170, 60, 3);
+            addRing(b.x, b.y, '#fbbf24', 28);
+            state.bolts.splice(i, 1);
+            continue;
+          } else {
+            state.bolts.splice(i, 1);
+            triggerFail('Struck by a cinder bolt — Kettle Knights deflect shots, or hijack the sniper!');
+            return;
+          }
+        }
+
+        // Solid collision
+        let hitWall = b.life <= 0 || b.x < -20 || b.x > W + 20 || b.y > H + 20;
+        if (!hitWall) {
+          for (const s of getBlockingRects(true)) {
+            if (rectsOverlap(b.x - b.r, b.y - b.r, b.r * 2, b.r * 2, s.x, s.y, s.w, s.h)) {
+              hitWall = true;
+              break;
+            }
+          }
+        }
+        if (hitWall) {
+          emitParticles(b.x, b.y, '#fb923c', 5, 80, 20, 3);
+          state.bolts.splice(i, 1);
+        }
+      }
+
+      // Update thrown old shells
+      const blocking = getBlockingRects(true);
+      for (let i = state.shells.length - 1; i >= 0; i--) {
+        const sh = state.shells[i];
+        sh.life -= dt;
+        if (sh.life <= 0) {
+          state.shells.splice(i, 1);
+          continue;
+        }
+        if (!sh.settled) {
+          sh.vy = Math.min(700, sh.vy + 1150 * dt);
+          const prevY = sh.y;
+          sh.x += sh.vx * dt;
+          sh.y += sh.vy * dt;
+          sh.angle += sh.angVel * dt;
+
+          for (const s of blocking) {
+            if (rectsOverlap(sh.x - sh.w * 0.4, sh.y - sh.h * 0.85, sh.w * 0.8, sh.h * 0.85, s.x, s.y, s.w, s.h)) {
+              if (sh.vy >= 0 && prevY <= s.y + 12) {
+                sh.y = s.y;
+                if (sh.vy > 160) {
+                  sh.vy = -sh.vy * 0.25;
+                  sh.vx *= 0.55;
+                  sh.angVel *= 0.45;
+                  audio.land(sh.kind === 'kettle');
+                  emitParticles(sh.x, sh.y, '#64748b', 5, 75, 25, 3);
+                } else {
+                  sh.vy = 0;
+                  sh.vx *= 0.82;
+                  sh.angVel = 0;
+                  sh.angle = Math.round(sh.angle / (Math.PI / 2)) * (Math.PI / 2);
+                  if (Math.abs(sh.vx) < 12) sh.settled = true;
+                }
+              } else {
+                sh.vx = -sh.vx * 0.35;
+              }
+            }
+          }
+        }
+      }
+
+      // Check Exit Goal
+      const ex = state.def.exit;
+      if (rectsOverlap(p.x - p.w * 0.5, p.y - p.h, p.w, p.h, ex.x - 24, ex.y - 68, 48, 68)) {
+        triggerWin();
+      }
+    }
+
+    function updateEffects(dt) {
+      if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 28);
+      for (let i = state.particles.length - 1; i >= 0; i--) {
+        const pt = state.particles[i];
+        pt.life -= dt;
+        if (pt.life <= 0) {
+          state.particles.splice(i, 1);
+          continue;
+        }
+        pt.vy += pt.gravity * dt;
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+      }
+      for (let i = state.rings.length - 1; i >= 0; i--) {
+        const r = state.rings[i];
+        r.life -= dt;
+        if (r.life <= 0) state.rings.splice(i, 1);
+        else r.r = r.maxR * (1 - r.life / r.maxLife);
+      }
+    }
+
+    function update(dt) {
+      if (!state) return;
+      const jumpPressed = input.pressed('ArrowUp') || input.pressed('KeyW');
+      const lungePressed = input.pressed('Space');
+      let jumpEdge = jumpPressed;
+      let lungeEdge = lungePressed;
+
+      state.accumulator += dt;
+      while (state.accumulator >= FIXED_DT) {
+        stepSimulation(FIXED_DT, jumpEdge, lungeEdge);
+        jumpEdge = false;
+        lungeEdge = false;
+        state.accumulator -= FIXED_DT;
+      }
+      updateEffects(dt);
+    }
+
+    function drawBackground() {
+      const g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, '#0f141e');
+      g.addColorStop(0.65, '#171d2a');
+      g.addColorStop(1, '#1c181b');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+
+      // Subtle iron bay arches & masonry pillars
+      ctx.save();
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+      ctx.lineWidth = 2;
+      for (let x = 90; x < W; x += 190) {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+        ctx.fillRect(x - 16, 40, 32, H - 40);
+        ctx.beginPath();
+        ctx.arc(x + 95, 130, 95, Math.PI, 0);
+        ctx.stroke();
+      }
+      // Subtle warm furnace glow bands
+      const glow = ctx.createRadialGradient(W * 0.5, H * 0.9, 40, W * 0.5, H * 0.9, 480);
+      glow.addColorStop(0, 'rgba(234, 88, 12, 0.14)');
+      glow.addColorStop(1, 'rgba(234, 88, 12, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
+
+    function drawEnvironment() {
+      // Wind blowers
+      for (const w of state.winds) {
+        ctx.save();
+        const wg = ctx.createLinearGradient(w.x + w.w, w.y, w.x, w.y);
+        wg.addColorStop(0, 'rgba(56, 189, 248, 0.24)');
+        wg.addColorStop(1, 'rgba(56, 189, 248, 0.03)');
+        ctx.fillStyle = wg;
+        ctx.fillRect(w.x, w.y, w.w, w.h);
+
+        // Fan vent grate on upstream side
+        const fanX = w.dir < 0 ? w.x + w.w - 10 : w.x;
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(fanX, w.y + 8, 10, w.h - 16);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.6;
+        for (let i = 0; i < 5; i++) {
+          const phase = (state.time * 2.2 + i * 0.21) % 1;
+          const sx = w.dir < 0 ? w.x + w.w * (1 - phase) : w.x + w.w * phase;
+          const sy = w.y + 18 + (i * (w.h - 36)) / 4;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx + w.dir * 26, sy);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#7dd3fc';
+        ctx.font = '700 10px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('HEADWIND', w.x + w.w * 0.5, w.y + 15);
+        ctx.restore();
+      }
+
+      // Solid floors & beams
+      for (const s of state.solids) {
+        ctx.save();
+        ctx.fillStyle = s.hazardBeam ? '#292524' : '#232b38';
+        ctx.fillRect(s.x, s.y, s.w, s.h);
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(s.x + 0.5, s.y + 0.5, s.w - 1, s.h - 1);
+        if (!s.hazardBeam) {
+          ctx.fillStyle = '#3b475c';
+          ctx.fillRect(s.x, s.y, s.w, 5);
+        } else {
+          // Hazard stripe on bottom of low crawl beam
+          const stripeY = s.y + s.h - 9;
+          ctx.fillStyle = '#eab308';
+          ctx.fillRect(s.x, stripeY, s.w, 9);
+          ctx.fillStyle = '#1c1917';
+          for (let sx = s.x; sx < s.x + s.w; sx += 18) {
+            ctx.beginPath();
+            ctx.moveTo(sx, stripeY + 9);
+            ctx.lineTo(sx + 8, stripeY);
+            ctx.lineTo(sx + 14, stripeY);
+            ctx.lineTo(sx + 6, stripeY + 9);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+
+      // Cracked Brick Barriers
+      for (const c of state.cracked) {
+        if (c.broken) continue;
+        ctx.save();
+        ctx.fillStyle = '#7c2d12';
+        ctx.fillRect(c.x, c.y, c.w, c.h);
+        ctx.strokeStyle = '#fb923c';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(c.x + 1, c.y + 1, c.w - 2, c.h - 2);
+
+        // Brick courses & jagged crack
+        ctx.strokeStyle = '#431407';
+        ctx.lineWidth = 2;
+        for (let by = c.y + 22; by < c.y + c.h; by += 22) {
+          ctx.beginPath();
+          ctx.moveTo(c.x, by);
+          ctx.lineTo(c.x + c.w, by);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = '#fed7aa';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(c.x + c.w * 0.5, c.y + 10);
+        ctx.lineTo(c.x + c.w * 0.25, c.y + c.h * 0.35);
+        ctx.lineTo(c.x + c.w * 0.72, c.y + c.h * 0.62);
+        ctx.lineTo(c.x + c.w * 0.42, c.y + c.h - 10);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Fragile Glass Bridges
+      for (const f of state.fragile) {
+        if (f.broken) continue;
+        ctx.save();
+        ctx.fillStyle = 'rgba(103, 232, 249, 0.35)';
+        ctx.fillRect(f.x, f.y, f.w, f.h);
+        ctx.strokeStyle = '#67e8f9';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(f.x + 0.5, f.y + 0.5, f.w - 1, f.h - 1);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.lineWidth = 1.5;
+        for (let gx = f.x + 14; gx < f.x + f.w - 8; gx += 32) {
+          ctx.beginPath();
+          ctx.moveTo(gx, f.y + 3);
+          ctx.lineTo(gx - 8, f.y + f.h - 3);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Ember Grates
+      for (const e of state.embers) {
+        ctx.save();
+        const pulse = 0.75 + 0.25 * Math.sin(state.time * 8 + e.x);
+        ctx.fillStyle = `rgba(239, 68, 68, ${0.45 * pulse})`;
+        ctx.fillRect(e.x - 4, e.y - 8, e.w + 8, e.h + 10);
+        ctx.fillStyle = '#ea580c';
+        ctx.fillRect(e.x, e.y, e.w, e.h);
+        ctx.fillStyle = '#fde047';
+        for (let ex = e.x + 5; ex < e.x + e.w - 4; ex += 12) {
+          ctx.fillRect(ex, e.y + 2, 6, 4);
+        }
+        ctx.restore();
+      }
+
+      // Exit Portal
+      const ex = state.def.exit;
+      ctx.save();
+      const pulse = 0.85 + 0.15 * Math.sin(state.time * 4.5);
+      const rg = ctx.createRadialGradient(ex.x, ex.y - 34, 6, ex.x, ex.y - 34, 46);
+      rg.addColorStop(0, `rgba(52, 211, 153, ${0.42 * pulse})`);
+      rg.addColorStop(1, 'rgba(52, 211, 153, 0)');
+      ctx.fillStyle = rg;
+      ctx.fillRect(ex.x - 50, ex.y - 84, 100, 90);
+
+      ctx.fillStyle = '#064e3b';
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(ex.x - 22, ex.y - 66, 44, 66, [22, 22, 0, 0]);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#a7f3d0';
+      ctx.font = '800 10px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('EXIT', ex.x, ex.y - 74);
+      ctx.restore();
+    }
+
+    function drawBody(x, y, kind, facing, opts = {}) {
+      const spec = BODIES[kind];
+      const {
+        isPlayer = false,
+        isShell = false,
+        angle = 0,
+        stepPhase = 0,
+        squash = 0,
+        windup = false,
+        charge = false,
+        sniper = false,
+        targeted = false,
+        swapFlash = 0,
+      } = opts;
+
+      ctx.save();
+      ctx.translate(x, y);
+      if (angle !== 0) {
+        ctx.translate(0, -spec.h * 0.5);
+        ctx.rotate(angle);
+        ctx.translate(0, spec.h * 0.5);
+      }
+
+      const sx = 1 + squash * 0.28;
+      const sy = 1 - squash * 0.24;
+      ctx.scale(sx, sy);
+
+      if (isShell) ctx.globalAlpha = 0.65;
+
+      // Active player halo & spotlight under feet
+      if (isPlayer) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.22)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, spec.w * 0.65, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      const mainColor = isShell ? '#334155' : (charge ? '#b91c1c' : spec.shellColor);
+      const trimColor = isShell ? '#475569' : (isPlayer ? '#fde047' : (windup ? '#f87171' : spec.trimColor));
+      const eyeColor = isShell ? '#1e293b' : (isPlayer ? '#fef08a' : '#f87171');
+
+      if (kind === 'kettle') {
+        // Heavy boots
+        const stride = Math.sin(stepPhase) * 5;
+        ctx.fillStyle = isShell ? '#1e293b' : '#1e2430';
+        ctx.fillRect(-16 + stride, -12, 13, 12);
+        ctx.fillRect(3 - stride, -12, 13, 12);
+
+        // Cast-iron boiler dome
+        ctx.fillStyle = mainColor;
+        ctx.beginPath();
+        ctx.roundRect(-22, -52, 44, 42, [18, 18, 8, 8]);
+        ctx.fill();
+
+        // Rim / active outline
+        ctx.strokeStyle = isPlayer ? '#fde047' : (targeted ? '#38bdf8' : trimColor);
+        ctx.lineWidth = isPlayer ? 3 : 2;
+        ctx.stroke();
+
+        // Kettle lid cap & handle
+        ctx.fillStyle = trimColor;
+        ctx.fillRect(-10, -58, 20, 6);
+        ctx.beginPath();
+        ctx.arc(0, -59, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Visor slit facing direction
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(facing > 0 ? -2 : -18, -39, 20, 10);
+        ctx.fillStyle = eyeColor;
+        ctx.fillRect(facing > 0 ? 4 : -14, -36, 10, 4);
+
+        // Rivets belt
+        ctx.fillStyle = trimColor;
+        for (let rx = -14; rx <= 14; rx += 9) {
+          ctx.fillRect(rx - 1.5, -20, 3, 3);
+        }
+      } else if (kind === 'spring') {
+        // Coiled spring legs
+        ctx.strokeStyle = isShell ? '#475569' : '#cbd5e1';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        const springTop = -14;
+        ctx.moveTo(-6, 0);
+        ctx.lineTo(6, springTop * 0.35);
+        ctx.lineTo(-6, springTop * 0.7);
+        ctx.lineTo(4, springTop);
+        ctx.stroke();
+
+        // Compact nimble body
+        ctx.fillStyle = mainColor;
+        ctx.beginPath();
+        ctx.roundRect(-13, -34, 26, 22, [12, 12, 7, 7]);
+        ctx.fill();
+        ctx.strokeStyle = isPlayer ? '#fde047' : (targeted ? '#38bdf8' : trimColor);
+        ctx.lineWidth = isPlayer ? 2.8 : 1.8;
+        ctx.stroke();
+
+        // Bouncy antenna plume
+        ctx.strokeStyle = trimColor;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, -34);
+        ctx.lineTo(-facing * 5, -42);
+        ctx.stroke();
+        ctx.fillStyle = sniper ? '#fb923c' : trimColor;
+        ctx.beginPath();
+        ctx.arc(-facing * 5, -43, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Cyclops optic eye
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.arc(facing * 5, -24, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = eyeColor;
+        ctx.beginPath();
+        ctx.arc(facing * 6, -24, 3, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Tin Pawn starter
+        const stride = Math.sin(stepPhase) * 3.5;
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(-9 + stride, -9, 7, 9);
+        ctx.fillRect(2 - stride, -9, 7, 9);
+        ctx.fillStyle = mainColor;
+        ctx.beginPath();
+        ctx.roundRect(-12, -34, 24, 26, [9, 9, 5, 5]);
+        ctx.fill();
+        ctx.strokeStyle = isPlayer ? '#fde047' : trimColor;
+        ctx.lineWidth = isPlayer ? 2.5 : 1.6;
+        ctx.stroke();
+        ctx.fillStyle = eyeColor;
+        ctx.fillRect(facing > 0 ? 2 : -8, -25, 6, 4);
+      }
+
+      // Swap flash burst overlay
+      if (swapFlash > 0) {
+        ctx.fillStyle = `rgba(254, 240, 138, ${swapFlash * 1.4})`;
+        ctx.beginPath();
+        ctx.roundRect(-spec.w * 0.55, -spec.h - 4, spec.w * 1.1, spec.h + 6, 12);
+        ctx.fill();
+      }
+
+      // Clear active player indicator above head
+      if (isPlayer) {
+        const bob = Math.sin(state.time * 6) * 3;
+        const topY = -spec.h - 14 + bob;
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.moveTo(0, topY + 7);
+        ctx.lineTo(-6, topY);
+        ctx.lineTo(6, topY);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Enemy telegraph markers
+      if (!isPlayer && !isShell) {
+        if (windup) {
+          ctx.fillStyle = '#ef4444';
+          ctx.font = '900 16px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('!', 0, -spec.h - 10);
+        } else if (sniper && opts.fireSoon) {
+          ctx.strokeStyle = '#fb923c';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(0, -spec.h * 0.62, 16, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        if (targeted) {
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([5, 4]);
+          ctx.strokeRect(-spec.w * 0.62, -spec.h - 6, spec.w * 1.24, spec.h + 9);
+          ctx.setLineDash([]);
+          if (state.idx === 0) {
+            ctx.fillStyle = '#0f172a';
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.roundRect(-24, -spec.h - 28, 48, 17, 5);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#e0f2fe';
+            ctx.font = '800 10px system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('SPACE', 0, -spec.h - 19);
+          }
+        }
+      }
+
+      ctx.restore();
+    }
+
+    function drawTelemetry() {
+      const p = state.player;
+      const spec = BODIES[p.body];
+      ctx.save();
+
+      // Bottom-left active body badge
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.strokeStyle = p.swapFlash > 0 ? '#fde047' : spec.accent;
+      ctx.lineWidth = p.swapFlash > 0 ? 2.5 : 1.5;
+      ctx.beginPath();
+      ctx.roundRect(14, H - 48, 476, 36, 9);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = spec.accent;
+      ctx.font = '800 13px system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(spec.label.toUpperCase(), 26, H - 30);
+
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.fillText(spec.perk, 148, H - 30);
+
+      // Bottom-right stage & swap counter
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(W - 220, H - 48, 206, 36, 9);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '700 12px ui-monospace, monospace';
+      ctx.fillText(`ROOM ${state.idx + 1}/${LEVELS.length} · SWAPS ${state.swaps}`, W - 206, H - 30);
+
+      ctx.restore();
+    }
+
+    function render() {
+      if (!state) return;
+      const sx = state.shake > 0 ? (Math.random() - 0.5) * state.shake : 0;
+      const sy = state.shake > 0 ? (Math.random() - 0.5) * state.shake : 0;
+
+      ctx.save();
+      ctx.translate(sx, sy);
+
+      drawBackground();
+      drawEnvironment();
+
+      // Discarded old shells (drawn behind active actors)
+      for (const sh of state.shells) {
+        drawBody(sh.x, sh.y, sh.kind, sh.facing, { isShell: true, angle: sh.angle });
+      }
+
+      // Active swappable enemies
+      for (const e of state.enemies) {
+        if (!e.alive) continue;
+        drawBody(e.x, e.y, e.kind, e.facing, {
+          stepPhase: e.stepPhase,
+          windup: e.state === 'windup',
+          charge: e.state === 'charge',
+          sniper: e.sniper,
+          fireSoon: e.sniper && e.fireTimer < 0.48,
+          targeted: state.targetEnemyId === e.id,
+        });
+      }
+
+      // Lunge speed trail
+      const p = state.player;
+      if (p.lungeTimer > 0) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
+        ctx.beginPath();
+        ctx.roundRect(p.x - p.facing * 36 - p.w * 0.4, p.y - p.h, p.w * 1.1, p.h, 10);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Player active body
+      drawBody(p.x, p.y, p.body, p.facing, {
+        isPlayer: true,
+        stepPhase: p.stepPhase,
+        squash: p.squash,
+        swapFlash: p.swapFlash,
+      });
+
+      // Cinder Bolts
+      for (const b of state.bolts) {
+        ctx.save();
+        ctx.fillStyle = '#ea580c';
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r + 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r - 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Particles & expanding swap rings
+      for (const r of state.rings) {
+        ctx.save();
+        ctx.globalAlpha = r.life / r.maxLife;
+        ctx.strokeStyle = r.color;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      for (const pt of state.particles) {
+        ctx.save();
+        ctx.globalAlpha = clamp(pt.life / pt.maxLife, 0, 1);
+        ctx.fillStyle = pt.color;
+        ctx.fillRect(pt.x - pt.size * 0.5, pt.y - pt.size * 0.5, pt.size, pt.size);
+        ctx.restore();
+      }
+
+      ctx.restore();
+
+      // Subtle room banner on first 1.5s
+      if (state.bannerTimer > 0) {
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, state.bannerTimer * 1.4);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
+        ctx.beginPath();
+        ctx.roundRect(W * 0.5 - 150, 74, 300, 32, 8);
+        ctx.fill();
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = '800 13px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`STAGE ${state.idx + 1} · ${state.def.name.toUpperCase()}`, W * 0.5, 90);
+        ctx.restore();
+      }
+
+      drawTelemetry();
+    }
+
+    return { start, update, render };
+  },
+});
+</script>
+</body>
+</html>

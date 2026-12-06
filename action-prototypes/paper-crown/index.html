@@ -1,0 +1,1984 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Paper Crown</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #0b0c10;
+    }
+  </style>
+</head>
+<body>
+<script type="module">
+import { mountGame } from '../../base/arcade-kit.js';
+
+const W = 960;
+const H = 540;
+const FLOOR_Y = 468;
+const STAGE_LEFT = 58;
+const STAGE_RIGHT = 892;
+
+const PLAYER_W = 28;
+const PLAYER_H = 48;
+const MOVE_SPEED = 310;
+const GROUND_ACCEL = 2800;
+const GROUND_DECEL = 3200;
+const AIR_ACCEL = 2000;
+const AIR_DECEL = 1100;
+const JUMP_VY = -610;
+const GRAVITY = 1320;
+const MAX_FALL = 880;
+const COYOTE_TIME = 0.095;
+const JUMP_BUFFER = 0.11;
+const SLASH_DURATION = 0.14;
+const SLASH_COOLDOWN = 0.25;
+const SLASH_BUFFER = 0.09;
+const HIT_INVULN = 0.85;
+
+const STORAGE_RECORDS_KEY = 'qashan.arcade:paper-crown:records';
+
+const PALETTE = {
+  voidTop: '#090a0f',
+  voidBottom: '#12151f',
+  spotlight: 'rgba(248, 240, 220, 0.085)',
+  floorTop: '#161923',
+  floorEdge: '#dfd6c4',
+  floorPlank: '#1e222e',
+  ivoryLight: '#f6f1e6',
+  ivoryMid: '#e6decb',
+  ivoryShade: '#c6baa0',
+  ivoryDeep: '#9e927a',
+  crease: '#2b2521',
+  seamRed: '#ff3847',
+  seamDark: '#9e1924',
+  seamGlow: 'rgba(255, 56, 71, 0.35)',
+  crownGold: '#f4ca5c',
+  crownGoldShade: '#c8952c',
+  crownShine: '#fff2be',
+  telegraphAmber: '#ff9636',
+  telegraphDanger: '#ff424e',
+  playerCloak: '#223549',
+  playerTrim: '#6cf0e3',
+  playerPaper: '#ebf4f4',
+  slashCore: '#ffffff',
+  slashRim: '#8bf7ef',
+};
+
+const LEVELS = [
+  {
+    name: 'First Fold',
+    hint: 'Left/Right move · Up jumps · Space slashes. Dodge the sweep, cut the red elbow seam, climb the arm, and take the Crown.',
+    tutorial: true,
+    kingX: 690,
+    crownStandingY: 186,
+    crownDropY: 112,
+    elbowOffsetY: 16,
+    armPlatform: { x: 425, w: 168, topY: 356 },
+    bootPlatform: { x: 604, w: 84, topY: 426 },
+    sweep: {
+      pattern: 'single',
+      windup: 0.92,
+      active: 0.22,
+      recovery: 1.85,
+      minX: 280,
+      y: 432,
+      recoveryElbowDip: 38,
+    },
+    stomp: null,
+    patternOrder: ['sweep'],
+    firstDelay: 0.55,
+  },
+  {
+    name: 'Two Seams',
+    hint: 'Cut the elbow for a safe step while both feet stomp, or cut the leg to drop the crown while the sweep stays active.',
+    kingX: 694,
+    crownStandingY: 186,
+    crownDropY: 114,
+    elbowOffsetY: 10,
+    armPlatform: { x: 424, w: 168, topY: 356 },
+    bootPlatform: { x: 580, w: 84, topY: 424 },
+    sweep: {
+      pattern: 'single',
+      windup: 0.72,
+      active: 0.20,
+      recovery: 1.28,
+      minX: 255,
+      y: 434,
+      recoveryElbowDip: 34,
+    },
+    stomp: {
+      windup: 0.74,
+      slam: 0.14,
+      recovery: 1.15,
+      waveSpeed: 220,
+      waveH: 32,
+      frontX: 616,
+      strideX: 560,
+    },
+    patternOrder: ['sweep', 'stomp'],
+    firstDelay: 0.50,
+  },
+  {
+    name: 'High Elbow',
+    hint: 'The elbow rides high until sweep recovery — jump-slash the dip, or sever the leg first to bring everything low.',
+    kingX: 696,
+    crownStandingY: 178,
+    crownDropY: 116,
+    elbowOffsetY: -54,
+    armPlatform: { x: 424, w: 168, topY: 352 },
+    bootPlatform: { x: 582, w: 84, topY: 424 },
+    sweep: {
+      pattern: 'single',
+      windup: 0.64,
+      active: 0.19,
+      recovery: 1.12,
+      minX: 235,
+      y: 432,
+      recoveryElbowDip: 56,
+    },
+    stomp: {
+      windup: 0.68,
+      slam: 0.14,
+      recovery: 1.04,
+      waveSpeed: 245,
+      waveH: 34,
+      frontX: 618,
+      strideX: 556,
+    },
+    patternOrder: ['stomp', 'sweep'],
+    firstDelay: 0.45,
+  },
+  {
+    name: 'Double Fold',
+    hint: 'Wait out both beats of the double sweep to sever the elbow, or cut the leg and duel the blades.',
+    kingX: 698,
+    crownStandingY: 180,
+    crownDropY: 114,
+    elbowOffsetY: 4,
+    armPlatform: { x: 420, w: 170, topY: 354 },
+    bootPlatform: { x: 584, w: 84, topY: 424 },
+    sweep: {
+      pattern: 'double',
+      windup: 0.62,
+      active: 0.18,
+      pivotPause: 0.74,
+      recovery: 1.16,
+      minX: 230,
+      y: 434,
+      recoveryElbowDip: 36,
+    },
+    stomp: {
+      windup: 0.62,
+      slam: 0.13,
+      recovery: 0.96,
+      waveSpeed: 268,
+      waveH: 34,
+      frontX: 616,
+      strideX: 554,
+    },
+    patternOrder: ['sweep', 'stomp'],
+    firstDelay: 0.42,
+  },
+  {
+    name: 'Long Scepter',
+    hint: 'The long blade reaches almost to the stage edge — jump over the sweep! Cutting the arm drops a broad bridge.',
+    kingX: 718,
+    crownStandingY: 172,
+    crownDropY: 112,
+    elbowOffsetY: 0,
+    armPlatform: { x: 392, w: 206, topY: 350 },
+    bootPlatform: { x: 602, w: 86, topY: 424 },
+    sweep: {
+      pattern: 'single',
+      windup: 0.64,
+      active: 0.21,
+      recovery: 1.08,
+      minX: 112,
+      y: 434,
+      recoveryElbowDip: 38,
+    },
+    stomp: {
+      windup: 0.60,
+      slam: 0.13,
+      recovery: 0.94,
+      waveSpeed: 288,
+      waveH: 36,
+      frontX: 626,
+      strideX: 548,
+    },
+    patternOrder: ['sweep', 'stomp', 'sweep'],
+    firstDelay: 0.40,
+  },
+  {
+    name: 'Paper Sovereign',
+    hint: 'Final rematch: double sweeps meet twin heavy stomps. Either cut order opens a path to the Crown.',
+    kingX: 710,
+    crownStandingY: 164,
+    crownDropY: 114,
+    elbowOffsetY: -22,
+    armPlatform: { x: 408, w: 186, topY: 348 },
+    bootPlatform: { x: 594, w: 86, topY: 422 },
+    sweep: {
+      pattern: 'double',
+      windup: 0.56,
+      active: 0.17,
+      pivotPause: 0.70,
+      recovery: 1.02,
+      minX: 155,
+      y: 432,
+      recoveryElbowDip: 48,
+    },
+    stomp: {
+      windup: 0.56,
+      slam: 0.12,
+      recovery: 0.88,
+      waveSpeed: 310,
+      waveH: 36,
+      frontX: 614,
+      strideX: 542,
+    },
+    patternOrder: ['sweep', 'stomp'],
+    firstDelay: 0.36,
+  },
+];
+
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function easeOutCubic(t) {
+  const u = 1 - clamp(t, 0, 1);
+  return 1 - u * u * u;
+}
+
+function boxesOverlap(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function loadRecords() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_RECORDS_KEY) || '{}');
+    return {
+      bestTimes: raw.bestTimes || {},
+      orders: raw.orders || {},
+    };
+  } catch {
+    return { bestTimes: {}, orders: {} };
+  }
+}
+
+function saveRecords(records) {
+  try {
+    localStorage.setItem(STORAGE_RECORDS_KEY, JSON.stringify(records));
+  } catch {}
+}
+
+function createAudio(settings) {
+  let ctx = null;
+  let noiseBuf = null;
+
+  function ensure() {
+    if (settings.muted) return null;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!ctx) {
+      try {
+        ctx = new AudioCtx();
+      } catch {
+        return null;
+      }
+    }
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    if (ctx.state !== 'running') return null;
+    if (!noiseBuf) {
+      noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 0.4, ctx.sampleRate);
+      const data = noiseBuf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+    }
+    return ctx;
+  }
+
+  function tone(f1, f2, dur, type = 'triangle', vol = 0.08, delay = 0) {
+    const ac = ensure();
+    if (!ac) return;
+    try {
+      const now = ac.currentTime + delay;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(Math.max(25, f1), now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(25, f2), now + dur);
+      gain.gain.setValueAtTime(vol, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(gain).connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + dur);
+    } catch {}
+  }
+
+  function noise(dur, freq, q = 1.4, vol = 0.09, delay = 0) {
+    const ac = ensure();
+    if (!ac || !noiseBuf) return;
+    try {
+      const now = ac.currentTime + delay;
+      const src = ac.createBufferSource();
+      src.buffer = noiseBuf;
+      const filter = ac.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(freq, now);
+      filter.Q.setValueAtTime(q, now);
+      const gain = ac.createGain();
+      gain.gain.setValueAtTime(vol, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(filter).connect(gain).connect(ac.destination);
+      src.start(now);
+      src.stop(now + dur);
+    } catch {}
+  }
+
+  return {
+    unlock: ensure,
+    jump() {
+      tone(240, 520, 0.09, 'triangle', 0.06);
+    },
+    slash() {
+      noise(0.11, 2200, 1.2, 0.09);
+      tone(660, 280, 0.08, 'sine', 0.05);
+    },
+    cutSeam() {
+      noise(0.16, 3200, 0.9, 0.14);
+      tone(580, 140, 0.18, 'sawtooth', 0.08);
+      tone(880, 1220, 0.14, 'triangle', 0.07, 0.04);
+    },
+    pieceLand() {
+      tone(125, 48, 0.15, 'triangle', 0.11);
+      noise(0.09, 420, 1.0, 0.08);
+    },
+    sweepTelegraph() {
+      tone(310, 470, 0.18, 'sine', 0.05);
+    },
+    sweepWhoosh() {
+      noise(0.18, 1200, 0.8, 0.12);
+      tone(220, 95, 0.15, 'triangle', 0.07);
+    },
+    stompTelegraph() {
+      tone(180, 260, 0.16, 'triangle', 0.05);
+    },
+    stompSlam() {
+      tone(135, 36, 0.22, 'triangle', 0.14);
+      noise(0.14, 340, 0.8, 0.12);
+    },
+    hurt() {
+      tone(190, 55, 0.22, 'sawtooth', 0.11);
+      noise(0.16, 850, 1.0, 0.10);
+    },
+    crownWin() {
+      tone(523.25, 523.25, 0.14, 'triangle', 0.09, 0);
+      tone(659.25, 659.25, 0.14, 'triangle', 0.09, 0.07);
+      tone(783.99, 1046.5, 0.34, 'triangle', 0.11, 0.14);
+      noise(0.14, 3600, 1.1, 0.10, 0);
+    },
+  };
+}
+
+mountGame({
+  id: 'paper-crown',
+  title: 'Paper Crown',
+  tagline: 'Duel the ivory paper king. Sever a limb to reshape the stage, then claim his crown.',
+  controls: 'Left / Right move · Up jumps · Space slashes · R restarts',
+  accent: '#f4ca5c',
+  levels: LEVELS.map(({ name, hint }) => ({ name, hint })),
+  setup({ ctx, input, win, lose, hint, sfx, settings }) {
+    const audio = createAudio(settings);
+    const records = loadRecords();
+    let levelIndex = 0;
+    let level = LEVELS[0];
+    let state = null;
+
+    function createMotes() {
+      const motes = [];
+      for (let i = 0; i < 24; i++) {
+        motes.push({
+          x: 110 + Math.random() * 740,
+          y: 65 + Math.random() * 380,
+          r: 1 + Math.random() * 1.8,
+          vy: -8 - Math.random() * 14,
+          phase: Math.random() * Math.PI * 2,
+          alpha: 0.12 + Math.random() * 0.22,
+        });
+      }
+      return motes;
+    }
+
+    function start(idx) {
+      levelIndex = idx;
+      level = LEVELS[idx];
+      state = {
+        elapsed: 0,
+        hitstop: 0,
+        shake: 0,
+        ended: null,
+        endTimer: 0,
+        endMsg: '',
+        failMarker: null,
+        player: {
+          x: 175,
+          y: FLOOR_Y,
+          prevY: FLOOR_Y,
+          vx: 0,
+          vy: 0,
+          facing: 1,
+          grounded: true,
+          coyote: 0,
+          jumpBuf: 0,
+          slashTimer: 0,
+          slashCooldown: 0,
+          slashBuf: 0,
+          slashHitDone: false,
+          hp: 3,
+          maxHp: 3,
+          invuln: 0,
+          runCycle: 0,
+          scarf: Array.from({ length: 6 }, () => ({ x: 175, y: FLOOR_Y - 34 })),
+        },
+        king: {
+          x: level.kingX,
+          armCut: false,
+          legCut: false,
+          crownCut: false,
+          firstCut: null,
+          dropProgress: 0,
+          phase: 'idle',
+          phaseTimer: level.firstDelay,
+          patternIdx: 0,
+          stompFoot: 'front',
+          stompCountSinceArmCut: 0,
+          sweepBeat: 1,
+          armFlash: 0,
+          legFlash: 0,
+          crownFlash: 0,
+          telegraphBeeped: false,
+          stompSlammed: false,
+          sweepWhooshed: false,
+          backSweepWhooshed: false,
+          breath: 0,
+        },
+        platforms: [],
+        fallingPieces: [],
+        crownDrop: null,
+        shockwaves: [],
+        slashEffects: [],
+        particles: [],
+        callouts: [],
+        motes: createMotes(),
+        tutorialDoneJump: false,
+      };
+      hint(level.hint);
+    }
+
+    function addShake(amount) {
+      if (!settings.reducedMotion) {
+        state.shake = Math.max(state.shake, amount);
+      }
+    }
+
+    function spawnBurst(x, y, count, colors, speed = 220, upward = 120) {
+      for (let i = 0; i < count; i++) {
+        const angle = -Math.PI * 0.1 - Math.random() * Math.PI * 0.8 + (Math.random() - 0.5) * 1.4;
+        const mag = speed * (0.4 + Math.random() * 0.85);
+        state.particles.push({
+          x: x + (Math.random() - 0.5) * 18,
+          y: y + (Math.random() - 0.5) * 18,
+          vx: Math.cos(angle) * mag,
+          vy: Math.sin(angle) * mag - upward * 0.35,
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 14,
+          size: 5 + Math.random() * 7,
+          life: 0.55 + Math.random() * 0.45,
+          maxLife: 1.0,
+          color: colors[i % colors.length],
+        });
+      }
+    }
+
+    function addCallout(x, y, text, color = PALETTE.ivoryLight) {
+      state.callouts.push({ x, y, text, color, life: 1.15, maxLife: 1.15 });
+    }
+
+    function getKingPose() {
+      const k = state.king;
+      const drop = easeOutCubic(k.dropProgress) * level.crownDropY;
+      const breath = Math.sin(k.breath * 2.2) * 2.2;
+      const baseX = k.x;
+      const crownY = level.crownStandingY + drop + breath * 0.5;
+      const crownX = baseX - 8;
+      const headY = crownY + 46;
+      const shoulderX = baseX - 38;
+      const shoulderY = headY + 44 + drop * 0.05;
+
+      // Leg pose
+      let frontLift = 0;
+      let backLift = 0;
+      let frontFootX = level.stomp ? level.stomp.frontX : baseX - 58;
+      let backFootX = baseX + 26;
+      const strideFootX = level.stomp ? level.stomp.strideX : baseX - 96;
+
+      if (!k.legCut && k.phase === 'stompWindup') {
+        const p = 1 - k.phaseTimer / level.stomp.windup;
+        const lift = Math.sin(clamp(p, 0, 1) * Math.PI * 0.5) * 96;
+        if (k.stompFoot === 'front') {
+          frontLift = lift;
+        } else {
+          backLift = lift;
+          backFootX = lerp(baseX + 26, strideFootX, easeOutCubic(p));
+        }
+      } else if (!k.legCut && k.phase === 'stompSlam') {
+        const p = 1 - k.phaseTimer / level.stomp.slam;
+        const lift = (1 - easeOutCubic(p)) * 96;
+        if (k.stompFoot === 'front') {
+          frontLift = lift;
+        } else {
+          backLift = lift;
+          backFootX = strideFootX;
+        }
+      } else if (!k.legCut && k.phase === 'stompRecovery') {
+        const p = clamp(1 - k.phaseTimer / level.stomp.recovery, 0, 1);
+        if (k.stompFoot === 'back') {
+          backFootX = lerp(strideFootX, baseX + 26, p > 0.6 ? (p - 0.6) / 0.4 : 0);
+        }
+      }
+
+      // When leg is cut, remaining back foot only gives a small light brace hop during sweep
+      if (k.legCut && k.phase === 'sweepActive') {
+        backLift = 12;
+      }
+
+      const legSeamX = frontFootX + 8;
+      const legSeamY = FLOOR_Y - 46 - frontLift;
+      const legSeamExposed = !k.legCut && !level.tutorial && k.phase !== 'stompSlam' && frontLift < 36;
+
+      // Arm / Elbow / Blade kinematics
+      let elbowX = shoulderX - 66;
+      let elbowY = shoulderY + 72 + level.elbowOffsetY - drop * 0.18;
+      let handX = elbowX - 74;
+      let handY = elbowY + 34;
+      let bladeTipX = handX - 88;
+      let bladeTipY = handY + 12;
+      let elbowExposed = false;
+      let sweepActiveHit = false;
+      let sweepTelegraph = false;
+      const sweepY = clamp(level.sweep.y + drop * 0.06, 424, FLOOR_Y - 26);
+
+      if (!k.armCut) {
+        const sw = level.sweep;
+        const reachSpan = shoulderX - sw.minX;
+
+        if (k.phase === 'idle' || k.phase.startsWith('stomp')) {
+          const idleSway = Math.sin(k.breath * 2.6) * 5;
+          elbowX = shoulderX - 52;
+          elbowY = shoulderY + 62 + level.elbowOffsetY + idleSway;
+          handX = elbowX - 58;
+          handY = elbowY + 28;
+          bladeTipX = handX - 72;
+          bladeTipY = handY - 12;
+          if (k.phase === 'stompRecovery') {
+            elbowExposed = true;
+          }
+        } else if (k.phase === 'sweepWindup') {
+          const p = clamp(1 - k.phaseTimer / sw.windup, 0, 1);
+          const pull = easeOutCubic(p);
+          elbowX = lerp(shoulderX - 52, shoulderX + 46, pull);
+          elbowY = lerp(shoulderY + 58 + level.elbowOffsetY, shoulderY - 24, pull);
+          handX = elbowX + 46 * pull;
+          handY = elbowY - 36 * pull;
+          bladeTipX = handX + 78;
+          bladeTipY = handY - 42;
+          sweepTelegraph = true;
+        } else if (k.phase === 'sweepActive') {
+          const p = clamp(1 - k.phaseTimer / sw.active, 0, 1);
+          const sweepX = lerp(shoulderX - 30, sw.minX, p);
+          elbowX = lerp(shoulderX - 18, shoulderX - 110, clamp(p * 1.1, 0, 1));
+          elbowY = lerp(shoulderY + 34, sweepY - 30, p);
+          handX = lerp(elbowX - 20, sweepX + 95, p);
+          handY = sweepY - 4;
+          bladeTipX = sweepX;
+          bladeTipY = sweepY;
+          sweepActiveHit = p > 0.12 && p < 0.94;
+        } else if (k.phase === 'sweepPivot') {
+          const p = clamp(1 - k.phaseTimer / sw.pivotPause, 0, 1);
+          elbowX = lerp(shoulderX - 110, shoulderX - 96, p);
+          elbowY = sweepY - 34;
+          handX = sw.minX + 105;
+          handY = sweepY - 12;
+          bladeTipX = sw.minX + 10;
+          bladeTipY = sweepY - 24;
+          sweepTelegraph = true;
+        } else if (k.phase === 'sweepBackActive') {
+          const p = clamp(1 - k.phaseTimer / sw.active, 0, 1);
+          const sweepX = lerp(sw.minX, shoulderX - 45, p);
+          elbowX = lerp(shoulderX - 96, shoulderX - 88, p);
+          elbowY = sweepY - 32 + sw.recoveryElbowDip * 0.45 * p;
+          handX = sweepX + 55;
+          handY = sweepY - 6;
+          bladeTipX = sweepX - 35;
+          bladeTipY = sweepY;
+          sweepActiveHit = p > 0.1 && p < 0.9;
+        } else if (k.phase === 'sweepRecovery') {
+          const dip = sw.recoveryElbowDip;
+          const recoverEase = Math.sin(clamp(1 - k.phaseTimer / sw.recovery, 0, 1) * Math.PI);
+          elbowX = shoulderX - 102;
+          elbowY = clamp(shoulderY + 72 + level.elbowOffsetY + dip, 230, FLOOR_Y - 62) + recoverEase * 4;
+          handX = elbowX - 72;
+          handY = FLOOR_Y - 28;
+          bladeTipX = handX - 86;
+          bladeTipY = FLOOR_Y - 12;
+          elbowExposed = true;
+        }
+
+        // Clamp hand above floor
+        handY = Math.min(handY, FLOOR_Y - 16);
+        bladeTipY = Math.min(bladeTipY, FLOOR_Y - 10);
+      }
+
+      const crownBox = { x: crownX - 38, y: crownY - 28, w: 76, h: 52 };
+      const elbowBox = { x: elbowX - 28, y: elbowY - 28, w: 56, h: 56 };
+      const legSeamBox = { x: legSeamX - 28, y: legSeamY - 28, w: 56, h: 56 };
+
+      return {
+        baseX,
+        drop,
+        crownX,
+        crownY,
+        headY,
+        shoulderX,
+        shoulderY,
+        frontFootX,
+        frontLift,
+        backFootX,
+        backLift,
+        legSeamX,
+        legSeamY,
+        legSeamExposed,
+        elbowX,
+        elbowY,
+        handX,
+        handY,
+        bladeTipX,
+        bladeTipY,
+        elbowExposed,
+        sweepActiveHit,
+        sweepTelegraph,
+        sweepY,
+        crownBox,
+        elbowBox,
+        legSeamBox,
+      };
+    }
+
+    function cutElbow(pose) {
+      const k = state.king;
+      k.armCut = true;
+      if (!k.firstCut) k.firstCut = 'arm';
+      k.armFlash = 0.25;
+      state.hitstop = 0.075;
+      addShake(9);
+      audio.cutSeam();
+      sfx('hit');
+
+      spawnBurst(pose.elbowX, pose.elbowY, 22, [PALETTE.seamRed, PALETTE.ivoryLight, PALETTE.ivoryShade], 260, 160);
+      addCallout(pose.elbowX, pose.elbowY - 28, k.legCut ? 'ARM SEVERED!' : 'ARM SEVERED · STEP READY!', PALETTE.ivoryLight);
+
+      const plat = level.armPlatform;
+      state.fallingPieces.push({
+        kind: 'arm',
+        startX: pose.elbowX - 65,
+        startY: pose.elbowY,
+        targetX: plat.x,
+        targetY: plat.topY,
+        w: plat.w,
+        h: FLOOR_Y - plat.topY,
+        startAngle: -0.25,
+        t: 0,
+        dur: 0.42,
+        landed: false,
+      });
+
+      // Interrupt any active sweep immediately!
+      if (k.phase.startsWith('sweep')) {
+        k.phase = 'idle';
+        k.phaseTimer = level.stomp ? 0.52 : 99;
+      }
+      if (level.tutorial) {
+        hint('Hop onto the fallen arm platform and jump-slash the Paper Crown!');
+      } else if (!k.legCut) {
+        hint('Sweep disabled! Climb the fallen arm between twin-foot stomps and slash the Crown.');
+      } else {
+        hint('Both limbs severed — claim the Paper Crown!');
+      }
+    }
+
+    function cutLeg(pose) {
+      const k = state.king;
+      k.legCut = true;
+      if (!k.firstCut) k.firstCut = 'leg';
+      k.legFlash = 0.25;
+      state.hitstop = 0.075;
+      addShake(9);
+      audio.cutSeam();
+      sfx('hit');
+
+      spawnBurst(pose.legSeamX, pose.legSeamY, 22, [PALETTE.seamRed, PALETTE.ivoryLight, PALETTE.ivoryShade], 250, 140);
+      addCallout(pose.legSeamX - 24, pose.legSeamY - 34, 'LEG SEVERED · CROWN LOWERED!', PALETTE.crownGold);
+
+      const boot = level.bootPlatform;
+      state.fallingPieces.push({
+        kind: 'boot',
+        startX: pose.legSeamX - 35,
+        startY: pose.legSeamY,
+        targetX: boot.x,
+        targetY: boot.topY,
+        w: boot.w,
+        h: FLOOR_Y - boot.topY,
+        startAngle: 0.16,
+        t: 0,
+        dur: 0.34,
+        landed: false,
+      });
+
+      if (k.phase.startsWith('stomp')) {
+        k.phase = 'idle';
+        k.phaseTimer = 0.55;
+      }
+
+      if (!k.armCut) {
+        hint('Crown lowered into jump reach! Watch out — the blade sweep is still active!');
+      } else {
+        hint('Both limbs severed — leap up and take the Paper Crown!');
+      }
+    }
+
+    function cutCrown(pose) {
+      const k = state.king;
+      k.crownCut = true;
+      k.crownFlash = 0.35;
+      state.hitstop = 0.12;
+      addShake(11);
+      audio.crownWin();
+      sfx('score');
+
+      spawnBurst(pose.crownX, pose.crownY, 34, [PALETTE.crownGold, PALETTE.crownShine, PALETTE.ivoryLight], 300, 210);
+      addCallout(pose.crownX, pose.crownY - 36, 'CROWN CLAIMED!', PALETTE.crownGold);
+
+      state.crownDrop = {
+        x: pose.crownX,
+        y: pose.crownY,
+        vx: -115,
+        vy: -260,
+        rot: 0,
+        vrot: -5.5,
+      };
+      state.shockwaves = [];
+      state.ended = 'win';
+      state.endTimer = 0.72;
+
+      const orderTag = k.firstCut === 'arm'
+        ? (k.legCut ? 'Arm first, then leg' : 'Arm first')
+        : (k.firstCut === 'leg' ? (k.armCut ? 'Leg first, then arm' : 'Leg first') : 'Direct strike');
+
+      if (!records.bestTimes[levelIndex] || state.elapsed < records.bestTimes[levelIndex]) {
+        records.bestTimes[levelIndex] = state.elapsed;
+      }
+      if (k.firstCut) {
+        records.orders[levelIndex] = records.orders[levelIndex] || {};
+        records.orders[levelIndex][k.firstCut] = true;
+      }
+      saveRecords(records);
+
+      state.endMsg = `${level.name} cleared in ${state.elapsed.toFixed(1)}s (${orderTag}).`;
+    }
+
+    function damagePlayer(cause, hitX, hitY, pushDir) {
+      const p = state.player;
+      if (p.invuln > 0 || state.ended) return;
+      p.hp -= 1;
+      p.invuln = HIT_INVULN;
+      p.vx = pushDir * 230;
+      p.vy = -210;
+      p.grounded = false;
+      state.hitstop = 0.06;
+      addShake(8);
+      audio.hurt();
+      sfx('fail');
+
+      spawnBurst(p.x, p.y - 24, 14, [PALETTE.seamRed, PALETTE.playerTrim, PALETTE.playerPaper], 200, 120);
+
+      if (p.hp <= 0) {
+        state.ended = 'lose';
+        state.endTimer = 0.55;
+        state.endMsg = cause;
+        state.failMarker = { x: hitX, y: hitY, text: cause };
+      } else {
+        addCallout(p.x, p.y - 56, cause, PALETTE.seamRed);
+      }
+    }
+
+    function updatePlayer(dt) {
+      const p = state.player;
+      p.prevY = p.y;
+      if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
+      if (p.slashCooldown > 0) p.slashCooldown = Math.max(0, p.slashCooldown - dt);
+      if (p.slashTimer > 0) p.slashTimer = Math.max(0, p.slashTimer - dt);
+
+      const moveLeft = input.down('ArrowLeft') || input.down('KeyA');
+      const moveRight = input.down('ArrowRight') || input.down('KeyD');
+      const dirInput = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
+
+      if (dirInput !== 0) {
+        p.facing = dirInput;
+        const accel = p.grounded ? GROUND_ACCEL : AIR_ACCEL;
+        p.vx = clamp(p.vx + dirInput * accel * dt, -MOVE_SPEED, MOVE_SPEED);
+      } else {
+        const decel = p.grounded ? GROUND_DECEL : AIR_DECEL;
+        if (Math.abs(p.vx) <= decel * dt) p.vx = 0;
+        else p.vx -= Math.sign(p.vx) * decel * dt;
+      }
+
+      if (input.pressed('ArrowUp') || input.pressed('KeyW')) {
+        p.jumpBuf = JUMP_BUFFER;
+        audio.unlock();
+      } else {
+        p.jumpBuf = Math.max(0, p.jumpBuf - dt);
+      }
+
+      if (input.pressed('Space')) {
+        p.slashBuf = SLASH_BUFFER;
+        audio.unlock();
+      } else {
+        p.slashBuf = Math.max(0, p.slashBuf - dt);
+      }
+
+      if (p.grounded) p.coyote = COYOTE_TIME;
+      else p.coyote = Math.max(0, p.coyote - dt);
+
+      if (p.jumpBuf > 0 && p.coyote > 0) {
+        p.vy = JUMP_VY;
+        p.grounded = false;
+        p.coyote = 0;
+        p.jumpBuf = 0;
+        state.tutorialDoneJump = true;
+        audio.jump();
+        spawnBurst(p.x, p.y, 5, [PALETTE.ivoryMid, PALETTE.playerTrim], 90, 40);
+      }
+
+      if (p.slashBuf > 0 && p.slashCooldown <= 0) {
+        p.slashTimer = SLASH_DURATION;
+        p.slashCooldown = SLASH_COOLDOWN;
+        p.slashBuf = 0;
+        p.slashHitDone = false;
+        audio.slash();
+        state.slashEffects.push({
+          x: p.x + p.facing * 24,
+          y: p.y - 28,
+          facing: p.facing,
+          life: 0.16,
+          maxLife: 0.16,
+        });
+      }
+
+      // Apply gravity & movement
+      p.vy = Math.min(MAX_FALL, p.vy + GRAVITY * dt);
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+
+      // Stage horizontal bounds & keep out of King's solid torso/legs column
+      p.x = clamp(p.x, STAGE_LEFT + PLAYER_W * 0.5, Math.min(STAGE_RIGHT - PLAYER_W * 0.5, state.king.x - 10));
+      if (p.y > FLOOR_Y - 36 && p.x > state.king.x - 42) {
+        p.x = state.king.x - 42;
+      }
+
+      // Platform and floor collisions (one-way top landing)
+      let landed = false;
+      if (p.vy >= 0) {
+        for (const plat of state.platforms) {
+          const withinX = p.x + PLAYER_W * 0.36 > plat.x && p.x - PLAYER_W * 0.36 < plat.x + plat.w;
+          if (withinX && p.prevY <= plat.topY + 8 && p.y >= plat.topY) {
+            p.y = plat.topY;
+            p.vy = 0;
+            landed = true;
+            break;
+          }
+        }
+      }
+      if (!landed && p.y >= FLOOR_Y) {
+        p.y = FLOOR_Y;
+        p.vy = 0;
+        landed = true;
+      }
+      p.grounded = landed;
+
+      if (p.grounded && Math.abs(p.vx) > 20) {
+        p.runCycle += dt * 13;
+      }
+
+      // Update trailing scarf
+      let leadX = p.x - p.facing * 6;
+      let leadY = p.y - 34;
+      for (let i = 0; i < p.scarf.length; i++) {
+        const seg = p.scarf[i];
+        seg.x = lerp(seg.x, leadX - p.facing * (i * 1.5 + 2.2), clamp(dt * 22, 0, 1));
+        seg.y = lerp(seg.y, leadY + Math.sin(state.elapsed * 9 + i) * 1.5, clamp(dt * 22, 0, 1));
+        leadX = seg.x;
+        leadY = seg.y;
+      }
+    }
+
+    function updateKing(dt) {
+      const k = state.king;
+      k.breath += dt;
+      if (k.armFlash > 0) k.armFlash = Math.max(0, k.armFlash - dt);
+      if (k.legFlash > 0) k.legFlash = Math.max(0, k.legFlash - dt);
+      if (k.crownFlash > 0) k.crownFlash = Math.max(0, k.crownFlash - dt);
+
+      if (k.legCut && k.dropProgress < 1) {
+        k.dropProgress = Math.min(1, k.dropProgress + dt * 3.8);
+      }
+
+      k.phaseTimer -= dt;
+
+      if (k.phase === 'idle') {
+        if (k.phaseTimer <= 0) {
+          const canSweep = !k.armCut;
+          const canStomp = !k.legCut && !!level.stomp;
+
+          if (!canSweep && !canStomp) {
+            k.phaseTimer = 1.0;
+            return;
+          }
+
+          let nextAction = level.patternOrder[k.patternIdx % level.patternOrder.length];
+          k.patternIdx += 1;
+
+          if (nextAction === 'sweep' && !canSweep) nextAction = 'stomp';
+          if (nextAction === 'stomp' && !canStomp) nextAction = 'sweep';
+
+          if (nextAction === 'sweep') {
+            k.phase = 'sweepWindup';
+            k.phaseTimer = level.sweep.windup;
+            k.telegraphBeeped = false;
+            k.sweepWhooshed = false;
+            k.backSweepWhooshed = false;
+            k.sweepBeat = 1;
+            audio.sweepTelegraph();
+          } else {
+            k.phase = 'stompWindup';
+            const speedScale = k.armCut && !k.legCut ? 0.82 : 1;
+            k.phaseTimer = level.stomp.windup * speedScale;
+            k.stompSlammed = false;
+            k.stompFoot = k.stompCountSinceArmCut % 2 === 0 ? 'front' : 'back';
+            k.stompCountSinceArmCut += 1;
+            audio.stompTelegraph();
+          }
+        }
+      } else if (k.phase === 'sweepWindup') {
+        if (k.phaseTimer <= 0) {
+          k.phase = 'sweepActive';
+          k.phaseTimer = level.sweep.active;
+          audio.sweepWhoosh();
+        }
+      } else if (k.phase === 'sweepActive') {
+        if (k.phaseTimer <= 0) {
+          if (level.sweep.pattern === 'double') {
+            k.phase = 'sweepPivot';
+            k.phaseTimer = level.sweep.pivotPause;
+          } else {
+            k.phase = 'sweepRecovery';
+            k.phaseTimer = level.sweep.recovery;
+          }
+        }
+      } else if (k.phase === 'sweepPivot') {
+        if (k.phaseTimer <= 0) {
+          k.phase = 'sweepBackActive';
+          k.phaseTimer = level.sweep.active;
+          k.sweepBeat = 2;
+          audio.sweepWhoosh();
+        }
+      } else if (k.phase === 'sweepBackActive') {
+        if (k.phaseTimer <= 0) {
+          k.phase = 'sweepRecovery';
+          k.phaseTimer = level.sweep.recovery;
+        }
+      } else if (k.phase === 'sweepRecovery') {
+        if (k.phaseTimer <= 0) {
+          k.phase = 'idle';
+          k.phaseTimer = level.tutorial ? 0.65 : 0.42;
+        }
+      } else if (k.phase === 'stompWindup') {
+        if (k.phaseTimer <= 0) {
+          k.phase = 'stompSlam';
+          k.phaseTimer = level.stomp.slam;
+        }
+      } else if (k.phase === 'stompSlam') {
+        if (k.phaseTimer <= 0) {
+          const footX = k.stompFoot === 'front' ? level.stomp.frontX : level.stomp.strideX;
+          audio.stompSlam();
+          addShake(k.armCut ? 7 : 5);
+          spawnBurst(footX, FLOOR_Y - 4, 12, [PALETTE.ivoryLight, PALETTE.ivoryShade], 190, 90);
+          state.shockwaves.push({
+            x: footX - 24,
+            y: FLOOR_Y - level.stomp.waveH,
+            w: 28,
+            h: level.stomp.waveH,
+            vx: -level.stomp.waveSpeed,
+            life: 2.2,
+          });
+          k.phase = 'stompRecovery';
+          k.phaseTimer = level.stomp.recovery;
+        }
+      } else if (k.phase === 'stompRecovery') {
+        if (k.phaseTimer <= 0) {
+          k.phase = 'idle';
+          k.phaseTimer = 0.36;
+        }
+      }
+    }
+
+    function updateCombatAndWorld(dt) {
+      const k = state.king;
+      const p = state.player;
+      const pose = getKingPose();
+
+      // Update falling severed pieces
+      for (const piece of state.fallingPieces) {
+        if (piece.landed) continue;
+        piece.t += dt;
+        if (piece.t >= piece.dur) {
+          piece.t = piece.dur;
+          piece.landed = true;
+          state.platforms.push({
+            kind: piece.kind,
+            x: piece.targetX,
+            topY: piece.targetY,
+            w: piece.w,
+            h: piece.h,
+          });
+          audio.pieceLand();
+          addShake(5);
+          spawnBurst(piece.targetX + piece.w * 0.5, FLOOR_Y - 4, 10, [PALETTE.ivoryMid, PALETTE.ivoryLight], 150, 70);
+        }
+      }
+
+      // Update shockwaves
+      for (let i = state.shockwaves.length - 1; i >= 0; i--) {
+        const w = state.shockwaves[i];
+        w.x += w.vx * dt;
+        w.life -= dt;
+        if (w.life <= 0 || w.x + w.w < STAGE_LEFT) {
+          state.shockwaves.splice(i, 1);
+          continue;
+        }
+        const playerBox = { x: p.x - PLAYER_W * 0.42, y: p.y - PLAYER_H, w: PLAYER_W * 0.84, h: PLAYER_H };
+        if (boxesOverlap(playerBox, w)) {
+          damagePlayer('Caught by Paper Shockwave', p.x, p.y - 16, -1);
+        }
+      }
+
+      // Check player slash against Crown, Elbow Seam, and Leg Seam
+      if (p.slashTimer > 0 && !p.slashHitDone) {
+        const slashBox = {
+          x: p.facing > 0 ? p.x - 16 : p.x - 74,
+          y: p.y - 68,
+          w: 90,
+          h: 66,
+        };
+
+        if (!k.crownCut && boxesOverlap(slashBox, pose.crownBox)) {
+          p.slashHitDone = true;
+          cutCrown(pose);
+          return;
+        }
+
+        const canCutElbow = !k.armCut && pose.elbowExposed && boxesOverlap(slashBox, pose.elbowBox);
+        const canCutLeg = !k.legCut && pose.legSeamExposed && boxesOverlap(slashBox, pose.legSeamBox);
+
+        if (canCutElbow && canCutLeg) {
+          const sx = slashBox.x + slashBox.w * 0.5;
+          const sy = slashBox.y + slashBox.h * 0.5;
+          const dElbow = Math.hypot(pose.elbowX - sx, pose.elbowY - sy);
+          const dLeg = Math.hypot(pose.legSeamX - sx, pose.legSeamY - sy);
+          p.slashHitDone = true;
+          if (dLeg <= dElbow) cutLeg(pose);
+          else cutElbow(pose);
+          return;
+        }
+        if (canCutElbow) {
+          p.slashHitDone = true;
+          cutElbow(pose);
+          return;
+        }
+        if (canCutLeg) {
+          p.slashHitDone = true;
+          cutLeg(pose);
+          return;
+        }
+      }
+
+      // Check King active attacks hitting the player
+      const playerBox = { x: p.x - PLAYER_W * 0.42, y: p.y - PLAYER_H, w: PLAYER_W * 0.84, h: PLAYER_H };
+
+      if (!k.armCut && pose.sweepActiveHit) {
+        const minX = Math.min(pose.bladeTipX, pose.handX);
+        const maxX = Math.max(pose.bladeTipX, pose.elbowX);
+        const sweepBox = {
+          x: minX - 8,
+          y: Math.min(pose.bladeTipY, pose.handY) - 18,
+          w: maxX - minX + 16,
+          h: 36,
+        };
+        if (boxesOverlap(playerBox, sweepBox)) {
+          damagePlayer('Struck by Paper Sweep', (p.x + pose.bladeTipX) * 0.5, pose.handY, -1);
+        }
+      }
+
+      if (!k.legCut && k.phase === 'stompSlam') {
+        const stompProgress = 1 - k.phaseTimer / level.stomp.slam;
+        if (stompProgress > 0.55) {
+          const footX = k.stompFoot === 'front' ? pose.frontFootX : pose.backFootX;
+          const stompBox = { x: footX - 40, y: FLOOR_Y - 72, w: 80, h: 72 };
+          if (boxesOverlap(playerBox, stompBox)) {
+            damagePlayer('Crushed by Royal Stomp', footX, FLOOR_Y - 26, p.x < footX ? -1 : 1);
+          }
+        }
+      }
+    }
+
+    function updateEffects(dt) {
+      if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 28);
+
+      for (let i = state.slashEffects.length - 1; i >= 0; i--) {
+        state.slashEffects[i].life -= dt;
+        if (state.slashEffects[i].life <= 0) state.slashEffects.splice(i, 1);
+      }
+
+      for (let i = state.particles.length - 1; i >= 0; i--) {
+        const pt = state.particles[i];
+        pt.life -= dt;
+        if (pt.life <= 0) {
+          state.particles.splice(i, 1);
+          continue;
+        }
+        pt.vy += 420 * dt;
+        pt.vx *= Math.pow(0.28, dt);
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        pt.rot += pt.vrot * dt;
+        if (pt.y > FLOOR_Y) {
+          pt.y = FLOOR_Y;
+          pt.vy *= -0.25;
+          pt.vx *= 0.65;
+        }
+      }
+
+      for (let i = state.callouts.length - 1; i >= 0; i--) {
+        const c = state.callouts[i];
+        c.life -= dt;
+        c.y -= 28 * dt;
+        if (c.life <= 0) state.callouts.splice(i, 1);
+      }
+
+      if (state.crownDrop) {
+        const cd = state.crownDrop;
+        cd.vy += 680 * dt;
+        cd.x += cd.vx * dt;
+        cd.y += cd.vy * dt;
+        cd.rot += cd.vrot * dt;
+        if (cd.y > FLOOR_Y - 18) {
+          cd.y = FLOOR_Y - 18;
+          cd.vy *= -0.35;
+          cd.vx *= 0.65;
+          cd.vrot *= 0.5;
+        }
+      }
+
+      for (const m of state.motes) {
+        m.y += m.vy * dt;
+        m.x += Math.sin(state.elapsed * 0.9 + m.phase) * 8 * dt;
+        if (m.y < 40) {
+          m.y = FLOOR_Y - 10;
+          m.x = 110 + Math.random() * 740;
+        }
+      }
+    }
+
+    function update(dt) {
+      if (!state) return;
+      updateEffects(dt);
+
+      if (state.ended) {
+        state.endTimer -= dt;
+        if (state.endTimer <= 0) {
+          if (state.ended === 'win') win(state.endMsg);
+          else lose(state.endMsg);
+        }
+        return;
+      }
+
+      if (state.hitstop > 0) {
+        state.hitstop = Math.max(0, state.hitstop - dt);
+        return;
+      }
+
+      state.elapsed += dt;
+      updatePlayer(dt);
+      updateKing(dt);
+      updateCombatAndWorld(dt);
+    }
+
+    function drawPaperPoly(pts, fill, stroke = PALETTE.crease, lineWidth = 1.6) {
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = lineWidth;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+      }
+    }
+
+    function drawStage() {
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, PALETTE.voidTop);
+      bg.addColorStop(1, PALETTE.voidBottom);
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+
+      // Theatrical overhead stage spotlight cone
+      ctx.save();
+      const beam = ctx.createLinearGradient(0, 0, 0, FLOOR_Y);
+      beam.addColorStop(0, 'rgba(246, 238, 218, 0.12)');
+      beam.addColorStop(0.75, 'rgba(246, 238, 218, 0.04)');
+      beam.addColorStop(1, 'rgba(246, 238, 218, 0.01)');
+      ctx.fillStyle = beam;
+      ctx.beginPath();
+      ctx.moveTo(290, 0);
+      ctx.lineTo(680, 0);
+      ctx.lineTo(870, FLOOR_Y);
+      ctx.lineTo(110, FLOOR_Y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Subtle paper curtain wings at stage boundaries
+      ctx.fillStyle = '#07080c';
+      ctx.fillRect(0, 0, STAGE_LEFT, H);
+      ctx.fillRect(STAGE_RIGHT, 0, W - STAGE_RIGHT, H);
+      ctx.strokeStyle = 'rgba(223, 214, 196, 0.14)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(STAGE_LEFT, 0);
+      ctx.lineTo(STAGE_LEFT, FLOOR_Y);
+      ctx.moveTo(STAGE_RIGHT, 0);
+      ctx.lineTo(STAGE_RIGHT, FLOOR_Y);
+      ctx.stroke();
+
+      // Dust motes in spotlight
+      for (const m of state.motes) {
+        ctx.fillStyle = `rgba(246, 238, 218, ${m.alpha})`;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Stage floor apron
+      ctx.fillStyle = PALETTE.floorTop;
+      ctx.fillRect(STAGE_LEFT, FLOOR_Y, STAGE_RIGHT - STAGE_LEFT, H - FLOOR_Y);
+
+      ctx.strokeStyle = PALETTE.floorPlank;
+      ctx.lineWidth = 1;
+      for (let x = STAGE_LEFT + 60; x < STAGE_RIGHT; x += 80) {
+        ctx.beginPath();
+        ctx.moveTo(x, FLOOR_Y + 2);
+        ctx.lineTo(x + (x - 480) * 0.16, H);
+        ctx.stroke();
+      }
+
+      // Crisp stage horizon edge
+      ctx.strokeStyle = PALETTE.floorEdge;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(STAGE_LEFT, FLOOR_Y);
+      ctx.lineTo(STAGE_RIGHT, FLOOR_Y);
+      ctx.stroke();
+    }
+
+    function drawSeamMarker(x, y, angle, exposed, label) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      const pulse = 0.72 + Math.sin(state.elapsed * 8) * 0.28;
+      if (exposed) {
+        ctx.fillStyle = `rgba(255, 56, 71, ${0.24 * pulse})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, 26 + pulse * 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = exposed ? PALETTE.seamRed : PALETTE.seamDark;
+      ctx.lineWidth = exposed ? 3.5 : 2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(-22, 0);
+      ctx.lineTo(22, 0);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Small scissor notch triangles
+      ctx.fillStyle = exposed ? '#fff2f2' : PALETTE.seamRed;
+      ctx.beginPath();
+      ctx.moveTo(-26, -5);
+      ctx.lineTo(-18, 0);
+      ctx.lineTo(-26, 5);
+      ctx.closePath();
+      ctx.fill();
+
+      if (exposed && label) {
+        ctx.rotate(-angle);
+        ctx.font = '800 10px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ff9ea6';
+        ctx.fillText(label, 0, -24);
+      }
+      ctx.restore();
+    }
+
+    function drawPlatforms() {
+      for (const plat of state.platforms) {
+        drawPaperPieceBlock(plat.kind, plat.x, plat.topY, plat.w, plat.h, 1, 0);
+      }
+      for (const fp of state.fallingPieces) {
+        const p = easeOutCubic(fp.t / fp.dur);
+        const curX = lerp(fp.startX, fp.targetX, p);
+        const curY = lerp(fp.startY, fp.targetY, p) - Math.sin(p * Math.PI) * 18;
+        const angle = lerp(fp.startAngle, 0, p);
+        drawPaperPieceBlock(fp.kind, curX, curY, fp.w, fp.h, p, angle);
+      }
+    }
+
+    function drawPaperPieceBlock(kind, x, y, w, h, settled, angle) {
+      ctx.save();
+      ctx.translate(x + w * 0.5, y + h * 0.5);
+      ctx.rotate(angle);
+      const lx = -w * 0.5;
+      const ly = -h * 0.5;
+
+      if (kind === 'arm') {
+        // Severed paper forearm & blade folded into a climbable platform
+        drawPaperPoly([
+          [lx + 8, ly],
+          [lx + w - 10, ly],
+          [lx + w, ly + 18],
+          [lx + w - 4, ly + h],
+          [lx + 2, ly + h],
+          [lx, ly + 22],
+        ], PALETTE.ivoryMid);
+        // Top walkable ledge facet
+        drawPaperPoly([
+          [lx + 8, ly],
+          [lx + w - 10, ly],
+          [lx + w - 18, ly + 18],
+          [lx + 12, ly + 18],
+        ], PALETTE.ivoryLight);
+        // Embedded folded blade tip silhouette along right side
+        drawPaperPoly([
+          [lx + 18, ly + 26],
+          [lx + w - 18, ly + 26],
+          [lx + w - 26, ly + h - 8],
+          [lx + 26, ly + h - 8],
+        ], PALETTE.ivoryShade);
+        // Red cut scar along the severed elbow edge
+        ctx.strokeStyle = PALETTE.seamRed;
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(lx + w - 10, ly + 2);
+        ctx.lineTo(lx + w - 3, ly + 36);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        // Severed royal boot block
+        drawPaperPoly([
+          [lx + 10, ly],
+          [lx + w - 10, ly],
+          [lx + w, ly + h],
+          [lx, ly + h],
+        ], PALETTE.ivoryShade);
+        drawPaperPoly([
+          [lx + 10, ly],
+          [lx + w - 10, ly],
+          [lx + w - 14, ly + 12],
+          [lx + 12, ly + 12],
+        ], PALETTE.ivoryLight);
+        ctx.strokeStyle = PALETTE.seamRed;
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(lx + 12, ly + 2);
+        ctx.lineTo(lx + w - 12, ly + 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      if (settled >= 1) {
+        // Crisp walkable top rim so player reads it immediately as a step
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(lx + 8, ly + 1);
+        ctx.lineTo(lx + w - 10, ly + 1);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function drawKing() {
+      const k = state.king;
+      const pose = getKingPose();
+
+      // 1. Floor Stomp Telegraph marker
+      if (!k.legCut && (k.phase === 'stompWindup' || k.phase === 'stompSlam') && level.stomp) {
+        const footX = k.stompFoot === 'front' ? level.stomp.frontX : level.stomp.strideX;
+        const warn = k.phase === 'stompWindup' ? (1 - k.phaseTimer / level.stomp.windup) : 1;
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 66, 78, ${0.14 + warn * 0.25})`;
+        ctx.fillRect(footX - 42, FLOOR_Y - 12, 84, 12);
+        ctx.strokeStyle = PALETTE.telegraphAmber;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(footX - 42, FLOOR_Y - 12, 84, 12);
+        // Wave arrow preview
+        ctx.fillStyle = PALETTE.telegraphAmber;
+        ctx.font = '800 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('← STOMP', footX - 48, FLOOR_Y - 22);
+        ctx.restore();
+      }
+
+      // 2. Sweep Telegraph Arc
+      if (!k.armCut && pose.sweepTelegraph) {
+        const sw = level.sweep;
+        const sweepY = pose.sweepY;
+        const dur = k.phase === 'sweepPivot' ? sw.pivotPause : sw.windup;
+        const pulse = clamp(1 - k.phaseTimer / dur, 0, 1);
+        const dangerPhase = pulse > 0.72;
+        ctx.save();
+        ctx.fillStyle = dangerPhase
+          ? 'rgba(255, 66, 78, 0.28)'
+          : `rgba(255, 146, 52, ${0.14 + pulse * 0.14})`;
+        ctx.fillRect(sw.minX, sweepY - 18, pose.shoulderX - sw.minX, 36);
+        ctx.strokeStyle = dangerPhase ? PALETTE.telegraphDanger : PALETTE.telegraphAmber;
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([10, 6]);
+        ctx.strokeRect(sw.minX, sweepY - 18, pose.shoulderX - sw.minX, 36);
+        ctx.setLineDash([]);
+        ctx.fillStyle = dangerPhase ? PALETTE.telegraphDanger : PALETTE.telegraphAmber;
+        ctx.font = '800 11px system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(dangerPhase ? '← JUMP!' : '← SWEEP', sw.minX + 8, sweepY - 23);
+        ctx.restore();
+      }
+
+      // 3. Back Leg
+      const bx = pose.backFootX;
+      const by = FLOOR_Y - pose.backLift;
+      const hipY = Math.min(by - 28, pose.shoulderY + 75);
+      drawPaperPoly([
+        [pose.baseX + 8, hipY],
+        [pose.baseX + 46, hipY],
+        [bx + 26, by],
+        [bx - 22, by],
+      ], PALETTE.ivoryShade);
+      drawPaperPoly([
+        [bx - 28, by - 26],
+        [bx + 26, by - 26],
+        [bx + 28, by],
+        [bx - 32, by],
+      ], PALETTE.ivoryMid);
+
+      // 4. Front Leg (behind torso tunic for crisp paper layering)
+      if (!k.legCut) {
+        const fx = pose.frontFootX;
+        const fy = FLOOR_Y - pose.frontLift;
+        drawPaperPoly([
+          [pose.baseX - 42, pose.shoulderY + 66],
+          [pose.baseX - 4, pose.shoulderY + 66],
+          [fx + 20, pose.legSeamY],
+          [fx - 18, pose.legSeamY],
+        ], PALETTE.ivoryMid);
+        // Boot below seam
+        drawPaperPoly([
+          [fx - 22, pose.legSeamY],
+          [fx + 22, pose.legSeamY],
+          [fx + 24, fy],
+          [fx - 34, fy],
+        ], k.legFlash > 0 ? '#ffffff' : PALETTE.ivoryLight);
+        // Leg Seam (omitted on tutorial so only elbow seam shows)
+        if (!level.tutorial) {
+          drawSeamMarker(pose.legSeamX, pose.legSeamY, 0, pose.legSeamExposed, pose.legSeamExposed ? 'CUT LEG' : '');
+        }
+      } else {
+        // Severed kneeling thigh stump
+        drawPaperPoly([
+          [pose.baseX - 44, pose.shoulderY + 58],
+          [pose.baseX - 8, pose.shoulderY + 58],
+          [pose.baseX - 16, FLOOR_Y - 18],
+          [pose.baseX - 54, FLOOR_Y - 12],
+        ], PALETTE.ivoryShade);
+        ctx.strokeStyle = PALETTE.seamRed;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(pose.baseX - 52, FLOOR_Y - 14);
+        ctx.lineTo(pose.baseX - 16, FLOOR_Y - 20);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // 5. Royal Folded Cape & Torso
+      const bodyTop = pose.shoulderY - 18;
+      const bodyBot = FLOOR_Y - 62 - pose.drop * 0.12;
+      drawPaperPoly([
+        [pose.baseX - 46, bodyTop],
+        [pose.baseX + 44, bodyTop + 6],
+        [pose.baseX + 74, FLOOR_Y - 18],
+        [pose.baseX - 24, bodyBot],
+      ], PALETTE.ivoryShade);
+
+      drawPaperPoly([
+        [pose.baseX - 52, bodyTop + 6],
+        [pose.baseX + 32, bodyTop],
+        [pose.baseX + 46, bodyBot],
+        [pose.baseX - 48, bodyBot - 8],
+      ], PALETTE.ivoryMid);
+
+      // Torso chevron fold ribs
+      drawPaperPoly([
+        [pose.baseX - 44, bodyTop + 26],
+        [pose.baseX + 16, bodyTop + 26],
+        [pose.baseX - 12, bodyTop + 78],
+      ], PALETTE.ivoryLight);
+
+      // 6. Head / Royal Paper Mask
+      const hx = pose.crownX;
+      const hy = pose.headY;
+      drawPaperPoly([
+        [hx - 34, hy - 22],
+        [hx + 34, hy - 22],
+        [hx + 28, hy + 28],
+        [hx, hy + 42],
+        [hx - 28, hy + 28],
+      ], PALETTE.ivoryLight);
+      drawPaperPoly([
+        [hx, hy - 22],
+        [hx + 34, hy - 22],
+        [hx + 28, hy + 28],
+        [hx, hy + 42],
+      ], PALETTE.ivoryMid);
+
+      // Piercing angular eye slit
+      const angry = k.phase === 'sweepWindup' || k.phase === 'sweepActive' || k.phase === 'stompWindup';
+      ctx.fillStyle = angry ? PALETTE.seamRed : '#d98a2b';
+      ctx.beginPath();
+      ctx.moveTo(hx - 24, hy - 4);
+      ctx.lineTo(hx - 4, hy + 2);
+      ctx.lineTo(hx - 14, hy + 9);
+      ctx.closePath();
+      ctx.fill();
+
+      // 7. The Paper Crown (if not yet claimed)
+      if (!k.crownCut) {
+        drawCrownShape(pose.crownX, pose.crownY, 0, k.crownFlash > 0);
+        const reachableFromFloor = k.legCut;
+        const reachableFromArm = k.armCut;
+        if (reachableFromFloor || reachableFromArm) {
+          const pulse = 0.65 + Math.sin(state.elapsed * 7) * 0.35;
+          ctx.save();
+          ctx.strokeStyle = `rgba(244, 202, 92, ${0.42 * pulse})`;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.arc(pose.crownX, pose.crownY, 42, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.font = '800 10px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = PALETTE.crownShine;
+          ctx.fillText('CROWN OPEN', pose.crownX, pose.crownY - 38);
+          ctx.restore();
+        }
+      }
+
+      // 8. Sword Arm (or Severed Shoulder Sleeve if armCut)
+      if (!k.armCut) {
+        // Upper arm
+        drawLimbSegment(pose.shoulderX, pose.shoulderY, pose.elbowX, pose.elbowY, 22, PALETTE.ivoryMid);
+        // Forearm
+        drawLimbSegment(pose.elbowX, pose.elbowY, pose.handX, pose.handY, 18, PALETTE.ivoryLight);
+        // Folded Paper Blade
+        const bAng = Math.atan2(pose.bladeTipY - pose.handY, pose.bladeTipX - pose.handX);
+        const bLen = Math.hypot(pose.bladeTipX - pose.handX, pose.bladeTipY - pose.handY);
+        ctx.save();
+        ctx.translate(pose.handX, pose.handY);
+        ctx.rotate(bAng);
+        drawPaperPoly([
+          [0, -10],
+          [bLen * 0.72, -13],
+          [bLen, 0],
+          [bLen * 0.72, 13],
+          [0, 10],
+        ], pose.sweepActiveHit ? '#ffffff' : PALETTE.ivoryLight);
+        drawPaperPoly([
+          [0, 0],
+          [bLen, 0],
+          [bLen * 0.72, 13],
+          [0, 10],
+        ], PALETTE.ivoryShade);
+        if (pose.sweepActiveHit) {
+          ctx.strokeStyle = PALETTE.telegraphDanger;
+          ctx.lineWidth = 3;
+          ctx.strokeRect(-4, -14, bLen + 8, 28);
+        }
+        ctx.restore();
+
+        // Red Elbow Seam
+        drawSeamMarker(pose.elbowX, pose.elbowY, 0.35, pose.elbowExposed, pose.elbowExposed ? 'CUT ELBOW' : '');
+      } else {
+        // Severed shoulder sleeve cuff
+        drawPaperPoly([
+          [pose.shoulderX - 24, pose.shoulderY - 12],
+          [pose.shoulderX + 8, pose.shoulderY - 10],
+          [pose.shoulderX + 6, pose.shoulderY + 26],
+          [pose.shoulderX - 28, pose.shoulderY + 20],
+        ], PALETTE.ivoryShade);
+        ctx.strokeStyle = PALETTE.seamRed;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(pose.shoulderX - 26, pose.shoulderY - 10);
+        ctx.lineTo(pose.shoulderX - 28, pose.shoulderY + 20);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    function drawLimbSegment(x1, y1, x2, y2, width, fill) {
+      const ang = Math.atan2(y2 - y1, x2 - x1);
+      const len = Math.hypot(x2 - x1, y2 - y1);
+      ctx.save();
+      ctx.translate(x1, y1);
+      ctx.rotate(ang);
+      drawPaperPoly([
+        [0, -width * 0.52],
+        [len, -width * 0.42],
+        [len, width * 0.42],
+        [0, width * 0.52],
+      ], fill);
+      ctx.restore();
+    }
+
+    function drawCrownShape(x, y, rot, flash) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      drawPaperPoly([
+        [-34, 18],
+        [-38, -14],
+        [-18, 2],
+        [0, -24],
+        [18, 2],
+        [38, -14],
+        [34, 18],
+      ], flash ? '#ffffff' : PALETTE.crownGold, PALETTE.crease, 2);
+      drawPaperPoly([
+        [0, -24],
+        [18, 2],
+        [38, -14],
+        [34, 18],
+        [0, 18],
+      ], flash ? '#ffffff' : PALETTE.crownGoldShade, null);
+      // Center jewel facet
+      drawPaperPoly([
+        [0, -8],
+        [7, 3],
+        [0, 12],
+        [-7, 3],
+      ], PALETTE.crownShine, PALETTE.crease, 1.2);
+      ctx.restore();
+    }
+
+    function drawShockwaves() {
+      for (const w of state.shockwaves) {
+        drawPaperPoly([
+          [w.x, w.y + w.h],
+          [w.x + w.w * 0.38, w.y],
+          [w.x + w.w, w.y + w.h],
+        ], PALETTE.ivoryLight, PALETTE.telegraphDanger, 2);
+        drawPaperPoly([
+          [w.x + w.w * 0.38, w.y],
+          [w.x + w.w, w.y + w.h],
+          [w.x + w.w * 0.55, w.y + w.h],
+        ], PALETTE.ivoryShade, null);
+      }
+    }
+
+    function drawPlayer() {
+      const p = state.player;
+      if (p.invuln > 0 && Math.floor(p.invuln * 18) % 2 === 1) return;
+
+      // Trailing cyan paper scarf
+      ctx.save();
+      ctx.strokeStyle = PALETTE.playerTrim;
+      ctx.lineWidth = 4.5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - 34);
+      for (const seg of p.scarf) ctx.lineTo(seg.x, seg.y);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.scale(p.facing, 1);
+
+      const bob = p.grounded ? Math.abs(Math.sin(p.runCycle)) * (Math.abs(p.vx) > 20 ? 3 : 0) : 0;
+      const stride = p.grounded && Math.abs(p.vx) > 20 ? Math.sin(p.runCycle) * 7 : 0;
+
+      // Legs
+      ctx.strokeStyle = '#d4e8e8';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-4, -16);
+      ctx.lineTo(-4 - stride, 0);
+      ctx.moveTo(4, -16);
+      ctx.lineTo(4 + stride, 0);
+      ctx.stroke();
+
+      // Folded origami cloak body
+      drawPaperPoly([
+        [-13, -12 - bob],
+        [-8, -36 - bob],
+        [9, -36 - bob],
+        [14, -12 - bob],
+      ], PALETTE.playerCloak, PALETTE.playerTrim, 1.8);
+
+      // Head / folded hood
+      drawPaperPoly([
+        [-9, -36 - bob],
+        [2, -50 - bob],
+        [12, -39 - bob],
+        [6, -32 - bob],
+      ], PALETTE.playerPaper, PALETTE.crease, 1.6);
+
+      // Paper blade held forward
+      const slashAng = p.slashTimer > 0 ? -1.1 + (1 - p.slashTimer / SLASH_DURATION) * 2.1 : -0.35;
+      ctx.save();
+      ctx.translate(7, -26 - bob);
+      ctx.rotate(slashAng);
+      drawPaperPoly([
+        [0, -2.5],
+        [28, -4],
+        [36, 0],
+        [28, 4],
+        [0, 2.5],
+      ], PALETTE.slashCore, PALETTE.playerCloak, 1.2);
+      ctx.restore();
+
+      ctx.restore();
+    }
+
+    function drawSlashArcs() {
+      for (const s of state.slashEffects) {
+        const t = s.life / s.maxLife;
+        ctx.save();
+        ctx.translate(s.x, s.y);
+        ctx.scale(s.facing, 1);
+        ctx.globalAlpha = clamp(t * 1.2, 0, 1);
+        ctx.strokeStyle = PALETTE.slashCore;
+        ctx.lineWidth = 7 * t + 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 48, -Math.PI * 0.45, Math.PI * 0.35);
+        ctx.stroke();
+        ctx.strokeStyle = PALETTE.slashRim;
+        ctx.lineWidth = 3 * t;
+        ctx.beginPath();
+        ctx.arc(4, 0, 54, -Math.PI * 0.42, Math.PI * 0.32);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function drawTutorialGuides() {
+      if (!level.tutorial || state.ended || state.elapsed <= 0) return;
+      const k = state.king;
+      const pose = getKingPose();
+
+      ctx.save();
+      ctx.font = '700 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+
+      if (!k.armCut) {
+        if (k.phase === 'sweepWindup' || k.phase === 'sweepActive') {
+          ctx.fillStyle = PALETTE.telegraphAmber;
+          ctx.fillText('PRESS ↑ TO JUMP OVER SWEEP', 305, 345);
+        } else if (pose.elbowExposed) {
+          ctx.fillStyle = '#ff9ea6';
+          ctx.fillText('PRESS SPACE TO CUT RED SEAM!', pose.elbowX - 18, pose.elbowY - 46);
+        } else {
+          ctx.fillStyle = PALETTE.crownShine;
+          ctx.fillText('GOAL: CLAIM CROWN (TOO HIGH TO REACH YET)', pose.crownX - 40, pose.crownY - 40);
+        }
+      } else if (!k.crownCut) {
+        const plat = level.armPlatform;
+        ctx.fillStyle = PALETTE.crownShine;
+        ctx.fillText('CLIMB FALLEN ARM → JUMP & SLASH CROWN!', plat.x + plat.w * 0.5, 248);
+      }
+      ctx.restore();
+    }
+
+    function drawHudOverlay() {
+      const p = state.player;
+      const k = state.king;
+      const best = records.bestTimes[levelIndex];
+      const recOrders = records.orders[levelIndex] || {};
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(11, 13, 19, 0.86)';
+      ctx.beginPath();
+      ctx.roundRect(14, H - 56, 356, 42, 8);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Stage & Time
+      ctx.fillStyle = PALETTE.ivoryLight;
+      ctx.font = '700 12px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`${levelIndex + 1}/${LEVELS.length} · ${level.name}`, 24, H - 38);
+
+      ctx.fillStyle = '#b4c0cf';
+      ctx.font = '600 11px system-ui, sans-serif';
+      const bestStr = best ? ` · Best ${best.toFixed(1)}s` : '';
+      ctx.fillText(`${state.elapsed.toFixed(1)}s${bestStr}`, 24, H - 22);
+
+      // 3 Paper Seals (HP)
+      for (let i = 0; i < p.maxHp; i++) {
+        const sx = 205 + i * 20;
+        const sy = H - 35;
+        drawPaperPoly([
+          [sx, sy - 8],
+          [sx + 7, sy],
+          [sx, sy + 8],
+          [sx - 7, sy],
+        ], i < p.hp ? PALETTE.playerTrim : '#262b36', PALETTE.crease, 1.2);
+      }
+
+      // Limb Cut Badges
+      const statusText = level.tutorial
+        ? (k.armCut ? 'ARM CUT' : 'ARM INTACT')
+        : `${k.armCut ? 'ARM ✕' : 'ARM ●'} · ${k.legCut ? 'LEG ✕' : 'LEG ●'}`;
+      ctx.fillStyle = k.armCut || k.legCut ? PALETTE.crownGold : '#9aa6b5';
+      ctx.font = '700 11px system-ui, sans-serif';
+      ctx.fillText(statusText, 268, H - 36);
+
+      if (!level.tutorial) {
+        const ordStr = `Orders: ${recOrders.arm ? 'Arm✓' : 'Arm○'} ${recOrders.leg ? 'Leg✓' : 'Leg○'}`;
+        ctx.fillStyle = '#9aa6b5';
+        ctx.font = '600 10px system-ui, sans-serif';
+        ctx.fillText(ordStr, 268, H - 21);
+      }
+      ctx.restore();
+    }
+
+    function render() {
+      if (!state) return;
+
+      ctx.save();
+      if (state.shake > 0) {
+        ctx.translate((Math.random() - 0.5) * state.shake * 2, (Math.random() - 0.5) * state.shake * 2);
+      }
+
+      drawStage();
+      drawPlatforms();
+      drawKing();
+      drawShockwaves();
+      drawPlayer();
+      drawSlashArcs();
+
+      if (state.crownDrop) {
+        drawCrownShape(state.crownDrop.x, state.crownDrop.y, state.crownDrop.rot, false);
+      }
+
+      // Paper confetti particles
+      for (const pt of state.particles) {
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(pt.rot);
+        ctx.globalAlpha = clamp(pt.life / 0.35, 0, 1);
+        ctx.fillStyle = pt.color;
+        ctx.beginPath();
+        ctx.moveTo(0, -pt.size * 0.6);
+        ctx.lineTo(pt.size * 0.6, pt.size * 0.5);
+        ctx.lineTo(-pt.size * 0.5, pt.size * 0.3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.globalAlpha = 1;
+
+      // World callouts
+      ctx.font = '800 13px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      for (const c of state.callouts) {
+        ctx.globalAlpha = clamp(c.life / 0.4, 0, 1);
+        ctx.fillStyle = c.color;
+        ctx.fillText(c.text, c.x, c.y);
+      }
+      ctx.globalAlpha = 1;
+
+      // Failure visual callout ring
+      if (state.failMarker) {
+        ctx.strokeStyle = PALETTE.seamRed;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(state.failMarker.x, state.failMarker.y, 24, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      drawTutorialGuides();
+      ctx.restore();
+
+      drawHudOverlay();
+    }
+
+    return { start, update, render };
+  },
+});
+</script>
+</body>
+</html>
