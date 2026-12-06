@@ -1,5 +1,7 @@
 # Qashan Studios Playtest
 
+The active playtest lineup is defined in `solo-prototypes/catalog.json`. Each single-player prototype lives in `solo-prototypes/<id>/index.html`. The first batch's build notes below apply to the original games.
+
 ## Build the prototypes in Antigravity
 
 Open this folder as the Antigravity workspace. Run this command in its chat and approve the saved workflow when it appears.
@@ -23,7 +25,7 @@ After each game, rate fun, hook, controls, clarity and replay desire from 0–5 
 ## Publish to GitHub Pages
 
 1. In the repository, set **Settings → Pages → Source** to **GitHub Actions** once.
-2. Push the source files and finished `games/<id>/index.html` files to `main`.
+2. Push the source files and finished `solo-prototypes/<id>/index.html` files to `main`.
 3. Open the **Publish playtest to GitHub Pages** run under **Actions** and share the URL from the completed deployment.
 
 The workflow packages and publishes `dist/` on each push to `main`. You can also run it manually from **Actions**. The published site uses static HTML, CSS, JavaScript and a JSON game catalog. Its paths work under a GitHub Pages repository URL. Draft files and source specs stay outside the published artifact. [GitHub Pages workflow documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)

@@ -1,6 +1,6 @@
 const app = document.getElementById("app");
 const progress = document.getElementById("progress");
-const storageKey = "qashan.playtest.v1:" + location.pathname.replace(/index\.html$/, "");
+const storageKey = "qashan.playtest.solo:" + location.pathname.replace(/index\.html$/, "");
 const gameMs = 180_000;
 const arabicNumber = new Intl.NumberFormat("ar", {numberingSystem: "arab", useGrouping: false});
 const number = value => arabicNumber.format(value);

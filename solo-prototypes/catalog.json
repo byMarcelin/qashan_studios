@@ -1,0 +1,14 @@
+{
+  "games": [
+    {"id": "waxfall", "title": "Waxfall", "players": 1},
+    {"id": "vacancy-shift", "title": "Vacancy Shift", "players": 1},
+    {"id": "light-theft", "title": "Light Theft", "players": 1},
+    {"id": "black-ice-freight", "title": "Black Ice Freight", "players": 1},
+    {"id": "heart-for-hire", "title": "Heart for Hire", "players": 1},
+    {"id": "pressure-debt", "title": "Pressure Debt", "players": 1},
+    {"id": "dawn-takes-stone", "title": "Dawn Takes Stone", "players": 1},
+    {"id": "the-white-channel", "title": "The White Channel", "players": 1},
+    {"id": "house-below-the-waterline", "title": "House Below the Waterline", "players": 1},
+    {"id": "index-of-roads", "title": "Index of Roads", "players": 1}
+  ]
+}

@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 const workspace = await realpath(dirname(fileURLToPath(import.meta.url)));
 const dist = join(workspace, 'dist');
-const catalog = JSON.parse(await readFile(join(workspace, 'games', 'catalog.json'), 'utf8'));
+const lineup = 'solo-prototypes';
+const catalog = JSON.parse(await readFile(join(workspace, lineup, 'catalog.json'), 'utf8'));
 const games = catalog.games;
 const ids = new Set(games.map(game => game.id));
 if (ids.size !== games.length || games.some(game => !/^[a-z0-9-]+$/.test(game.id))) {
@@ -41,13 +42,21 @@ await Promise.all([
   copy('base/launcher/index.html', 'index.html'),
   copy('base/launcher/launcher.js'),
   copy('base/launcher/launcher.css'),
-  copy('base/runtime.js'),
+  copy('base/playtest-frame.js'),
 ]);
 
 const available = await Promise.all(games.map(async game => {
   const path = `games/${game.id}/index.html`;
-  const ready = (await entry(join(workspace, path)))?.isFile() ?? false;
-  if (ready) await copy(path);
+  const source = join(workspace, lineup, game.id, 'index.html');
+  const ready = (await entry(source))?.isFile() ?? false;
+  if (ready) {
+    const html = await readFile(source, 'utf8');
+    const head = /<head(?:\s[^>]*)?>/i;
+    if (!head.test(html)) throw new Error(`Missing <head> in ${source}`);
+    const target = join(dist, path);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, html.replace(head, '$&\n<script src="../../base/playtest-frame.js"></script>'));
+  }
   return { ...game, ready };
 }));
 
