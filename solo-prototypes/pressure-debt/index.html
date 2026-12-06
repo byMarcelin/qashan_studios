@@ -1489,6 +1489,7 @@
     const open = s.valves[key];
     const anim = s.valveAnim[key];
     const isHovered = hoverControl === key;
+    const isFocused = keyboardActive && focusId === key && s.phase === 'running';
 
     ctx.save();
     ctx.translate(c.x, c.y);
@@ -1505,6 +1506,45 @@
         ctx.arc(0, 0, 35, 0, Math.PI * 2);
         ctx.stroke();
       }
+    }
+
+    // Crisp keyboard focus ring + subtle indicator tag
+    if (isFocused) {
+      const pulse = 1 + 0.04 * Math.sin(s.time * 6);
+      ctx.save();
+      ctx.shadowColor = 'rgba(253, 224, 71, 0.75)';
+      ctx.shadowBlur = 16;
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 5]);
+      ctx.lineDashOffset = -s.time * 24;
+      if (key === 'relief') {
+        const rw = 94 * pulse;
+        const rh = 70 * pulse;
+        roundRect(-rw / 2, -rh / 2, rw, rh, 18);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(0, 0, 40 * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.shadowBlur = 0;
+
+      // Compact diegetic keycap tag clear of pipes and valve labels
+      const tagY = key === 'relief' ? 45 : -49;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.96)';
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 1.5;
+      roundRect(-38, tagY - 9, 76, 18, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fef08a';
+      ctx.font = 'bold 10px monospace';
+      ctx.fillText('SPACE/ENT', 0, tagY + 1);
+      ctx.restore();
     }
 
     if (key === 'relief') {
@@ -1783,17 +1823,26 @@
     ctx.fillText(`${s.fuel}`, 924, 49);
 
     // Speed, Mute, Reset buttons
-    drawSmallBtn(CONTROLS.speedBtn, `${s.speed}× SPD`, s.speed > 1 ? '#38bdf8' : '#64748b', hoverControl === 'speedBtn');
-    drawSmallBtn(CONTROLS.muteBtn, AudioEngine.muted ? 'MUTED' : 'AUDIO', AudioEngine.muted ? '#ef4444' : '#64748b', hoverControl === 'muteBtn');
-    drawSmallBtn(CONTROLS.resetBtn, 'RESET (R)', '#94a3b8', hoverControl === 'resetBtn');
+    drawSmallBtn(CONTROLS.speedBtn, `${s.speed}× SPD`, s.speed > 1 ? '#38bdf8' : '#64748b', hoverControl === 'speedBtn', keyboardActive && focusId === 'speedBtn');
+    drawSmallBtn(CONTROLS.muteBtn, AudioEngine.muted ? 'MUTED' : 'AUDIO', AudioEngine.muted ? '#ef4444' : '#64748b', hoverControl === 'muteBtn', keyboardActive && focusId === 'muteBtn');
+    drawSmallBtn(CONTROLS.resetBtn, 'RESET (R)', '#94a3b8', hoverControl === 'resetBtn', keyboardActive && focusId === 'resetBtn');
 
     ctx.restore();
   }
 
-  function drawSmallBtn(box, label, strokeCol, hovered) {
+  function drawSmallBtn(box, label, strokeCol, hovered, focused = false) {
     ctx.save();
+    if (focused) {
+      ctx.shadowColor = 'rgba(253, 224, 71, 0.7)';
+      ctx.shadowBlur = 12;
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.5;
+      roundRect(box.x - 4, box.y - 4, box.w + 8, box.h + 8, 10);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
     ctx.fillStyle = hovered ? '#1e293b' : '#0f172a';
-    ctx.strokeStyle = hovered ? '#f8fafc' : strokeCol;
+    ctx.strokeStyle = focused ? '#fde047' : (hovered ? '#f8fafc' : strokeCol);
     ctx.lineWidth = 2;
     roundRect(box.x, box.y, box.w, box.h, 7);
     ctx.fill();
@@ -1814,7 +1863,7 @@
     ctx.fillStyle = '#94a3b8';
     ctx.font = '13px monospace';
     ctx.fillText(
-      'CLICK valves & relief vent (or keys 1 Clinic · 2 Annex · 3 Relief)  |  Closing a branch diverts steam into remaining open lines  |  R to reset',
+      'Arrows: Select Valve/Vent · Enter/Space: Toggle · Click or 1/2/3 also work · R: Reset',
       W / 2,
       H - 12
     );
@@ -1822,7 +1871,6 @@
   }
 
   function drawIntermissionCard(s) {
-    uiButtons = [];
     ctx.save();
     // Compact panel on the left-bottom so damaged/worn pipes on the right stay fully visible!
     const px = 30;
@@ -1865,40 +1913,16 @@
     ctx.font = '12px monospace';
     ctx.fillText(`Clinic needs 4 (CAP ${s.pipes.clinic.cap}) · Annex pays $20/pkt (CAP ${s.pipes.annex.cap}) · Fuel: ${s.fuel}`, px + 22, ny);
 
-    // Optional Spending / Repair Actions
-    ny += 26;
-    const btnY = ny;
-    const canPatchClinic = s.pipes.clinic.cap < 4 && s.cash >= 15;
-    const canBuyFuel = s.cash >= 15;
-    const canPatchAnnex = s.pipes.annex.cap < 2 && s.cash >= 20;
-
-    const b1 = { id: 'patchClinic', x: px + 22, y: btnY, w: 158, h: 48, enabled: canPatchClinic, action: () => patchClinic() };
-    const b2 = { id: 'buyFuel',     x: px + 193, y: btnY, w: 158, h: 48, enabled: canBuyFuel,     action: () => buyFuel() };
-    const b3 = { id: 'patchAnnex',  x: px + 364, y: btnY, w: 158, h: 48, enabled: canPatchAnnex,  action: () => patchAnnex() };
-
-    drawActionCardBtn(b1, 'PATCH CLINIC', '+1 CAP · $15');
-    drawActionCardBtn(b2, 'BUY FUEL', '+1 FUEL · $15');
-    drawActionCardBtn(b3, 'REFURB ANNEX', '+1 CAP · $20');
-    uiButtons.push(b1, b2, b3);
-
-    // Start Window 2 CTA
-    const startBtn = {
-      id: 'startW2',
-      x: px + 22,
-      y: py + ph - 66,
-      w: pw - 44,
-      h: 46,
-      enabled: true,
-      action: () => startWindow2(s),
-    };
-    drawActionCardBtn(startBtn, 'DISPATCH WINDOW 2 (SPACE / CLICK)', '7 STEAM PACKETS INCOMING', true);
-    uiButtons.push(startBtn);
+    const buttons = getIntermissionButtons(s);
+    for (const btn of buttons) {
+      const focused = keyboardActive && focusId === `ui:${btn.id}`;
+      drawActionCardBtn(btn, btn.title, btn.sub, Boolean(btn.primary), focused);
+    }
 
     ctx.restore();
   }
 
   function drawSummaryCard(s) {
-    uiButtons = [];
     ctx.save();
     ctx.fillStyle = 'rgba(7, 10, 16, 0.72)';
     ctx.fillRect(0, 74, W, H - 108);
@@ -1975,36 +1999,39 @@
       ny += 20;
     }
 
-    const replayBtn = {
-      id: 'replay',
-      x: px + 40,
-      y: py + ph - 68,
-      w: pw - 80,
-      h: 48,
-      enabled: true,
-      action: () => resetScenario(),
-    };
-    drawActionCardBtn(replayBtn, 'RESET & TRY ALTERNATE PLAN (R)', 'COMPARE ANNEX WEAR vs FUEL VENTING vs OVERLOAD', true);
-    uiButtons.push(replayBtn);
+    const buttons = getSummaryButtons(s);
+    for (const btn of buttons) {
+      const focused = keyboardActive && focusId === `ui:${btn.id}`;
+      drawActionCardBtn(btn, btn.title, btn.sub, Boolean(btn.primary), focused);
+    }
 
     ctx.restore();
   }
 
-  function drawActionCardBtn(btn, title, sub, primary = false) {
+  function drawActionCardBtn(btn, title, sub, primary = false, focused = false) {
     const hovered =
       pointerPos.x >= btn.x && pointerPos.x <= btn.x + btn.w &&
       pointerPos.y >= btn.y && pointerPos.y <= btn.y + btn.h;
 
     ctx.save();
+    if (focused && btn.enabled) {
+      ctx.shadowColor = 'rgba(253, 224, 71, 0.75)';
+      ctx.shadowBlur = 14;
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 3;
+      roundRect(btn.x - 4, btn.y - 4, btn.w + 8, btn.h + 8, 11);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
     if (!btn.enabled) {
       ctx.fillStyle = '#0b111b';
       ctx.strokeStyle = '#1e293b';
     } else if (primary) {
       ctx.fillStyle = hovered ? '#0284c7' : '#0369a1';
-      ctx.strokeStyle = '#7dd3fc';
+      ctx.strokeStyle = focused ? '#fde047' : '#7dd3fc';
     } else {
       ctx.fillStyle = hovered ? '#1e293b' : '#0f172a';
-      ctx.strokeStyle = hovered ? '#f8fafc' : '#475569';
+      ctx.strokeStyle = focused ? '#fde047' : (hovered ? '#f8fafc' : '#475569');
     }
     ctx.lineWidth = 2;
     roundRect(btn.x, btn.y, btn.w, btn.h, 8);
@@ -2100,9 +2127,7 @@
     drawFooterHint();
 
     // Intermission / Summary panels
-    if (s.phase === 'running') {
-      uiButtons = [];
-    } else if (s.phase === 'intermission') {
+    if (s.phase === 'intermission') {
       drawIntermissionCard(s);
     } else if (s.phase === 'summary') {
       drawSummaryCard(s);
@@ -2138,7 +2163,7 @@
         y >= CONTROLS.resetBtn.y && y <= CONTROLS.resetBtn.y + CONTROLS.resetBtn.h) return 'resetBtn';
 
     // Modal / intermission buttons
-    for (const btn of uiButtons) {
+    for (const btn of getActiveUiButtons(state)) {
       if (btn.enabled && x >= btn.x && x <= btn.x + btn.w && y >= btn.y && y <= btn.y + btn.h) {
         return `ui:${btn.id}`;
       }
@@ -2179,47 +2204,76 @@
     if (!hit) return;
 
     AudioEngine.ensure();
-
-    if (hit === 'speedBtn') {
-      state.speed = state.speed === 1 ? 2 : 1;
-      AudioEngine.playValve(true);
-    } else if (hit === 'muteBtn') {
-      AudioEngine.muted = !AudioEngine.muted;
-    } else if (hit === 'resetBtn') {
-      resetScenario();
-    } else if (hit.startsWith('ui:')) {
-      const id = hit.slice(3);
-      const btn = uiButtons.find((b) => b.id === id);
-      if (btn && btn.enabled) btn.action();
-    } else if (hit === 'relief' || hit === 'clinic' || hit === 'annex') {
-      toggleValve(hit);
+    keyboardActive = false;
+    if (hit !== 'resetBtn' && !hit.startsWith('ui:')) {
+      focusId = hit;
     }
+    activateControlById(hit);
   });
 
   window.addEventListener('keydown', (e) => {
-    const k = e.key.toLowerCase();
-    if (k === 'r') {
+    const raw = e.key;
+    const k = raw.toLowerCase();
+
+    if (raw === 'ArrowLeft') {
       e.preventDefault();
+      AudioEngine.ensure();
+      keyboardActive = true;
+      moveFocus('left');
+    } else if (raw === 'ArrowRight') {
+      e.preventDefault();
+      AudioEngine.ensure();
+      keyboardActive = true;
+      moveFocus('right');
+    } else if (raw === 'ArrowUp') {
+      e.preventDefault();
+      AudioEngine.ensure();
+      keyboardActive = true;
+      moveFocus('up');
+    } else if (raw === 'ArrowDown') {
+      e.preventDefault();
+      AudioEngine.ensure();
+      keyboardActive = true;
+      moveFocus('down');
+    } else if (raw === 'Tab') {
+      e.preventDefault();
+      AudioEngine.ensure();
+      keyboardActive = true;
+      cycleFocus(e.shiftKey);
+    } else if (raw === ' ' || raw === 'Enter') {
+      e.preventDefault();
+      AudioEngine.ensure();
+      keyboardActive = true;
+      ensureValidFocus();
+      activateControlById(focusId);
+    } else if (k === 'r') {
+      e.preventDefault();
+      AudioEngine.ensure();
       resetScenario();
     } else if (k === '1') {
+      AudioEngine.ensure();
+      keyboardActive = true;
+      focusId = 'clinic';
       toggleValve('clinic');
     } else if (k === '2') {
+      AudioEngine.ensure();
+      keyboardActive = true;
+      focusId = 'annex';
       toggleValve('annex');
     } else if (k === '3') {
+      AudioEngine.ensure();
+      keyboardActive = true;
+      focusId = 'relief';
       toggleValve('relief');
     } else if (k === 'm') {
       AudioEngine.muted = !AudioEngine.muted;
-    } else if (k === ' ' || k === 'enter') {
-      if (state && state.phase === 'intermission') {
-        e.preventDefault();
-        startWindow2(state);
-      }
     }
   });
 
   // Expose deterministic test / inspection API without cluttering UI
   window.__PRESSURE_DEBT__ = {
     getState: () => state,
+    getFocus: () => ({ focusId, keyboardActive }),
     toggleValve: (k) => toggleValve(k),
     step: (dt) => update(dt),
     startWindow2: () => startWindow2(state),

@@ -1241,13 +1241,17 @@
     pushUndo();
     ui.unfoldModeMapId = null;
     ui.hoverFoldMapId = null;
+    ui.hoverCandidateIdx = -1;
     ui.turnPhase = 'ENEMY';
+    ui.turnToken += 1;
+    const myToken = ui.turnToken;
     syncUI();
 
     const activeEnemies = state.enemies.filter(e => e.alive);
     let stepIndex = 0;
 
     function runNextEnemy() {
+      if (ui.turnToken !== myToken) return;
       if (state.outcome) {
         ui.turnPhase = 'MODAL';
         syncUI();
@@ -1343,10 +1347,14 @@
           onClick: () => {
             undoStack = [];
             ui.animations = [];
+            ui.hoverTile = null;
             ui.hoverFoldMapId = null;
             ui.unfoldModeMapId = null;
+            ui.hoverCandidateIdx = -1;
             ui.turnPhase = 'PLAYER';
+            ui.turnToken += 1;
             state = createCrossingState(2, nextCarry);
+            setCursorToUnit(getSelectedUnit());
             ui.statusMessage = ENCOUNTERS[2][outriderSaved ? 'subtitleBranchB' : 'subtitleBranchA'];
             hideModal();
             syncUI();
@@ -1411,10 +1419,14 @@
         onClick: () => {
           undoStack = [];
           ui.animations = [];
+          ui.hoverTile = null;
           ui.hoverFoldMapId = null;
           ui.unfoldModeMapId = null;
+          ui.hoverCandidateIdx = -1;
           ui.turnPhase = 'PLAYER';
+          ui.turnToken += 1;
           state = createCrossingState(2, { ...state.carryover });
+          setCursorToUnit(getSelectedUnit());
           hideModal();
           syncUI();
         }
@@ -1447,7 +1459,7 @@
   const elRoster = document.getElementById('roster-strip');
   const elSelTitle = document.getElementById('sel-title');
   const elSelSub = document.getElementById('sel-sub');
-  const elHint = document.getElementById('hint-pill');
+  const elStatusText = document.getElementById('status-text');
   const btnMapAction = document.getElementById('btn-map-action');
   const btnEndTurn = document.getElementById('btn-end-turn');
   const btnUndo = document.getElementById('btn-undo');
@@ -1530,6 +1542,8 @@
         AudioFX.select();
         state.selectedUnitId = u.id;
         ui.unfoldModeMapId = null;
+        ui.hoverCandidateIdx = -1;
+        setCursorToUnit(u);
         syncUI();
       };
       elRoster.appendChild(span);
@@ -1582,9 +1596,9 @@
           } else if (spans.length === 0) {
             elSelSub.textContent = `No ${spec.length}-tile chasm within 2 tiles of ${sel.name}.`;
           } else if (ui.unfoldModeMapId === sel.mapId) {
-            elSelSub.textContent = `Click a golden chasm span (${spans.length} legal) to unfold ${spec.name}.`;
+            elSelSub.textContent = `Arrows/Click golden span (${spans.length} legal), Enter/Space to unfold ${spec.name}.`;
           } else {
-            elSelSub.textContent = `Stored: ${spec.name} (${spec.length}×1 bridge). Click Unfold to choose placement.`;
+            elSelSub.textContent = `Stored: ${spec.name} (${spec.length}×1 bridge). Press F/${sel.mapId === 'map1' ? '1' : '2'} or click Unfold.`;
           }
         }
       } else {
@@ -1603,7 +1617,7 @@
       btnMapAction.textContent = 'Map Command';
     }
 
-    elHint.textContent = ui.statusMessage || def.subtitle || (state.carryover.branch === 'A' ? def.subtitleBranchA : def.subtitleBranchB);
+    elStatusText.textContent = ui.statusMessage || def.subtitle || (state.carryover.branch === 'A' ? def.subtitleBranchA : def.subtitleBranchB);
     btnEndTurn.disabled = ui.turnPhase !== 'PLAYER' || Boolean(state.outcome);
     btnUndo.disabled = undoStack.length === 0 || ui.turnPhase === 'ENEMY';
     btnAudio.textContent = AudioFX.isEnabled() ? 'Sound: On' : 'Sound: Off';
@@ -1690,6 +1704,8 @@
     const hit = getCanvasTileFromEvent(ev);
     if (!hit) return;
 
+    ui.cursor = { x: hit.x, y: hit.y };
+
     // 1. If Unfold Placement Mode is active, check candidate span click
     if (ui.unfoldModeMapId) {
       const lib = state.units.find(u => u.mapId === ui.unfoldModeMapId);
@@ -1703,12 +1719,14 @@
       const occ = getOccupantAt(hit.x, hit.y);
       if (occ && occ.type === 'player') {
         ui.unfoldModeMapId = null;
+        ui.hoverCandidateIdx = -1;
         state.selectedUnitId = occ.entity.id;
         AudioFX.select();
         syncUI();
         return;
       }
       ui.unfoldModeMapId = null;
+      ui.hoverCandidateIdx = -1;
       syncUI();
       return;
     }
@@ -1729,11 +1747,209 @@
     if (occ && occ.type === 'player') {
       state.selectedUnitId = occ.entity.id;
       ui.unfoldModeMapId = null;
+      ui.hoverCandidateIdx = -1;
       AudioFX.select();
       syncUI();
       return;
     }
   });
+
+  function updateCursorUnfoldCandidate() {
+    if (!state || !ui.unfoldModeMapId || !ui.cursor) {
+      ui.hoverCandidateIdx = -1;
+      return;
+    }
+    const lib = state.units.find(u => u.mapId === ui.unfoldModeMapId);
+    const spans = getLegalUnfoldSpans(lib);
+    const px = ui.originX + (ui.cursor.x + 0.5) * ui.cellSize;
+    const py = ui.originY + (ui.cursor.y + 0.5) * ui.cellSize;
+    ui.hoverCandidateIdx = findBestCandidateIndex(spans, ui.cursor, px, py);
+  }
+
+  function triggerLibraryMapAction(lib, fromKeyboard = false) {
+    if (!state || ui.turnPhase !== 'PLAYER' || state.outcome) return false;
+    if (!lib || !lib.alive || lib.extracted || lib.kind !== 'library') return false;
+
+    state.selectedUnitId = lib.id;
+    const spec = MAPS_CATALOG[lib.mapId];
+
+    if (!lib.hasMap) {
+      ui.unfoldModeMapId = null;
+      ui.hoverCandidateIdx = -1;
+      ui.statusMessage = `${lib.name} has no stored map.`;
+      if (fromKeyboard) setCursorToUnit(lib);
+      syncUI();
+      return false;
+    }
+
+    if (isMapDeployed(lib.mapId)) {
+      if (canFoldMap(lib)) {
+        executeFold(lib);
+        return true;
+      }
+      const bridge = state.bridges.find(b => b.mapId === lib.mapId);
+      if (state.mapActionUsed) {
+        ui.statusMessage = 'Map Command already spent this turn.';
+      } else if (bridge && !isBridgeInRange(lib, bridge)) {
+        ui.statusMessage = `Move ${lib.name} within 2 tiles of ${spec.shortName} to fold it.`;
+      }
+      if (fromKeyboard) setCursorToUnit(lib);
+      syncUI();
+      return false;
+    }
+
+    if (canUnfoldMap(lib)) {
+      if (ui.unfoldModeMapId === lib.mapId) {
+        ui.unfoldModeMapId = null;
+        ui.hoverCandidateIdx = -1;
+        if (fromKeyboard) setCursorToUnit(lib);
+      } else {
+        const spans = getLegalUnfoldSpans(lib);
+        if (spans.length > 0) {
+          ui.unfoldModeMapId = lib.mapId;
+          if (fromKeyboard) {
+            ui.cursor = { x: spans[0].tiles[0].x, y: spans[0].tiles[0].y };
+            updateCursorUnfoldCandidate();
+          }
+          AudioFX.select();
+        } else {
+          ui.statusMessage = `No ${spec.length}-tile chasm within 2 tiles of ${lib.name}.`;
+          if (fromKeyboard) setCursorToUnit(lib);
+        }
+      }
+      syncUI();
+      return true;
+    }
+
+    ui.statusMessage = 'Map Command already spent this turn.';
+    if (fromKeyboard) setCursorToUnit(lib);
+    syncUI();
+    return false;
+  }
+
+  function cycleSelectedUnit(dir = 1) {
+    if (!state || ui.turnPhase !== 'PLAYER' || state.outcome) return;
+    const alive = state.units.filter(u => u.alive && !u.extracted);
+    if (alive.length === 0) return;
+    const curIdx = alive.findIndex(u => u.id === state.selectedUnitId);
+    const nextIdx = curIdx < 0 ? 0 : (curIdx + dir + alive.length) % alive.length;
+    const nextUnit = alive[nextIdx];
+    state.selectedUnitId = nextUnit.id;
+    ui.unfoldModeMapId = null;
+    ui.hoverCandidateIdx = -1;
+    setCursorToUnit(nextUnit);
+    AudioFX.select();
+    syncUI();
+  }
+
+  function moveKeyboardCursor(dx, dy) {
+    if (!state || ui.turnPhase !== 'PLAYER' || state.outcome) return;
+    const def = getDef();
+    clampCursor();
+    ui.cursor = {
+      x: Math.max(0, Math.min(def.cols - 1, ui.cursor.x + dx)),
+      y: Math.max(0, Math.min(def.rows - 1, ui.cursor.y + dy))
+    };
+    ui.hoverTile = null;
+    if (ui.unfoldModeMapId) {
+      updateCursorUnfoldCandidate();
+    }
+  }
+
+  function actAtCursor() {
+    if (elOverlay.classList.contains('open')) {
+      const primaryBtn = elModalActions.querySelector('button.primary') || elModalActions.querySelector('button');
+      if (primaryBtn) primaryBtn.click();
+      return;
+    }
+    if (!state || ui.turnPhase !== 'PLAYER' || state.outcome) return;
+    clampCursor();
+    const tile = ui.cursor;
+
+    // 1. If Unfold Placement Mode is active, confirm candidate span or select unit or cancel
+    if (ui.unfoldModeMapId) {
+      const lib = state.units.find(u => u.mapId === ui.unfoldModeMapId);
+      const spans = getLegalUnfoldSpans(lib);
+      const px = ui.originX + (tile.x + 0.5) * ui.cellSize;
+      const py = ui.originY + (tile.y + 0.5) * ui.cellSize;
+      const idx = findBestCandidateIndex(spans, tile, px, py);
+      if (idx >= 0) {
+        executeUnfold(lib, spans[idx]);
+        return;
+      }
+      const occ = getOccupantAt(tile.x, tile.y);
+      if (occ && occ.type === 'player') {
+        ui.unfoldModeMapId = null;
+        ui.hoverCandidateIdx = -1;
+        state.selectedUnitId = occ.entity.id;
+        AudioFX.select();
+        syncUI();
+        return;
+      }
+      ui.unfoldModeMapId = null;
+      ui.hoverCandidateIdx = -1;
+      syncUI();
+      return;
+    }
+
+    // 2. Move selected unit if cursor is on a highlighted legal destination
+    const sel = getSelectedUnit();
+    if (sel) {
+      const moves = computeLegalMoves(sel);
+      const path = moves.get(`${tile.x},${tile.y}`);
+      if (path) {
+        moveUnitTo(sel, path);
+        return;
+      }
+    }
+
+    // 3. Select friendly unit at cursor (or trigger Library map action if already selected)
+    const occ = getOccupantAt(tile.x, tile.y);
+    if (occ && occ.type === 'player') {
+      if (state.selectedUnitId !== occ.entity.id) {
+        state.selectedUnitId = occ.entity.id;
+        ui.unfoldModeMapId = null;
+        ui.hoverCandidateIdx = -1;
+        AudioFX.select();
+        syncUI();
+      } else if (occ.entity.kind === 'library') {
+        triggerLibraryMapAction(occ.entity, true);
+      } else {
+        AudioFX.select();
+      }
+      return;
+    }
+
+    // 4. Deployed map bridge socket at cursor: fold if owning library can fold
+    const bridge = getBridgeAt(tile.x, tile.y);
+    if (bridge) {
+      const owner = state.units.find(u => u.mapId === bridge.mapId && u.alive && !u.extracted);
+      if (owner) {
+        if (canFoldMap(owner)) {
+          state.selectedUnitId = owner.id;
+          executeFold(owner);
+        } else {
+          state.selectedUnitId = owner.id;
+          triggerLibraryMapAction(owner, false);
+        }
+        return;
+      }
+    }
+
+    // 5. Empty chasm tile covered by a legal unfold span for selected library
+    if (sel && sel.kind === 'library' && canUnfoldMap(sel) && getBaseTile(tile.x, tile.y) === '~') {
+      const spans = getLegalUnfoldSpans(sel);
+      const px = ui.originX + (tile.x + 0.5) * ui.cellSize;
+      const py = ui.originY + (tile.y + 0.5) * ui.cellSize;
+      const idx = findBestCandidateIndex(spans, tile, px, py);
+      if (idx >= 0) {
+        ui.unfoldModeMapId = sel.mapId;
+        ui.hoverCandidateIdx = idx;
+        AudioFX.select();
+        syncUI();
+      }
+    }
+  }
 
   // Map Action button: hover shows live Fold preview & enemy reroute!
   btnMapAction.addEventListener('mouseenter', () => {
@@ -1748,55 +1964,96 @@
     ui.hoverFoldMapId = null;
   });
 
-  btnMapAction.addEventListener('click', () => {
+  btnMapAction.addEventListener('click', (ev) => {
+    if (ev.currentTarget && ev.currentTarget.blur) ev.currentTarget.blur();
     AudioFX.unlock();
-    if (!state || ui.turnPhase !== 'PLAYER' || state.outcome) return;
     const sel = getSelectedUnit();
-    if (!sel || sel.kind !== 'library') return;
-
-    if (isMapDeployed(sel.mapId)) {
-      if (canFoldMap(sel)) executeFold(sel);
-    } else if (canUnfoldMap(sel)) {
-      if (ui.unfoldModeMapId === sel.mapId) {
-        ui.unfoldModeMapId = null;
-      } else {
-        const spans = getLegalUnfoldSpans(sel);
-        if (spans.length === 1) {
-          // Wait: if only 1 legal span exists, entering mode lets them see it and click, OR should we preview?
-          // Let's enter placement mode so they visually see the exact bridge + enemy intent change BEFORE committing!
-          ui.unfoldModeMapId = sel.mapId;
-          AudioFX.select();
-        } else if (spans.length > 1) {
-          ui.unfoldModeMapId = sel.mapId;
-          AudioFX.select();
-        }
-      }
-      syncUI();
-    }
+    triggerLibraryMapAction(sel, false);
   });
 
-  btnEndTurn.addEventListener('click', () => {
+  btnEndTurn.addEventListener('click', (ev) => {
+    if (ev.currentTarget && ev.currentTarget.blur) ev.currentTarget.blur();
     AudioFX.unlock();
     endPlayerTurn();
   });
 
-  btnUndo.addEventListener('click', () => {
+  btnUndo.addEventListener('click', (ev) => {
+    if (ev.currentTarget && ev.currentTarget.blur) ev.currentTarget.blur();
     AudioFX.unlock();
     popUndo();
   });
 
-  btnReset.addEventListener('click', () => {
+  btnReset.addEventListener('click', (ev) => {
+    if (ev.currentTarget && ev.currentTarget.blur) ev.currentTarget.blur();
     AudioFX.unlock();
     startNewRun();
   });
 
-  btnAudio.addEventListener('click', () => {
+  btnAudio.addEventListener('click', (ev) => {
+    if (ev.currentTarget && ev.currentTarget.blur) ev.currentTarget.blur();
     AudioFX.toggle();
     if (AudioFX.isEnabled()) AudioFX.select();
     syncUI();
   });
 
   window.addEventListener('keydown', (ev) => {
+    if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      moveKeyboardCursor(0, -1);
+      return;
+    }
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      moveKeyboardCursor(0, 1);
+      return;
+    }
+    if (ev.key === 'ArrowLeft') {
+      ev.preventDefault();
+      moveKeyboardCursor(-1, 0);
+      return;
+    }
+    if (ev.key === 'ArrowRight') {
+      ev.preventDefault();
+      moveKeyboardCursor(1, 0);
+      return;
+    }
+    if (ev.key === 'Tab') {
+      ev.preventDefault();
+      AudioFX.unlock();
+      cycleSelectedUnit(ev.shiftKey ? -1 : 1);
+      return;
+    }
+    if (ev.key === '1') {
+      ev.preventDefault();
+      AudioFX.unlock();
+      const atlas = state && state.units.find(u => u.id === 'atlas');
+      triggerLibraryMapAction(atlas, true);
+      return;
+    }
+    if (ev.key === '2') {
+      ev.preventDefault();
+      AudioFX.unlock();
+      const folio = state && state.units.find(u => u.id === 'folio');
+      triggerLibraryMapAction(folio, true);
+      return;
+    }
+    if (ev.key === 'f' || ev.key === 'F') {
+      ev.preventDefault();
+      AudioFX.unlock();
+      const sel = getSelectedUnit();
+      if (sel && sel.kind === 'library') {
+        triggerLibraryMapAction(sel, true);
+      }
+      return;
+    }
+    if (ev.key === 'e' || ev.key === 'E' || ev.key === 't' || ev.key === 'T' || ev.key === 'End') {
+      ev.preventDefault();
+      if (ui.turnPhase === 'PLAYER' && state && !state.outcome) {
+        AudioFX.unlock();
+        endPlayerTurn();
+      }
+      return;
+    }
     if (ev.key === 'r' || ev.key === 'R') {
       ev.preventDefault();
       AudioFX.unlock();
@@ -1817,24 +2074,15 @@
     if (ev.key === 'Escape') {
       if (ui.unfoldModeMapId) {
         ui.unfoldModeMapId = null;
+        ui.hoverCandidateIdx = -1;
         syncUI();
       }
       return;
     }
     if (ev.key === ' ' || ev.key === 'Enter') {
-      if (elOverlay.classList.contains('open')) {
-        const primaryBtn = elModalActions.querySelector('button.primary') || elModalActions.querySelector('button');
-        if (primaryBtn) {
-          ev.preventDefault();
-          primaryBtn.click();
-        }
-        return;
-      }
-      if (ui.turnPhase === 'PLAYER' && !state.outcome) {
-        ev.preventDefault();
-        AudioFX.unlock();
-        endPlayerTurn();
-      }
+      ev.preventDefault();
+      AudioFX.unlock();
+      actAtCursor();
     }
   });
 
