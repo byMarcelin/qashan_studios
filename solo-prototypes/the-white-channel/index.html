@@ -701,13 +701,28 @@
       }
 
       // --- Input Handling ---
-      window.addEventListener('keydown', (e) => {
-        audio.ensure();
-        const code = e.code;
+      const PREVENT_DEFAULT_CODES = new Set([
+        'ArrowUp',
+        'ArrowDown',
+        'ArrowLeft',
+        'ArrowRight',
+        'Space',
+      ]);
 
-        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) {
+      function normalizeKeyCode(e) {
+        if (e.code) return e.code;
+        if (e.key === ' ') return 'Space';
+        return e.key || '';
+      }
+
+      window.addEventListener('keydown', (e) => {
+        const code = normalizeKeyCode(e);
+
+        if (PREVENT_DEFAULT_CODES.has(code) || e.key === ' ') {
           e.preventDefault();
         }
+
+        audio.ensure();
 
         if (code === 'KeyR' && !e.repeat) {
           resetGame();
@@ -721,14 +736,19 @@
           triggerListen();
         }
 
-        keysDown.add(code);
+        if (code) keysDown.add(code);
       });
 
       window.addEventListener('keyup', (e) => {
-        keysDown.delete(e.code);
+        const code = normalizeKeyCode(e);
+        if (code) keysDown.delete(code);
       });
 
       window.addEventListener('blur', () => {
+        keysDown.clear();
+      });
+
+      document.addEventListener('visibilitychange', () => {
         keysDown.clear();
       });
 

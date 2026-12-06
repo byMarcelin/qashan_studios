@@ -503,10 +503,36 @@
   const justPressed = Object.create(null);
   let lastResetTap = -10;
 
+  const KEY_FALLBACK = {
+    ArrowUp: 'ArrowUp',
+    ArrowDown: 'ArrowDown',
+    ArrowLeft: 'ArrowLeft',
+    ArrowRight: 'ArrowRight',
+    ' ': 'Space',
+    Spacebar: 'Space',
+    w: 'KeyW', W: 'KeyW',
+    a: 'KeyA', A: 'KeyA',
+    s: 'KeyS', S: 'KeyS',
+    d: 'KeyD', D: 'KeyD',
+    e: 'KeyE', E: 'KeyE',
+    r: 'KeyR', R: 'KeyR',
+    m: 'KeyM', M: 'KeyM',
+  };
+
+  function resolveKeyCode(e) {
+    return e.code || KEY_FALLBACK[e.key] || e.key;
+  }
+
+  function clearAllInputs() {
+    for (const k in keys) keys[k] = false;
+    for (const k in justPressed) delete justPressed[k];
+  }
+
   window.addEventListener('keydown', (e) => {
     audio.unlock();
-    const code = e.code;
-    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) {
+    const code = resolveKeyCode(e);
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code) ||
+        [' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
       e.preventDefault();
     }
     if (!keys[code]) {
@@ -543,11 +569,12 @@
   });
 
   window.addEventListener('keyup', (e) => {
-    keys[e.code] = false;
+    keys[resolveKeyCode(e)] = false;
   });
 
-  window.addEventListener('blur', () => {
-    for (const k in keys) keys[k] = false;
+  window.addEventListener('blur', clearAllInputs);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearAllInputs();
   });
 
   canvas.addEventListener('pointerdown', (e) => {
@@ -1420,7 +1447,7 @@
           p.onLadder = { id: h.id, cx: hx, dir: 1 };
           return true;
         }
-        if (p.inCrawlway && Math.abs(bot - Y_CRAWL_BOT) < 22 && pressedUp()) {
+        if (p.inCrawlway && Math.abs(bot - Y_CRAWL_BOT) < 22 && (pressedUp() || inputUp())) {
           audio.playCrawlway();
           p.vx = 0; p.vy = 0; p.jumpBuf = 0; p.coyote = 0;
           p.y = Y_CRAWL_BOT - PLAYER_H_CROUCH;
@@ -2356,9 +2383,9 @@
       const hx = h.x + h.w / 2;
       if (Math.abs(cx - hx) < 26) {
         if (Math.abs(bot - Y_HUB) < 14) {
-          drawWorldPromptPill(hx, Y_HUB - 46, '[S] Crawlway', COL.brassLight);
+          drawWorldPromptPill(hx, Y_HUB - 46, '[S / ↓] Crawlway', COL.brassLight);
         } else if (p.inCrawlway && Math.abs(bot - Y_CRAWL_BOT) < 14) {
-          drawWorldPromptPill(hx, Y_CRAWL_TOP - 16, '[W] Climb Up', COL.brassLight);
+          drawWorldPromptPill(hx, Y_CRAWL_TOP - 16, '[W / ↑] Climb Up', COL.brassLight);
         }
       }
     }
@@ -2366,7 +2393,7 @@
     // Destination crawlway drop prompt
     if (cx >= DEST_CHUTE_HATCH.x - 10 && cx <= DEST_CHUTE_HATCH.x + DEST_CHUTE_HATCH.w + 10 &&
         Math.abs(bot - Y_DEST) < 14) {
-      drawWorldPromptPill(505, Y_DEST - 48, '[S] Drop to Crawlway', COL.brassLight);
+      drawWorldPromptPill(505, Y_DEST - 48, '[S / ↓] Drop to Crawlway', COL.brassLight);
     }
 
     // Contextual ability & return route hints
@@ -2426,7 +2453,7 @@
     // Controls summary
     ctx.fillStyle = COL.textMuted;
     ctx.font = '500 12px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText('WASD / Arrows Move · E Borrow / Return · Space Activate Suit · R Checkpoint', 166, 21);
+    ctx.fillText('WASD / Arrows Move, Jump & Climb · E Borrow / Return · Space Suit · R Reset', 166, 21);
 
     // Suit Organ Slot Pill
     const slotX = 698;

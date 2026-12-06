@@ -210,7 +210,8 @@
     <div class="section-label">Harbor Manifest</div>
     <div class="order-list" id="order-list"></div>
     <div class="hint-box" id="hint-box">
-      Drag from <b>Depot</b> across ice to <b>East Pier</b>. Weight permanently subtracts from ice capacity; <b>0</b> shears behind the sled.
+      Trace with <b>Mouse</b> or <b>Arrows</b> from <b>Depot</b> to <b>East Pier</b>. Weight subtracts from ice; <b>0</b> shears behind sled.
+      <div style="margin-top:4px;color:#89b8d1;font-size:10px;">Arrows: Trace · Backspace: Undo · Enter/Space: Dispatch · 1-3/Tab: Cargo · R: Reset</div>
     </div>
   </div>
 
@@ -221,8 +222,8 @@
 
   <div id="hud-bottom">
     <div id="route-summary">Trace a route from Depot across ice to East Pier.</div>
-    <button class="act" id="btn-clear" title="Clear route (C / Right-Click)">Clear</button>
-    <button class="act" id="btn-dispatch" disabled title="Dispatch sled (Space)">Dispatch</button>
+    <button class="act" id="btn-clear" title="Clear route (C / Esc / Right-Click)">Clear</button>
+    <button class="act" id="btn-dispatch" disabled title="Dispatch sled (Enter / Space)">Dispatch</button>
     <button class="act" id="btn-reset" title="Restart harbor (R)">Reset [R]</button>
   </div>
 </div>
@@ -552,9 +553,174 @@
     }
   }
 
-  // Expose pure engine for deterministic Node/browser verification
+  // =========================================================================
+  // KEYBOARD HARBOR CONTROLLER (Arrow route tracing + cargo/dispatch controls)
+  // =========================================================================
+  class HarborKeyboardController {
+    constructor(sim) {
+      this.sim = sim;
+      this.cursor = { c: 1, r: 2 };
+      this.active = false;
+      this.lastBlocked = null;
+    }
+
+    reset(keepActive = false) {
+      this.cursor = { c: 1, r: 2 };
+      this.lastBlocked = null;
+      if (!keepActive) this.active = false;
+    }
+
+    syncToPathTail() {
+      const path = this.sim.plannedPath;
+      if (path && path.length > 0) {
+        const tail = path[path.length - 1];
+        this.cursor = { c: tail.c, r: tail.r };
+      } else {
+        this.cursor = { c: 1, r: 2 };
+      }
+      return this.cursor;
+    }
+
+    stepDirection(dc, dr) {
+      this.active = true;
+      this.syncToPathTail();
+      const nc = this.cursor.c + dc;
+      const nr = this.cursor.r + dr;
+      if (nc < 0 || nc >= this.sim.COLS || nr < 0 || nr >= this.sim.ROWS) {
+        this.lastBlocked = { c: nc, r: nr, reason: 'Out of harbor' };
+        return { changed: false, action: 'oob', c: nc, r: nr, reason: 'Out of harbor' };
+      }
+      const res = this.sim.extendPathTo(nc, nr);
+      if (res.changed) {
+        this.syncToPathTail();
+        this.lastBlocked = null;
+        return { changed: true, action: res.action, c: this.cursor.c, r: this.cursor.r, pathLen: this.sim.plannedPath.length };
+      }
+      this.lastBlocked = { c: nc, r: nr, reason: res.reason };
+      return { changed: false, action: 'blocked', c: nc, r: nr, reason: res.reason };
+    }
+
+    undoStep() {
+      this.active = true;
+      if (this.sim.plannedPath.length > 1) {
+        this.sim.plannedPath.pop();
+        this.syncToPathTail();
+        this.lastBlocked = null;
+        return { changed: true, action: 'undo', pathLen: this.sim.plannedPath.length };
+      }
+      this.syncToPathTail();
+      return { changed: false, action: 'at_depot' };
+    }
+
+    cycleCargo() {
+      this.active = true;
+      const ready = this.sim.orders.filter(o => o.status === 'ready');
+      if (ready.length === 0) return false;
+      if (ready.length === 1) {
+        this.sim.selectSingleOrder(ready[0].id);
+        this.sim.clearPath();
+        this.syncToPathTail();
+        this.lastBlocked = null;
+        return true;
+      }
+      const modes = ready.map(o => [o.id]);
+      modes.push(ready.map(o => o.id));
+      const curKey = [...this.sim.selectedIds].filter(id => ready.some(o => o.id === id)).sort().join(',');
+      const curIdx = modes.findIndex(m => [...m].sort().join(',') === curKey);
+      const nextIdx = (curIdx + 1) % modes.length;
+      this.sim.selectedIds = [...modes[nextIdx]];
+      this.sim.clearPath();
+      this.syncToPathTail();
+      this.lastBlocked = null;
+      return true;
+    }
+
+    toggleCombineNext() {
+      this.active = true;
+      const ready = this.sim.orders.filter(o => o.status === 'ready');
+      if (ready.length < 2) return false;
+      const currentReady = this.sim.selectedIds.filter(id => ready.some(o => o.id === id));
+      if (currentReady.length < ready.length) {
+        const nextToAdd = ready.find(o => !currentReady.includes(o.id));
+        if (nextToAdd) this.sim.toggleCombineOrder(nextToAdd.id);
+      } else {
+        this.sim.selectSingleOrder(ready[0].id);
+      }
+      this.sim.clearPath();
+      this.syncToPathTail();
+      this.lastBlocked = null;
+      return true;
+    }
+
+    handleKey(key, shiftKey = false) {
+      const k = String(key || '').toLowerCase();
+      if (k === 'r') {
+        this.sim.reset();
+        this.reset(this.active);
+        return { handled: true, preventDefault: true, event: 'reset' };
+      }
+      if (k === 'arrowup') {
+        return { handled: true, preventDefault: true, event: 'move', ...this.stepDirection(0, -1) };
+      }
+      if (k === 'arrowdown') {
+        return { handled: true, preventDefault: true, event: 'move', ...this.stepDirection(0, 1) };
+      }
+      if (k === 'arrowleft') {
+        return { handled: true, preventDefault: true, event: 'move', ...this.stepDirection(-1, 0) };
+      }
+      if (k === 'arrowright') {
+        return { handled: true, preventDefault: true, event: 'move', ...this.stepDirection(1, 0) };
+      }
+      if (k === 'backspace') {
+        return { handled: true, preventDefault: true, event: 'undo', ...this.undoStep() };
+      }
+      if (k === 'c' || k === 'escape') {
+        this.active = true;
+        this.sim.clearPath();
+        this.syncToPathTail();
+        this.lastBlocked = null;
+        return { handled: true, preventDefault: true, event: 'clear' };
+      }
+      if (k === 'tab') {
+        const changed = shiftKey ? this.toggleCombineNext() : this.cycleCargo();
+        return { handled: true, preventDefault: true, event: 'cargo', changed };
+      }
+      if (k === 'q') {
+        const changed = this.toggleCombineNext();
+        return { handled: true, preventDefault: true, event: 'cargo', changed };
+      }
+      if (k === '1' || k === '2' || k === '3') {
+        this.active = true;
+        const ord = this.sim.orders.find(o => o.key === k);
+        if (ord && ord.status === 'ready') {
+          if (shiftKey) this.sim.toggleCombineOrder(ord.id);
+          else this.sim.selectSingleOrder(ord.id);
+          this.sim.clearPath();
+          this.syncToPathTail();
+          this.lastBlocked = null;
+          return { handled: true, preventDefault: false, event: 'cargo', changed: true };
+        }
+        return { handled: true, preventDefault: false, event: 'cargo', changed: false };
+      }
+      if (k === ' ' || k === 'enter') {
+        this.active = true;
+        this.syncToPathTail();
+        if (this.sim.canAdvanceToUpcoming()) {
+          return { handled: true, preventDefault: true, event: 'advance' };
+        }
+        if (this.sim.evaluateRoute().valid) {
+          return { handled: true, preventDefault: true, event: 'dispatch' };
+        }
+        return { handled: true, preventDefault: true, event: 'dispatch_blocked' };
+      }
+      return { handled: false, preventDefault: false, event: null };
+    }
+  }
+
+  // Expose pure engine & keyboard controller for deterministic Node/browser verification
   if (typeof window !== 'undefined') {
     window.BlackIceSim = BlackIceSim;
+    window.HarborKeyboardController = HarborKeyboardController;
   }
 
   // Exit early if running in a headless JS-only test without DOM canvas
@@ -716,6 +882,7 @@
   // GAME CONTROLLER & CANVAS 2D HARBOR RENDERER
   // =========================================================================
   const sim = new BlackIceSim();
+  const kbd = new HarborKeyboardController(sim);
   const audio = new HarborAudio();
 
   const canvas = document.getElementById('harbor');
@@ -750,7 +917,8 @@
     fractures: [],        // Active falling/shearing ice slab effects
     particles: [],        // Snow spray, water splash, ice shards
     ripples: [],          // Water rings where ice broke
-    flashes: []           // Highlight rings on first fracture
+    flashes: [],          // Highlight rings on first fracture
+    blockedFlash: null    // Transient blocked-step feedback { c, r, reason, life, maxLife }
   };
 
   function syncVisualCapsFromSim() {
@@ -881,6 +1049,8 @@
 
     if (sim.canAdvanceToUpcoming()) {
       sim.advanceToNextReadyOrder();
+      kbd.syncToPathTail();
+      visual.blockedFlash = null;
       audio.playBell(true);
       updateHUD();
       return;
@@ -901,6 +1071,8 @@
 
     const res = sim.dispatch();
     if (!res.ok) return;
+    kbd.syncToPathTail();
+    visual.blockedFlash = null;
 
     // Restore visual caps to pre-dispatch values until sled clears each tile
     visual.tileDisplayCap = preCapMap;
@@ -921,9 +1093,10 @@
     updateHUD();
   }
 
-  function resetAll() {
+  function resetAll(keepKeyboardActive = false) {
     audio.ensure();
     sim.reset();
+    kbd.reset(keepKeyboardActive);
     visual.sledAnim = null;
     visual.sledPos = { c: 1, r: 2 };
     visual.sledAngle = 0;
@@ -931,6 +1104,7 @@
     visual.particles = [];
     visual.ripples = [];
     visual.flashes = [];
+    visual.blockedFlash = null;
     visual.shake = 0;
     visual.isDrawing = false;
     syncVisualCapsFromSim();
@@ -944,14 +1118,19 @@
     e.preventDefault();
     if (visual.sledAnim) return;
     sim.clearPath();
+    kbd.syncToPathTail();
+    visual.blockedFlash = null;
     updateHUD();
   });
 
   canvas.addEventListener('pointerdown', e => {
     audio.ensure();
     if (visual.sledAnim) return;
+    kbd.active = false;
+    visual.blockedFlash = null;
     if (e.button === 2) {
       sim.clearPath();
+      kbd.syncToPathTail();
       updateHUD();
       return;
     }
@@ -962,6 +1141,7 @@
     // Clicking the Depot restarts trace cleanly
     if (cell.c === 1 && cell.r === 2) {
       sim.clearPath();
+      kbd.syncToPathTail();
       visual.isDrawing = true;
       audio.playStepTick(0);
       updateHUD();
@@ -980,6 +1160,7 @@
     const existingIdx = sim.plannedPath.findIndex(p => p.c === cell.c && p.r === cell.r);
     if (existingIdx >= 0) {
       sim.plannedPath = sim.plannedPath.slice(0, existingIdx + 1);
+      kbd.syncToPathTail();
       visual.isDrawing = true;
       audio.playStepTick(existingIdx);
       updateHUD();
@@ -990,6 +1171,7 @@
     visual.isDrawing = true;
     const step = sim.extendPathTo(cell.c, cell.r);
     if (step.changed) {
+      kbd.syncToPathTail();
       audio.playStepTick(sim.plannedPath.length);
       updateHUD();
     }
@@ -1004,6 +1186,7 @@
     if (last && last.c === cell.c && last.r === cell.r) return;
     const res = sim.extendPathTo(cell.c, cell.r);
     if (res.changed) {
+      kbd.syncToPathTail();
       audio.playStepTick(sim.plannedPath.length);
       updateHUD();
     }
@@ -1013,39 +1196,73 @@
     visual.isDrawing = false;
   });
 
-  btnClear.addEventListener('click', () => {
+  btnClear.addEventListener('click', ev => {
+    ev.currentTarget.blur();
     audio.ensure();
     if (visual.sledAnim) return;
     sim.clearPath();
+    kbd.syncToPathTail();
+    visual.blockedFlash = null;
     updateHUD();
   });
-  btnDispatch.addEventListener('click', triggerDispatch);
-  btnReset.addEventListener('click', resetAll);
+  btnDispatch.addEventListener('click', ev => {
+    ev.currentTarget.blur();
+    triggerDispatch();
+  });
+  btnReset.addEventListener('click', ev => {
+    ev.currentTarget.blur();
+    resetAll(false);
+  });
 
   window.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === 'r') {
       e.preventDefault();
-      resetAll();
+      resetAll(true);
       return;
     }
-    if (visual.sledAnim) return;
-    if (k === '1' || k === '2' || k === '3') {
-      audio.ensure();
-      const ord = sim.orders.find(o => o.key === k);
-      if (ord && ord.status === 'ready') {
-        if (e.shiftKey) sim.toggleCombineOrder(ord.id);
-        else sim.selectSingleOrder(ord.id);
-        sim.clearPath();
-        audio.playStepTick(1);
-        updateHUD();
+    if (visual.sledAnim) {
+      if (k === ' ' || k === 'enter' || k === 'tab' || k.startsWith('arrow')) e.preventDefault();
+      return;
+    }
+    const res = kbd.handleKey(e.key, e.shiftKey);
+    if (!res.handled) return;
+    if (res.preventDefault) e.preventDefault();
+    audio.ensure();
+
+    if (res.event === 'move') {
+      if (res.changed) {
+        visual.blockedFlash = null;
+        audio.playStepTick(sim.plannedPath.length);
+      } else {
+        visual.blockedFlash = { c: res.c, r: res.r, reason: res.reason || 'Blocked', life: 0, maxLife: 0.65 };
+        audio.playIceCreak();
       }
-    } else if (k === 'c' || k === 'escape') {
-      sim.clearPath();
       updateHUD();
-    } else if (k === ' ' || k === 'enter') {
-      e.preventDefault();
+    } else if (res.event === 'undo') {
+      visual.blockedFlash = null;
+      if (res.changed) audio.playStepTick(sim.plannedPath.length);
+      updateHUD();
+    } else if (res.event === 'clear') {
+      visual.blockedFlash = null;
+      updateHUD();
+    } else if (res.event === 'cargo') {
+      visual.blockedFlash = null;
+      if (res.changed) audio.playStepTick(1);
+      updateHUD();
+    } else if (res.event === 'advance' || res.event === 'dispatch') {
       triggerDispatch();
+    } else if (res.event === 'dispatch_blocked') {
+      visual.blockedFlash = {
+        c: kbd.cursor.c,
+        r: kbd.cursor.r,
+        reason: sim.evaluateRoute().reason || 'Trace route to East Pier',
+        life: 0,
+        maxLife: 0.75
+      };
+      audio.playIceCreak();
+      updateHUD();
     }
   });
 
@@ -1094,6 +1311,8 @@
           if (ev.shiftKey) sim.toggleCombineOrder(o.id);
           else sim.selectSingleOrder(o.id);
           sim.clearPath();
+          kbd.syncToPathTail();
+          visual.blockedFlash = null;
           audio.playStepTick(1);
           updateHUD();
         });
@@ -1104,13 +1323,16 @@
           const addBtn = document.createElement('button');
           addBtn.className = 'add-btn';
           addBtn.textContent = '+ Combine';
-          addBtn.title = 'Load together onto this sled (Shift+Click)';
+          addBtn.title = 'Load together onto this sled (Shift+Click / Tab / Q)';
           addBtn.addEventListener('click', ev => {
             ev.stopPropagation();
+            ev.currentTarget.blur();
             audio.ensure();
             if (visual.sledAnim) return;
             sim.toggleCombineOrder(o.id);
             sim.clearPath();
+            kbd.syncToPathTail();
+            visual.blockedFlash = null;
             audio.playStepTick(2);
             updateHUD();
           });
@@ -1187,12 +1409,13 @@
     }
 
     // Contextual hint
+    const controlsLine = `<div style="margin-top:4px;color:#89b8d1;font-size:10px;">Arrows: Trace · Backspace: Undo · Enter/Space: Dispatch · 1-3/Tab: Cargo · R: Reset</div>`;
     if (sim.canAdvanceToUpcoming()) {
-      hintBoxEl.innerHTML = `Orders 1 & 2 cleared! Fast ice left: <b>${sim.getFastCapacityRemaining()}/3</b>. Press <b>Space</b> to receive Order 3 at Turn 7.`;
+      hintBoxEl.innerHTML = `Orders 1 & 2 cleared! Fast ice left: <b>${sim.getFastCapacityRemaining()}/3</b>. Press <b>Enter / Space</b> to receive Order 3 at Turn 7.${controlsLine}`;
     } else if (sim.turn === 0) {
-      hintBoxEl.innerHTML = `Drag from <b>Depot</b> across ice to <b>East Pier</b>. Weight subtracts from tile capacity; <b>0</b> shears behind the sled.`;
+      hintBoxEl.innerHTML = `Trace with <b>Mouse</b> or <b>Arrows</b> from <b>Depot</b> to <b>East Pier</b>. Weight subtracts from tile capacity; <b>0</b> shears behind sled.${controlsLine}`;
     } else {
-      hintBoxEl.innerHTML = `Fast Ice Left: <b>${sim.getFastCapacityRemaining()}/3</b>. Hover tiles to inspect capacity & wear before dispatch.`;
+      hintBoxEl.innerHTML = `Fast Ice Left: <b>${sim.getFastCapacityRemaining()}/3</b>. Inspect capacity & wear before dispatch.${controlsLine}`;
     }
   }
   updateHUD();
@@ -1253,11 +1476,19 @@
         visual.sledAnim = null;
         visual.sledPos = { c: 1, r: 2 };
         visual.sledAngle = 0;
+        kbd.syncToPathTail();
         updateHUD();
       }
     } else {
       visual.sledPos = { c: 1, r: 2 };
       visual.sledAngle = 0;
+    }
+
+    if (visual.blockedFlash) {
+      visual.blockedFlash.life += dt;
+      if (visual.blockedFlash.life >= visual.blockedFlash.maxLife) {
+        visual.blockedFlash = null;
+      }
     }
 
     // Update fractures
@@ -1422,6 +1653,14 @@
     // Draw hover cursor highlight
     if (visual.hoverCell && !visual.sledAnim) {
       drawHoverOverlay(visual.hoverCell, s);
+    }
+
+    // Draw keyboard route cursor & transient blocked-step feedback
+    if (kbd.active && !visual.sledAnim) {
+      drawKeyboardCursor(kbd.cursor, s, evalPreview, time);
+    }
+    if (visual.blockedFlash && !visual.sledAnim) {
+      drawBlockedFlash(visual.blockedFlash, s);
     }
 
     // Draw Sled (either idle at Depot with loaded crates, or sliding along route)
@@ -1742,6 +1981,81 @@
     ctx.strokeStyle = check.ok ? 'rgba(255, 255, 255, 0.7)' : 'rgba(255, 90, 99, 0.4)';
     ctx.lineWidth = 2;
     ctx.strokeRect(x + 4, y + 4, s - 8, s - 8);
+    ctx.restore();
+  }
+
+  function drawKeyboardCursor(cell, s, evalPreview, time) {
+    if (!cell) return;
+    const x = visual.gridX + cell.c * s;
+    const y = visual.gridY + cell.r * s;
+    const pulse = Math.sin(time * 5.5) * 1.6;
+    const pad = 4 + pulse * 0.5;
+    const len = Math.max(10, s * 0.22);
+    const complete = Boolean(evalPreview && evalPreview.complete);
+    const color = complete
+      ? (evalPreview.breaksCount > 0 ? '#ffb347' : '#5ee6a8')
+      : '#9be7ff';
+
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'square';
+
+    // Subtle fill highlight
+    ctx.fillStyle = complete ? 'rgba(94, 230, 168, 0.12)' : 'rgba(155, 231, 255, 0.10)';
+    ctx.fillRect(x + pad, y + pad, s - pad * 2, s - pad * 2);
+
+    // 4 crisp corner brackets
+    const x0 = x + pad, y0 = y + pad, x1 = x + s - pad, y1 = y + s - pad;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0 + len); ctx.lineTo(x0, y0); ctx.lineTo(x0 + len, y0);
+    ctx.moveTo(x1 - len, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + len);
+    ctx.moveTo(x0, y1 - len); ctx.lineTo(x0, y1); ctx.lineTo(x0 + len, y1);
+    ctx.moveTo(x1 - len, y1); ctx.lineTo(x1, y1); ctx.lineTo(x1, y1 - len);
+    ctx.stroke();
+
+    // Diegetic prompt badge when ready to dispatch at East Pier
+    if (complete && evalPreview.valid) {
+      const label = 'ENTER / SPACE';
+      ctx.font = '800 9px "Segoe UI", sans-serif';
+      const tw = ctx.measureText(label).width + 10;
+      const bx = x + s * 0.5 - tw * 0.5;
+      const by = y - 16;
+      ctx.fillStyle = 'rgba(7, 16, 25, 0.92)';
+      ctx.fillRect(bx, by, tw, 14);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(bx, by, tw, 14);
+      ctx.fillStyle = color;
+      ctx.textAlign = 'center';
+      ctx.fillText(label, x + s * 0.5, by + 10);
+    }
+    ctx.restore();
+  }
+
+  function drawBlockedFlash(flash, s) {
+    if (flash.c < 0 || flash.c >= sim.COLS || flash.r < 0 || flash.r >= sim.ROWS) return;
+    const x = visual.gridX + flash.c * s;
+    const y = visual.gridY + flash.r * s;
+    const alpha = Math.max(0, 1 - flash.life / flash.maxLife);
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 90, 99, ${alpha * 0.95})`;
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(x + 5, y + 5, s - 10, s - 10);
+    ctx.setLineDash([]);
+
+    if (flash.reason) {
+      ctx.font = '700 10px "Segoe UI", sans-serif';
+      const tw = ctx.measureText(flash.reason).width + 12;
+      const bx = x + s * 0.5 - tw * 0.5;
+      const by = y + s * 0.5 - 9;
+      ctx.fillStyle = `rgba(24, 10, 14, ${alpha * 0.9})`;
+      ctx.fillRect(bx, by, tw, 18);
+      ctx.fillStyle = `rgba(255, 160, 165, ${alpha})`;
+      ctx.textAlign = 'center';
+      ctx.fillText(flash.reason, x + s * 0.5, by + 13);
+    }
     ctx.restore();
   }
 

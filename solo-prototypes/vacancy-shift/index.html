@@ -172,7 +172,7 @@
       <div id="hud-shafts" class="dim">SHAFT A: 3F · SHAFT B: 3F</div>
     </div>
     <div id="controls-hint">
-      <strong>WASD</strong> Move · <strong>Shift</strong> Sprint<br>
+      <strong>WASD / Arrows</strong> Move · <strong>Shift</strong> Sprint<br>
       <strong>Click / Drag</strong> Look · <strong>E</strong> Breaker / Winch · <strong>R</strong> Restart
     </div>
   </div>
@@ -299,7 +299,6 @@ export const WORLD_DEF = {
 
     // Mid West Bypass guardrails around West Stairs opening
     { x1: -8.25, x2: -8.1, z1: -4.5, z2: 2.1, y1: 0.0, y2: 5.1, kind: 'rail' },
-    { x1: -11.5, x2: -8.2, z1: 1.9, z2: 2.1, y1: 4.0, y2: 5.1, kind: 'rail_gap_west' },
     { x1: -8.2, x2: -6.0, z1: 1.9, z2: 2.1, y1: 4.0, y2: 5.1, kind: 'rail' },
 
     // Upper Atrium guardrails
@@ -308,7 +307,7 @@ export const WORLD_DEF = {
     { x1: 0.0, x2: 4.0, z1: 4.4, z2: 4.6, y1: 8.0, y2: 9.1, kind: 'rail' },
     { x1: -0.1, x2: 0.1, z1: -1.5, z2: 4.5, y1: 8.0, y2: 9.1, kind: 'rail' },
     { x1: 0.0, x2: 6.2, z1: -7.05, z2: -6.85, y1: 8.0, y2: 9.1, kind: 'rail' },
-    { x1: 6.1, x2: 6.25, z1: 3.0, z2: 8.0, y1: 4.0, y2: 9.1, kind: 'rail' }
+    { x1: 6.1, x2: 6.25, z1: 3.0, z2: 8.0, y1: 8.0, y2: 9.1, kind: 'rail' }
   ],
 
   // Room shells (movable vertical assemblies)
@@ -531,10 +530,10 @@ export class VacancySim {
       },
       {
         id: 'call_A_low',
-        x: -0.7, y: 0.0, z: -6.15,
+        x: -0.7, y: 0.0, z: -6.32,
         label: '[E] CALL KITCHEN TO 1F LOWER',
         available: () => rA.state === 'idle' && rA.socketIndex !== 0,
-        activate: () => this.triggerDrop('A', 0, { x: -0.7, y: 1.1, z: -6.15 })
+        activate: () => this.triggerDrop('A', 0, { x: -0.7, y: 1.1, z: -6.32 })
       },
       {
         id: 'drop_B_mid',
@@ -943,6 +942,26 @@ export class VacancySim {
       this.finishEscape();
     }
   }
+}
+
+export function normalizeKeyCode(e) {
+  if (e && e.code) return e.code;
+  const k = e && e.key ? e.key : '';
+  if (!k) return '';
+  if (k.startsWith('Arrow')) return k;
+  if (k === ' ') return 'Space';
+  if (k.length === 1) return 'Key' + k.toUpperCase();
+  return k;
+}
+
+export function getMovementInput(keys) {
+  return {
+    forward: !!(keys.KeyW || keys.ArrowUp),
+    backward: !!(keys.KeyS || keys.ArrowDown),
+    left: !!(keys.KeyA || keys.ArrowLeft),
+    right: !!(keys.KeyD || keys.ArrowRight),
+    sprint: !!(keys.ShiftLeft || keys.ShiftRight)
+  };
 }
 
 // ============================================================================
@@ -1451,7 +1470,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
   // --- Breaker / Winch Visual Meshes ---
   const breakerVisuals = new Map();
-  function createControlBox(id, parent, x, y, z, colorHex = 0xffae38) {
+  function createControlBox(id, parent, x, y, z, colorHex = 0xffae38, withStand = false) {
     const g = new THREE.Group();
     g.position.set(x, y + 1.15, z);
     const body = new THREE.Mesh(
@@ -1467,16 +1486,24 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     );
     lever.position.set(0.0, -0.04, 0.14);
     g.add(body, led, lever);
+    if (withStand) {
+      const stand = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1, 1.15, 0.1),
+        new THREE.MeshStandardMaterial({ color: 0x1e242c, metalness: 0.6, roughness: 0.5 })
+      );
+      stand.position.set(0, -0.575, 0);
+      g.add(stand);
+    }
     parent.add(g);
     breakerVisuals.set(id, { group: g, ledMat, lever, baseColor: colorHex });
   }
-  createControlBox('drop_A_mid', scene, 3.75, 4.0, 1.85, 0xffaa33);
-  createControlBox('drop_A_low', roomAGroup, -1.2, 0.0, -5.65, 0xff5533);
-  createControlBox('hoist_A_mid_inside', roomAGroup, -0.65, 0.0, -5.65, 0x4dff99);
-  createControlBox('call_A_low', scene, -0.7, 0.0, -6.05, 0x4dff99);
-  createControlBox('drop_B_mid', scene, 0.7, 8.0, 7.5, 0x55ccff);
-  createControlBox('winch_mid', scene, 4.1, 4.0, -0.9, 0x4dff99);
-  createControlBox('winch_upper', scene, 4.2, 8.0, -5.5, 0x4dff99);
+  createControlBox('drop_A_mid', scene, 3.75, 4.0, 1.85, 0xffaa33, true);
+  createControlBox('drop_A_low', roomAGroup, -1.2, 0.0, -5.65, 0xff5533, false);
+  createControlBox('hoist_A_mid_inside', roomAGroup, -0.65, 0.0, -5.65, 0x4dff99, false);
+  createControlBox('call_A_low', scene, -0.7, 0.0, -6.32, 0x4dff99, false);
+  createControlBox('drop_B_mid', scene, 0.7, 8.0, 7.5, 0x55ccff, true);
+  createControlBox('winch_mid', scene, 4.1, 4.0, -0.9, 0x4dff99, true);
+  createControlBox('winch_upper', scene, 4.2, 8.0, -5.5, 0x4dff99, true);
 
   // --- Threat Mesh (Tall Gaunt Silhouette with Sweeping Beam) ---
   const threatGroup = new THREE.Group();
@@ -1538,7 +1565,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     audio.init();
     if (document.pointerLockElement !== renderer.domElement) {
       if (renderer.domElement.requestPointerLock) {
-        try { renderer.domElement.requestPointerLock(); } catch (_) {}
+        try {
+          const lockRes = renderer.domElement.requestPointerLock();
+          if (lockRes && typeof lockRes.catch === 'function') lockRes.catch(() => {});
+        } catch (_) {}
       }
       dragging = true;
       lastMouseX = e.clientX;
@@ -1556,10 +1586,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
   });
 
+  function clearInputState() {
+    for (const k of Object.keys(keys)) keys[k] = false;
+    dragging = false;
+  }
+
   window.addEventListener('keydown', (e) => {
     audio.init();
-    const code = e.code;
-    keys[code] = true;
+    const code = normalizeKeyCode(e);
+    if (code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight' || code === 'Space') {
+      e.preventDefault();
+    }
+    if (code) keys[code] = true;
     if (code === 'KeyE' && !e.repeat) {
       sim.interact();
     }
@@ -1569,7 +1607,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
   });
   window.addEventListener('keyup', (e) => {
-    keys[e.code] = false;
+    const code = normalizeKeyCode(e);
+    if (code) keys[code] = false;
+  });
+  window.addEventListener('blur', clearInputState);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearInputState();
   });
 
   window.addEventListener('resize', () => {
@@ -1614,13 +1657,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     prevTime = now;
 
     const prevX = sim.player.x, prevZ = sim.player.z;
-    sim.step(dt, {
-      forward: keys.KeyW || keys.ArrowUp,
-      backward: keys.KeyS || keys.ArrowDown,
-      left: keys.KeyA || keys.ArrowLeft,
-      right: keys.KeyD || keys.ArrowRight,
-      sprint: keys.ShiftLeft || keys.ShiftRight
-    });
+    sim.step(dt, getMovementInput(keys));
 
     // Process simulation events (sparks, room slam, audio, outcome)
     for (const ev of sim.drainEvents()) {

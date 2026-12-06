@@ -221,7 +221,7 @@
         <div class="status-line" id="held-status">Carrying: <span>None</span></div>
       </div>
 
-      <div class="lock-banner" id="lock-banner">Click viewport for mouse look · Drag or Arrows also turn</div>
+      <div class="lock-banner" id="lock-banner">Click viewport for mouse look · Drag also turns</div>
 
       <div class="panel" style="text-align:right; max-width:255px;">
         <div class="meta" style="color:#f3d293; font-weight:600;" id="preview-summary">Shadow Preview Ready</div>
@@ -232,7 +232,7 @@
 
     <div class="bottom-row">
       <div class="panel controls">
-        <span><span class="keycap">WASD</span>Move</span>
+        <span><span class="keycap">WASD / Arrows</span>Move</span>
         <span><span class="keycap">Mouse</span>Look</span>
         <span><span class="keycap">E</span>Take / Snap Blocker</span>
         <span><span class="keycap">F</span>Fire Solar Pulse</span>
@@ -1890,7 +1890,7 @@
     }
 
     // ------------------------------------------------------------
-    // Input Handling (WASD + Mouse Look + Drag/Arrow Fallback + E/F/R)
+    // Input Handling (WASD/Arrows + Mouse Look + Drag Fallback + E/F/R)
     // ------------------------------------------------------------
     const keysDown = new Set();
     let dragging = false;
@@ -1902,6 +1902,19 @@
       const sens = 0.0023;
       state.player.yaw -= dx * sens;
       state.player.pitch = Math.max(-1.42, Math.min(1.38, state.player.pitch - dy * sens));
+    }
+
+    function getMovementInput() {
+      const fwd = (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0) -
+                  (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0);
+      const strafe = (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0) -
+                     (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0);
+      return { fwd, strafe };
+    }
+
+    function clearHeldInputs() {
+      keysDown.clear();
+      dragging = false;
     }
 
     renderer.domElement.addEventListener('click', () => {
@@ -1918,6 +1931,8 @@
       const locked = document.pointerLockElement === renderer.domElement;
       elLockBanner.classList.toggle('hidden', locked);
     });
+
+    document.addEventListener('pointerlockerror', () => {});
 
     document.addEventListener('mousemove', (e) => {
       if (document.pointerLockElement === renderer.domElement) {
@@ -1946,6 +1961,9 @@
     });
 
     window.addEventListener('keydown', (e) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+        e.preventDefault();
+      }
       if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         keysDown.add(e.code);
       }
@@ -1965,9 +1983,9 @@
       keysDown.delete(e.code);
     });
 
-    window.addEventListener('blur', () => {
-      keysDown.clear();
-      dragging = false;
+    window.addEventListener('blur', clearHeldInputs);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) clearHeldInputs();
     });
 
     window.addEventListener('resize', () => {
@@ -2012,14 +2030,7 @@
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
 
-      // Arrow keys provide smooth optional look rotation for trackpad/keyboard accessibility
-      const arrowYaw = (keysDown.has('ArrowLeft') ? 1 : 0) - (keysDown.has('ArrowRight') ? 1 : 0);
-      const arrowPitch = (keysDown.has('ArrowUp') ? 1 : 0) - (keysDown.has('ArrowDown') ? 1 : 0);
-      if (arrowYaw !== 0) state.player.yaw += arrowYaw * 1.9 * dt;
-      if (arrowPitch !== 0) state.player.pitch = Math.max(-1.42, Math.min(1.38, state.player.pitch + arrowPitch * 1.5 * dt));
-
-      const fwd = (keysDown.has('KeyW') ? 1 : 0) - (keysDown.has('KeyS') ? 1 : 0);
-      const strafe = (keysDown.has('KeyD') ? 1 : 0) - (keysDown.has('KeyA') ? 1 : 0);
+      const { fwd, strafe } = getMovementInput();
       movePlayer(dt, fwd, strafe);
       updateTargeting();
 

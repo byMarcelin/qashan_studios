@@ -878,7 +878,17 @@
 
       window.addEventListener('keydown', (e) => {
         AudioFX.unlock();
-        const k = e.key.toLowerCase();
+        const rawKey = e.key || '';
+        const k = rawKey.toLowerCase();
+        const isUp = k === 'w' || rawKey === 'ArrowUp' || e.code === 'ArrowUp';
+        const isDown = k === 's' || rawKey === 'ArrowDown' || e.code === 'ArrowDown';
+        const isLeft = k === 'a' || rawKey === 'ArrowLeft' || e.code === 'ArrowLeft';
+        const isRight = k === 'd' || rawKey === 'ArrowRight' || e.code === 'ArrowRight';
+        const isSpace = e.code === 'Space' || k === ' ';
+
+        if (rawKey.startsWith('Arrow') || (e.code && e.code.startsWith('Arrow')) || isSpace) {
+          e.preventDefault();
+        }
 
         if (k === 'r') {
           e.preventDefault();
@@ -894,22 +904,22 @@
         const s = game.getState();
         if (s.status !== 'playing') return;
 
-        if (k === 'w' || e.key === 'ArrowUp') {
+        if (isUp) {
           e.preventDefault();
           handleStepResult(game.step({ type: 'MOVE', dx: 0, dy: -1 }));
-        } else if (k === 's' || e.key === 'ArrowDown') {
+        } else if (isDown) {
           e.preventDefault();
           handleStepResult(game.step({ type: 'MOVE', dx: 0, dy: 1 }));
-        } else if (k === 'a' || e.key === 'ArrowLeft') {
+        } else if (isLeft) {
           e.preventDefault();
           handleStepResult(game.step({ type: 'MOVE', dx: -1, dy: 0 }));
-        } else if (k === 'd' || e.key === 'ArrowRight') {
+        } else if (isRight) {
           e.preventDefault();
           handleStepResult(game.step({ type: 'MOVE', dx: 1, dy: 0 }));
         } else if (k === 'e') {
           e.preventDefault();
           handleStepResult(game.step({ type: 'BAG' }));
-        } else if (e.code === 'Space' || k === ' ') {
+        } else if (isSpace) {
           e.preventDefault();
           handleStepResult(game.step({ type: 'WAIT' }));
         }
