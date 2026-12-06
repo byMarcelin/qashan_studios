@@ -1,14 +1,6 @@
 const app = document.getElementById("app");
 const progress = document.getElementById("progress");
-const batches = new Map([
-  ["arcade", "الدفعة الأولى · ألعاب الحركة"],
-  ["studio", "الدفعة الثانية · النقر والمحاكاة"],
-  ["previous", "التجربة السابقة"],
-]);
-const requestedBatch = new URLSearchParams(location.search).get("batch");
-const batch = batches.has(requestedBatch) ? requestedBatch : "arcade";
-const oldKey = "qashan.playtest.solo:" + location.pathname.replace(/index\.html$/, "");
-const storageKey = batch === "previous" ? oldKey : oldKey + "#" + batch;
+const storageKey = "qashan.playtest.next:" + location.pathname.replace(/index\.html$/, "");
 const gameMs = 180_000;
 const arabicNumber = new Intl.NumberFormat("ar", {numberingSystem: "arab", useGrouping: false});
 const number = value => arabicNumber.format(value);
@@ -126,7 +118,7 @@ async function readCatalog() {
     if (!response.ok) throw new Error("Catalog unavailable");
     const data = await response.json();
     const items = Array.isArray(data) ? data : data.games;
-    catalog = items.filter(game => (game.batch ?? "previous") === batch).filter(({id, title}) => typeof id === "string" &&
+    catalog = items.filter(({id, title}) => typeof id === "string" &&
       /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && typeof title === "string");
     catalogError = "";
   } catch {
@@ -140,15 +132,6 @@ function showLobby() {
   const ready = catalog.filter(game => game.ready === true);
   const lobby = panel("panel setup", "تجربة الألعاب",
     "جرّب كل لعبة لمدة ثلاث دقائق بترتيب عشوائي. يتوقف المؤقت أثناء التقييم. قيّم كل لعبة ثم اختر لعبتك المفضلة.");
-  const lineup = element("nav", "", "batch-picker");
-  lineup.setAttribute("aria-label", "دفعات الألعاب");
-  for (const [id, title] of batches) {
-    const link = element("a", title, "batch-link");
-    link.href = "?batch=" + id;
-    if (id === batch) link.setAttribute("aria-current", "page");
-    lineup.append(link);
-  }
-  lobby.append(lineup);
   const inventory = element("div", "", "inventory");
   for (const [label, value] of [
     ["الألعاب الجاهزة", number(ready.length) + " من " + number(catalog.length)],
@@ -160,27 +143,6 @@ function showLobby() {
     inventory.append(metric);
   }
   lobby.append(inventory);
-  if (catalog.length > 0) {
-    const list = element("ul", "", "game-list");
-    list.setAttribute("aria-label", "ألعاب الدفعة");
-    for (const game of catalog) {
-      const item = element("li");
-      const title = element("bdi", game.title);
-      if (game.ready === true) {
-        const link = element("a");
-        link.href = "./games/" + game.id + "/index.html";
-        link.target = "_blank";
-        link.rel = "noopener";
-        link.setAttribute("aria-label", "العب " + isolate(game.title) + " في تبويب جديد");
-        link.append(title);
-        item.append(link);
-      } else {
-        item.append(title, element("span", "قيد التجهيز", "muted"));
-      }
-      list.append(item);
-    }
-    lobby.append(list);
-  }
   if (catalogError) lobby.append(element("p", catalogError, "error"));
   else if (!ready.length) lobby.append(element("p", "ستظهر الألعاب هنا بعد تجهيزها وتحديث القائمة."));
   else if (ready.length < catalog.length) lobby.append(element("p", "عدد الألعاب الجاهزة في هذه التجربة " + number(ready.length) + "."));
@@ -474,7 +436,7 @@ function scoredGames() {
 
 function reportText(games) {
   const winner = games.find(game => game.id === session.winner);
-  const header = "نتائج تجربة استوديوهات قاشان · " + batches.get(batch) + " · عدد الألعاب " + number(games.length) + " · وقت اللعب " + timeText(playedMs());
+  const header = "نتائج تجربة استوديوهات قاشان · " + "عدد الألعاب " + number(games.length) + " · وقت اللعب " + timeText(playedMs());
   const listing = games.map((game, i) => {
     const scores = criteria.map(([key, title]) => title + " " + fraction(game.scores[key], 5)).join(" · ");
     return [number(i + 1) + ". " + isolate(game.title) + " — " + fraction(game.total, 25), scores,
@@ -485,7 +447,6 @@ function reportText(games) {
 
 function downloadResults(games) {
   const data = {
-    batch,
     playedMinutes: playedMs() / 60_000,
     ratingScale: [0, 5],
     winner: session.winner || null,

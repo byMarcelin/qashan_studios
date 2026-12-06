@@ -207,10 +207,6 @@ td { font-variant-numeric: tabular-nums; }
 .winner-input { inline-size: 1.15rem; block-size: 1.15rem; accent-color: var(--accent); }
 .result-note { font-size: .95rem; white-space: pre-wrap; max-width: 56rem; padding-bottom: .4rem; }
 .error { color: var(--danger); }
-.batch-picker { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
-.batch-link { color: inherit; text-decoration: none; border: 1px solid var(--line); border-radius: .45rem; padding: .46rem .7rem; }
-.batch-link[aria-current="page"] { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
-.batch-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 @media (max-width: 540px) {
   .score-row { grid-template-columns: 1fr; }
@@ -220,8 +216,3 @@ td { font-variant-numeric: tabular-nums; }
   .play-head { align-items: flex-start; }
   .play-controls { flex-direction: column; align-items: end; gap: .3rem; }
 }
-
-.game-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .45rem; padding: 0; list-style: none; }
-.game-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; border: 1px solid var(--line); border-radius: .45rem; padding: .55rem .7rem; }
-.game-list a { display: block; width: 100%; color: inherit; text-underline-offset: .18em; }
-.game-list a:hover { color: var(--accent); }
