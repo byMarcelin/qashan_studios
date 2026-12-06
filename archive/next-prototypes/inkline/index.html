@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inkline</title>
+</head>
+<body>
+<script type="module">
+import { mountGame } from '../../base/arcade-kit.js';
+
+const levels = [
+  {name:'The first impression', hint:'Hold the mouse button over a seal. Release when your stamp fits.', speed:80, seals:[28,28,28,28], goal:2},
+  {name:'Long parcels', hint:'Follow a seal with the mouse as the belt moves.', speed:105, seals:[35,35,31,35,31,35], goal:4},
+  {name:'Small post', hint:'Small seals need a quicker release.', speed:103, seals:[21,23,21,23,21,23], goal:4},
+  {name:'Mixed mail', hint:'Read the ring size before charging.', speed:121, seals:[21,36,26,34,21,36,26], goal:5},
+  {name:'Express belt', hint:'Start charging as your parcel comes into reach.', speed:151, seals:[25,31,23,33,28,23,34], goal:5},
+  {name:'Last pickup', hint:'Follow the next parcel as soon as the stamp lands.', speed:166, seals:[23,34,22,36,28,34,24,31], goal:6},
+];
+
+mountGame({
+  id:'inkline', title:'Inkline', tagline:'One stamp. A belt of parcels. Leave a perfect impression.',
+  controls:'Mouse only · hold to size the stamp · release over the dotted ring', accent:'#f9a969', levels,
+  setup({ctx,input,win,lose,hint,sfx,settings}) {
+    let state;
+    const beltY=330;
+    const p=input.pointer;
+    function start(i) {
+      const level=levels[i];
+      state={level, time:0, charge:null, score:0, feedback:null, end:0, parcels:level.seals.map((radius,j)=>({
+        x: i===0 ? 460-j*178 : 280-j*(i<4?172:145),
+        y:beltY+(i>2 ? (j%2===0?20:-19):0), radius, stamp:null, marked:false
+      }))};
+    }
+    function size() { return Math.min(48, 14+(state.charge ?? 0)*47); }
+    function update(dt) {
+      const s=state;
+      s.time+=dt;
+      if (s.end) {
+        s.end-=dt;
+        if (s.end<=0) win(s.score+' clean seals. Parcel batch accepted.');
+        return;
+      }
+      if (p.pressed && p.y>225 && p.y<425) s.charge=0;
+      if (s.charge!==null) {
+        if (p.down) s.charge+=dt;
+        if (p.released) {
+          const r=size();
+          const parcel=s.parcels.find(item=>!item.marked && Math.abs(item.x-p.x)<58 && Math.abs(item.y-p.y)<50);
+          const hit=parcel && Math.hypot(parcel.x-p.x,parcel.y-p.y)<(s.level===levels[0]?24:19)
+            && Math.abs(parcel.radius-r)<(s.level===levels[0]?10:8);
+          if (parcel) {
+            parcel.marked=true;
+            parcel.stamp={x:p.x-parcel.x,y:p.y-parcel.y,r,hit};
+          }
+          s.feedback={x:p.x,y:p.y,r,t:s.time,hit:Boolean(hit)};
+          s.charge=null;
+          if (hit) {
+            s.score++;
+            sfx('hit');
+            hint(s.score+' of '+s.level.goal+' sealed');
+            if (s.score>=s.level.goal) s.end=.45;
+          } else {
+            sfx('click');
+            hint(parcel ? 'Match the dotted circle, then release.' : 'Release the stamp over a parcel.');
+          }
+        } else if (!p.down && !p.pressed) {
+          s.charge=null;
+        }
+      }
+      for(const item of s.parcels) item.x+=s.level.speed*dt;
+      if(s.parcels.every(item=>item.x>1040) && !s.end) lose('The mail left the belt. Match the stamp size and try again.');
+    }
+    function circle(x,y,r) {
+      ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2);
+    }
+    function render() {
+      const s=state;
+      ctx.fillStyle='#211d25'; ctx.fillRect(0,0,960,540);
+      ctx.fillStyle='#382831'; ctx.fillRect(0,0,960,192);
+      ctx.fillStyle='#efc39b';
+      ctx.font='700 45px Georgia'; ctx.fillText('POST & PRINT',62,142);
+      ctx.font='600 13px system-ui'; ctx.fillText(s.level.name.toUpperCase(),65,171);
+      for(let i=0;i<s.level.goal;i++) {
+        circle(735+i*23,140,6); ctx.fillStyle=i<s.score?'#ffae70':'#694759';ctx.fill();
+      }
+      ctx.fillStyle='#141622';ctx.fillRect(0,246,960,172);
+      for(let x=-42;x<1000;x+=44) {
+        const pos=x+(s.time*s.level.speed)%44;
+        ctx.fillStyle='#303546';ctx.fillRect(pos,253,34,158);
+        ctx.fillStyle='#212533';ctx.fillRect(pos+28,253,6,158);
+      }
+      ctx.fillStyle='#91665a';ctx.fillRect(0,243,960,8);ctx.fillRect(0,418,960,8);
+      for(const item of s.parcels) {
+        if(item.x<-90 || item.x>1050) continue;
+        const {x,y,radius,stamp}=item;
+        ctx.fillStyle='#0b0a12a0';ctx.fillRect(x-57,y-46,126,104);
+        ctx.fillStyle='#c8936a';ctx.fillRect(x-58,y-48,116,96);
+        ctx.fillStyle='#f2c896';ctx.fillRect(x-56,y-47,110,85);
+        ctx.fillStyle='#f9daad';ctx.fillRect(x-48,y-37,94,70);
+        circle(x,y,radius); ctx.setLineDash([4,5]); ctx.lineWidth=2;ctx.strokeStyle='#81536c';ctx.stroke();ctx.setLineDash([]);
+        if(stamp) {
+          circle(x+stamp.x,y+stamp.y,stamp.r);ctx.fillStyle=stamp.hit?'#256d69bd':'#a44457a0';ctx.fill();
+          if(stamp.hit) {
+            circle(x+stamp.x,y+stamp.y,stamp.r*.74);ctx.lineWidth=1.8;ctx.strokeStyle='#d8efc1';ctx.stroke();
+            ctx.font='700 16px system-ui';ctx.textAlign='center';ctx.fillStyle='#e0f2ca';
+            ctx.fillText('OK',x+stamp.x,y+stamp.y+5);ctx.textAlign='start';
+          }
+        }
+      }
+      if(s.feedback && !settings.reducedMotion) {
+        const age=s.time-s.feedback.t;
+        if(age<.28){
+          circle(s.feedback.x,s.feedback.y,s.feedback.r+age*135);
+          ctx.globalAlpha=(1-age/.28)*.8;ctx.strokeStyle=s.feedback.hit?'#bdf5b3':'#ff7b85';ctx.lineWidth=3;ctx.stroke();ctx.globalAlpha=1;
+        }
+      }
+      if(p.y>207 && p.y<457 && p.x>=0 && p.x<=960) {
+        circle(p.x,p.y,size());ctx.strokeStyle='#fff0c1';ctx.lineWidth=2.5;ctx.stroke();
+        if(s.charge!==null){ctx.fillStyle='#fe94712b';ctx.fill();}
+        circle(p.x,p.y,2.6);ctx.fillStyle='#ffbc85';ctx.fill();
+      }
+      ctx.fillStyle='#8e7482';ctx.font='14px system-ui';ctx.fillText('HOLD  /  SIZE  /  RELEASE',64,485);
+    }
+    return {start,update,render};
+  }
+});
+</script>
+</body>
+</html>

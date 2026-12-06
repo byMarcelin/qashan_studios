@@ -1,0 +1,1182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rain Catcher</title>
+  <style>
+    .rc-hud {
+      position: absolute;
+      top: 0;
+      right: 5.5rem;
+      padding: clamp(.45rem, 2vw, .9rem);
+      display: flex;
+      gap: .55rem;
+      align-items: center;
+      pointer-events: none;
+    }
+    .rc-pill {
+      margin: 0;
+      padding: .42rem .72rem;
+      border-radius: .5rem;
+      background: #101416ef;
+      border: 1px solid #ffffff22;
+      color: #dff7f3;
+      font-size: .88rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      display: flex;
+      align-items: center;
+      gap: .55rem;
+    }
+    .rc-bar {
+      width: 4.5rem;
+      height: .42rem;
+      border-radius: 99px;
+      background: #ffffff1f;
+      overflow: hidden;
+    }
+    .rc-bar > i {
+      display: block;
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #6df5d8, #7ec8ff);
+      transform-origin: left center;
+    }
+    .arcade[data-screen]:not([data-screen="play"]) .rc-hud {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+import { mountGame } from '../../base/arcade-kit.js';
+
+const UMB_Y = 1.95;
+const UMB_RADIUS = 1.25;
+const RAIN_RADIUS = 1.42;
+const CATCH_MAX_DIST = 1.78;
+const CATCH_FULL_DIST = 1.02;
+const POUR_DIST = 1.36;
+const MAX_WATER = 1.45;
+const CATCH_RATE = 1.22;
+const POUR_RATE = 1.38;
+const BENCH_X = 5.65;
+const BENCH_Z = 2.45;
+
+const BLOOM_PALETTE = ['#ffe078', '#ff94b8', '#7cffd4', '#ffd080', '#96e6ff'];
+
+const LEVELS = [
+  {
+    name: 'First Sprout',
+    hint: 'Drag the umbrella under the rain cloud, then over the glowing pot to pour.',
+    duration: 22,
+    startUmb: [-2.9, -1.6],
+    path: [[-4.7, -1.6], [4.7, -1.6]],
+    pots: [
+      { x: 0.7, z: 1.65, bloomColor: BLOOM_PALETTE[0] },
+    ],
+  },
+  {
+    name: 'Twin Planters',
+    hint: 'Water both spaced pots before the cloud drifts across.',
+    duration: 20,
+    startUmb: [-3.4, -0.15],
+    path: [[-5.0, -0.1], [5.0, -0.1]],
+    pots: [
+      { x: -2.2, z: 0.95, bloomColor: BLOOM_PALETTE[1] },
+      { x: 2.5, z: -1.15, bloomColor: BLOOM_PALETTE[2] },
+    ],
+  },
+  {
+    name: 'Crosswind',
+    hint: 'Follow the diagonal cloud across the glasshouse.',
+    duration: 21,
+    startUmb: [3.2, -1.1],
+    path: [[4.9, -1.9], [-4.9, 1.85]],
+    pots: [
+      { x: 2.5, z: 0.85, bloomColor: BLOOM_PALETTE[0] },
+      { x: -0.2, z: -1.35, bloomColor: BLOOM_PALETTE[2] },
+      { x: -3.2, z: 1.25, bloomColor: BLOOM_PALETTE[1] },
+    ],
+  },
+  {
+    name: 'Glasshouse Row',
+    hint: 'Weave between the alternating pots as the cloud sweeps left.',
+    duration: 22,
+    startUmb: [3.8, 0.0],
+    path: [[5.2, 0.0], [-5.2, 0.0]],
+    pots: [
+      { x: 3.6, z: 1.45, bloomColor: BLOOM_PALETTE[3] },
+      { x: 1.2, z: -1.45, bloomColor: BLOOM_PALETTE[1] },
+      { x: -1.3, z: 1.45, bloomColor: BLOOM_PALETTE[2] },
+      { x: -3.7, z: -1.45, bloomColor: BLOOM_PALETTE[0] },
+    ],
+  },
+  {
+    name: 'Two-Way Gust',
+    hint: 'Watch the wind wisps—the cloud bends back across the front bench.',
+    duration: 25,
+    startUmb: [-3.5, -1.45],
+    path: [[-4.9, -1.65], [0.8, -1.85], [4.6, -0.15], [1.4, 1.65], [-4.8, 1.65]],
+    pots: [
+      { x: -2.4, z: -0.1, bloomColor: BLOOM_PALETTE[0] },
+      { x: 2.5, z: -1.45, bloomColor: BLOOM_PALETTE[2] },
+      { x: 3.7, z: 1.55, bloomColor: BLOOM_PALETTE[1] },
+      { x: -3.3, z: 1.65, bloomColor: BLOOM_PALETTE[4] },
+    ],
+  },
+  {
+    name: 'Midnight Bloom',
+    hint: 'Wake all five night-blooms before the storm clears the roof.',
+    duration: 28,
+    startUmb: [-3.8, 1.35],
+    path: [[-5.1, 1.55], [-1.7, -1.75], [2.0, 1.55], [5.2, -1.35]],
+    pots: [
+      { x: -4.1, z: -0.35, bloomColor: BLOOM_PALETTE[1] },
+      { x: -1.8, z: 1.55, bloomColor: BLOOM_PALETTE[0] },
+      { x: 0.2, z: -1.65, bloomColor: BLOOM_PALETTE[2] },
+      { x: 2.4, z: 1.55, bloomColor: BLOOM_PALETTE[4] },
+      { x: 4.3, z: -0.35, bloomColor: BLOOM_PALETTE[3] },
+    ],
+  },
+];
+
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+function samplePath(points, t) {
+  if (points.length === 1) return { x: points[0][0], z: points[0][1], dx: 1, dz: 0 };
+  const segs = [];
+  let total = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    const dx = points[i + 1][0] - points[i][0];
+    const dz = points[i + 1][1] - points[i][1];
+    const len = Math.hypot(dx, dz) || 0.001;
+    segs.push({ x0: points[i][0], z0: points[i][1], x1: points[i + 1][0], z1: points[i + 1][1], len, dx: dx / len, dz: dz / len });
+    total += len;
+  }
+  let target = clamp(t, 0, 1) * total;
+  for (const s of segs) {
+    if (target <= s.len || s === segs[segs.length - 1]) {
+      const u = clamp(target / s.len, 0, 1);
+      return { x: lerp(s.x0, s.x1, u), z: lerp(s.z0, s.z1, u), dx: s.dx, dz: s.dz };
+    }
+    target -= s.len;
+  }
+  const last = segs[segs.length - 1];
+  return { x: last.x1, z: last.z1, dx: last.dx, dz: last.dz };
+}
+
+mountGame({
+  id: 'rain-catcher',
+  title: 'Rain Catcher',
+  tagline: 'Sweep an umbrella beneath passing clouds and wake the sleeping glasshouse.',
+  controls: 'Mouse only · drag the umbrella under rain and over pots',
+  accent: '#6df5d8',
+  mode: '3d',
+  levels: LEVELS.map(({ name, hint }) => ({ name, hint })),
+  setup({ canvas, stage, input, win, lose, hint, sfx, settings }) {
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.8));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.18;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#1a1f34');
+    scene.fog = new THREE.FogExp2('#1c2238', 0.026);
+
+    const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 80);
+    camera.position.set(0, 9.5, 11.7);
+    camera.lookAt(0, 1.45, -0.1);
+
+    // Dusky glasshouse lighting
+    const hemi = new THREE.HemisphereLight('#9bc3f2', '#261f33', 1.6);
+    const moon = new THREE.DirectionalLight('#c4e0ff', 1.85);
+    moon.position.set(-6, 11, 6);
+    const lanternLeft = new THREE.PointLight('#ffb86c', 8.0, 14, 1.5);
+    lanternLeft.position.set(-5.8, 3.3, -3.2);
+    const lanternRight = new THREE.PointLight('#ff9d5c', 7.0, 14, 1.5);
+    lanternRight.position.set(5.8, 3.3, -3.2);
+    scene.add(hemi, moon, lanternLeft, lanternRight);
+
+    // HUD status pill
+    const hudExtra = document.createElement('div');
+    hudExtra.className = 'rc-hud';
+    const statusPill = document.createElement('p');
+    statusPill.className = 'rc-pill';
+    const levelLabel = document.createElement('span');
+    const plantLabel = document.createElement('span');
+    const cloudBarWrap = document.createElement('span');
+    cloudBarWrap.className = 'rc-bar';
+    const cloudBarFill = document.createElement('i');
+    cloudBarWrap.append(cloudBarFill);
+    statusPill.append(levelLabel, plantLabel, cloudBarWrap);
+    hudExtra.append(statusPill);
+    stage.append(hudExtra);
+
+    // Web Audio procedural rain/pour/bloom synths
+    let audioCtx = null;
+    let rainGain = null;
+    let pourGain = null;
+    let pourOsc = null;
+    let audioReady = false;
+
+    function ensureAudio() {
+      if (settings.muted) return;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) {
+        audioCtx = new AC();
+        // Filtered noise for rain patter on umbrella
+        const bufSize = audioCtx.sampleRate * 1.5;
+        const buf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
+        const data = buf.getChannelData(0);
+        let last = 0;
+        for (let i = 0; i < bufSize; i++) {
+          const white = Math.random() * 2 - 1;
+          last = (last + 0.08 * white) / 1.08;
+          data[i] = last * 2.8;
+        }
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = buf;
+        noise.loop = true;
+
+        const rainFilter = audioCtx.createBiquadFilter();
+        rainFilter.type = 'bandpass';
+        rainFilter.frequency.value = 1800;
+        rainFilter.Q.value = 0.85;
+
+        rainGain = audioCtx.createGain();
+        rainGain.gain.value = 0;
+        noise.connect(rainFilter).connect(rainGain).connect(audioCtx.destination);
+        noise.start();
+
+        // Bubbly pouring stream tone
+        pourOsc = audioCtx.createOscillator();
+        pourOsc.type = 'sine';
+        pourOsc.frequency.value = 340;
+        const pourFilter = audioCtx.createBiquadFilter();
+        pourFilter.type = 'lowpass';
+        pourFilter.frequency.value = 900;
+        pourGain = audioCtx.createGain();
+        pourGain.gain.value = 0;
+        pourOsc.connect(pourFilter).connect(pourGain).connect(audioCtx.destination);
+        pourOsc.start();
+        audioReady = true;
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+    }
+
+    function playBloomSound(index) {
+      if (settings.muted || !audioCtx || audioCtx.state !== 'running') return;
+      const now = audioCtx.currentTime;
+      const baseFreqs = [440, 493.88, 523.25, 587.33, 659.25];
+      const root = baseFreqs[index % baseFreqs.length];
+      [1, 1.25, 1.5].forEach((mult, idx) => {
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(root * mult, now + idx * 0.045);
+        g.gain.setValueAtTime(0.001, now + idx * 0.045);
+        g.gain.exponentialRampToValueAtTime(0.075, now + idx * 0.045 + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0008, now + idx * 0.045 + 0.42);
+        osc.connect(g).connect(audioCtx.destination);
+        osc.start(now + idx * 0.045);
+        osc.stop(now + idx * 0.045 + 0.44);
+      });
+    }
+
+    function updateLoopAudio(catchAmt, pourAmt, pourProgress, playing) {
+      if (!audioReady || !audioCtx) return;
+      const now = audioCtx.currentTime;
+      const active = playing && !settings.muted && audioCtx.state === 'running';
+      const targetRain = active ? catchAmt * 0.08 : 0;
+      const targetPour = active && pourAmt > 0.01 ? 0.055 : 0;
+      rainGain.gain.setTargetAtTime(targetRain, now, 0.06);
+      pourGain.gain.setTargetAtTime(targetPour, now, 0.05);
+      pourOsc.frequency.setTargetAtTime(320 + pourProgress * 280, now, 0.08);
+    }
+
+    // Build static glasshouse environment
+    const mat = (color, opts = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...opts });
+    const ironMat = mat('#212d3a', { metalness: 0.45, roughness: 0.55 });
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: '#7da8c4',
+      transparent: true,
+      opacity: 0.14,
+      roughness: 0.15,
+      metalness: 0.1,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    // Dusk sky backdrop glow disc
+    const duskGlow = new THREE.Mesh(
+      new THREE.CircleGeometry(14, 32),
+      new THREE.MeshBasicMaterial({ color: '#453559', transparent: true, opacity: 0.55, depthWrite: false })
+    );
+    duskGlow.position.set(0, 4.5, -14);
+    scene.add(duskGlow);
+
+    // Greenhouse floor & central stone potting bench
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(36, 26), mat('#1b222f', { roughness: 0.92 }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.95;
+    scene.add(floor);
+
+    const benchBase = new THREE.Mesh(new THREE.BoxGeometry(12.8, 0.95, 6.2), mat('#242b38'));
+    benchBase.position.set(0, -0.48, 0);
+    scene.add(benchBase);
+
+    const benchTop = new THREE.Mesh(new THREE.BoxGeometry(13.1, 0.16, 6.45), mat('#323b4b', { roughness: 0.72 }));
+    benchTop.position.set(0, -0.02, 0);
+    scene.add(benchTop);
+
+    // Subtle stone grid lines on bench for depth readability
+    const gridGroup = new THREE.Group();
+    const seamMat = new THREE.MeshBasicMaterial({ color: '#455469', transparent: true, opacity: 0.45 });
+    for (let x = -5; x <= 5; x += 2) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.01, 5.9), seamMat);
+      strip.position.set(x, 0.065, 0);
+      gridGroup.add(strip);
+    }
+    for (let z = -2; z <= 2; z += 2) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(12.4, 0.01, 0.03), seamMat);
+      strip.position.set(0, 0.065, z);
+      gridGroup.add(strip);
+    }
+    scene.add(gridGroup);
+
+    // Mossy planter border strips
+    const mossMat = mat('#2d4d47', { roughness: 0.9 });
+    const backLedge = new THREE.Mesh(new THREE.BoxGeometry(13.3, 0.24, 0.45), mossMat);
+    backLedge.position.set(0, 0.1, -3.2);
+    scene.add(backLedge);
+
+    // Glasshouse frame pillars, back wall, side glass, overhead rafters
+    for (const px of [-6.8, -2.3, 2.3, 6.8]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 7.6, 0.18), ironMat);
+      post.position.set(px, 2.8, -3.7);
+      scene.add(post);
+      // Curved rafter rib overhead
+      const rafter = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 7.8), ironMat);
+      rafter.position.set(px, 6.6, 0.1);
+      scene.add(rafter);
+    }
+    for (const pz of [-3.7, 0.1, 3.6]) {
+      const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 7.2, 0.16), ironMat);
+      sideL.position.set(-6.8, 2.6, pz);
+      const sideR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 7.2, 0.16), ironMat);
+      sideR.position.set(6.8, 2.6, pz);
+      scene.add(sideL, sideR);
+    }
+    const backGlass = new THREE.Mesh(new THREE.PlaneGeometry(13.6, 7.2), glassMat);
+    backGlass.position.set(0, 3.0, -3.72);
+    scene.add(backGlass);
+    const roofGlass = new THREE.Mesh(new THREE.PlaneGeometry(13.8, 7.8), glassMat);
+    roofGlass.rotation.x = Math.PI / 2;
+    roofGlass.position.set(0, 6.68, 0.1);
+    scene.add(roofGlass);
+
+    // Warm hanging lanterns near rear pillars
+    for (const lx of [-5.8, 5.8]) {
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.3, 6), ironMat);
+      cord.position.set(lx, 5.9, -3.2);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.22, 6), ironMat);
+      cap.position.set(lx, 5.2, -3.2);
+      const bulb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.16, 12, 10),
+        new THREE.MeshBasicMaterial({ color: '#ffd394' })
+      );
+      bulb.position.set(lx, 5.02, -3.2);
+      scene.add(cord, cap, bulb);
+    }
+
+    // Background silhouette potted ferns along back shelf
+    for (let i = 0; i < 7; i++) {
+      const fx = -5.4 + i * 1.8;
+      const fPot = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.16, 0.34, 8), mat('#4b3939'));
+      fPot.position.set(fx, 0.3, -3.2);
+      scene.add(fPot);
+      for (let b = 0; b < 4; b++) {
+        const frond = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.65, 5), mat('#2b594d'));
+        frond.position.set(fx + Math.cos(b * 1.57) * 0.15, 0.65, -3.2 + Math.sin(b * 1.57) * 0.15);
+        frond.rotation.z = Math.cos(b * 1.57) * 0.45;
+        frond.rotation.x = Math.sin(b * 1.57) * 0.45;
+        scene.add(frond);
+      }
+    }
+
+    // Dynamic world containers
+    const levelGroup = new THREE.Group();
+    scene.add(levelGroup);
+
+    // Umbrella rig
+    const umbrella = new THREE.Group();
+    umbrella.position.set(0, UMB_Y, 0);
+    scene.add(umbrella);
+
+    const canopyTilt = new THREE.Group();
+    umbrella.add(canopyTilt);
+
+    // Translucent teal glasshouse parasol dome
+    const domeMat = new THREE.MeshPhysicalMaterial({
+      color: '#5ec9d6',
+      emissive: '#164652',
+      emissiveIntensity: 0.45,
+      roughness: 0.2,
+      metalness: 0.08,
+      transparent: true,
+      opacity: 0.62,
+      side: THREE.DoubleSide,
+    });
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(UMB_RADIUS, 28, 12, 0, Math.PI * 2, 0, Math.PI * 0.43),
+      domeMat
+    );
+    dome.scale.set(1, 0.54, 1);
+    dome.position.y = -0.17;
+    canopyTilt.add(dome);
+
+    // Brass rim collar + finial + handle
+    const brassMat = mat('#d6a866', { metalness: 0.55, roughness: 0.32 });
+    const outerRim = new THREE.Mesh(new THREE.TorusGeometry(UMB_RADIUS * 0.975, 0.06, 10, 36), brassMat);
+    outerRim.rotation.x = Math.PI / 2;
+    outerRim.position.y = 0.01;
+    canopyTilt.add(outerRim);
+
+    const finial = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.24, 8), brassMat);
+    finial.position.y = 0.53;
+    canopyTilt.add(finial);
+
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2;
+      const ribPivot = new THREE.Group();
+      ribPivot.rotation.y = ang;
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.024, UMB_RADIUS * 1.03), brassMat);
+      rib.position.set(0, 0.21, UMB_RADIUS * 0.48);
+      rib.rotation.x = 0.36;
+      ribPivot.add(rib);
+      canopyTilt.add(ribPivot);
+    }
+
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.0, 8), brassMat);
+    shaft.position.y = -0.34;
+    canopyTilt.add(shaft);
+
+    const hook = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.034, 8, 14, Math.PI), mat('#7a4d35', { roughness: 0.5 }));
+    hook.position.set(0.11, -0.84, 0);
+    hook.rotation.z = Math.PI;
+    canopyTilt.add(hook);
+
+    // Glowing rim water reservoir ring inside the umbrella edge
+    const reservoirMat = new THREE.MeshBasicMaterial({
+      color: '#7bf2ff',
+      transparent: true,
+      opacity: 0.0,
+    });
+    const reservoirRing = new THREE.Mesh(new THREE.TorusGeometry(UMB_RADIUS * 0.89, 0.078, 10, 36), reservoirMat);
+    reservoirRing.rotation.x = Math.PI / 2;
+    reservoirRing.position.y = 0.025;
+    canopyTilt.add(reservoirRing);
+
+    // Ground alignment ring beneath umbrella
+    const umbShadowMat = new THREE.MeshBasicMaterial({
+      color: '#7bf2ff',
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const umbGuideRing = new THREE.Mesh(new THREE.RingGeometry(UMB_RADIUS * 0.90, UMB_RADIUS * 0.96, 36), umbShadowMat);
+    umbGuideRing.rotation.x = -Math.PI / 2;
+    umbGuideRing.position.y = 0.08;
+    scene.add(umbGuideRing);
+
+    const umbFillDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(UMB_RADIUS * 0.90, 32),
+      new THREE.MeshBasicMaterial({ color: '#0d1524', transparent: true, opacity: 0.16, depthWrite: false })
+    );
+    umbFillDisc.rotation.x = -Math.PI / 2;
+    umbFillDisc.position.y = 0.075;
+    scene.add(umbFillDisc);
+
+    // Tutorial drag ring cue
+    const dragCue = new THREE.Mesh(
+      new THREE.RingGeometry(1.38, 1.52, 36),
+      new THREE.MeshBasicMaterial({ color: '#6df5d8', transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false })
+    );
+    dragCue.rotation.x = -Math.PI / 2;
+    dragCue.position.y = 0.09;
+    scene.add(dragCue);
+
+    // Pouring stream (solid glowing ribbon segments + droplets from umbrella rim into pot)
+    const streamGroup = new THREE.Group();
+    scene.add(streamGroup);
+    const streamMat = new THREE.MeshBasicMaterial({ color: '#7ff4ff', transparent: true, opacity: 0.88 });
+    const streamCoreMat = new THREE.MeshBasicMaterial({ color: '#e9feff', transparent: true, opacity: 0.96 });
+    const streamSegs = [];
+    const upAxis = new THREE.Vector3(0, 1, 0);
+    const dirVec = new THREE.Vector3();
+    for (let i = 0; i < 14; i++) {
+      const seg = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 0.26, 8), i % 2 ? streamCoreMat : streamMat);
+      streamGroup.add(seg);
+      streamSegs.push(seg);
+    }
+    const splashDrops = [];
+    for (let i = 0; i < 12; i++) {
+      const drop = new THREE.Mesh(new THREE.SphereGeometry(0.048, 6, 6), streamCoreMat);
+      streamGroup.add(drop);
+      splashDrops.push(drop);
+    }
+
+    // Moving Cloud & Wide Rain Sheet
+    const cloudGroup = new THREE.Group();
+    cloudGroup.position.set(0, 4.65, 0);
+    scene.add(cloudGroup);
+
+    const cloudBodyMat = mat('#5c698c', { roughness: 0.9, emissive: '#222b44', emissiveIntensity: 0.35 });
+    const cloudBellyMat = mat('#6fd5f2', { roughness: 0.75, emissive: '#3488a8', emissiveIntensity: 0.55 });
+    const puffSpecs = [
+      [0, 0.28, 0, 0.95],
+      [-0.85, 0.08, 0.25, 0.76],
+      [0.88, 0.1, -0.2, 0.78],
+      [-0.4, 0.16, -0.58, 0.72],
+      [0.45, 0.12, 0.56, 0.74],
+      [-1.25, -0.04, -0.25, 0.55],
+      [1.22, -0.02, 0.22, 0.56],
+    ];
+    puffSpecs.forEach(([px, py, pz, r], idx) => {
+      const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), idx === 0 ? cloudBodyMat : cloudBodyMat);
+      puff.position.set(px, py, pz);
+      puff.scale.set(1.12, 0.78, 1.05);
+      cloudGroup.add(puff);
+    });
+    const cloudUnder = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.32, 0.24, 16), cloudBellyMat);
+    cloudUnder.position.y = -0.26;
+    cloudGroup.add(cloudUnder);
+
+    // Cloud ground footprint ring
+    const rainFootprint = new THREE.Mesh(
+      new THREE.CircleGeometry(RAIN_RADIUS, 36),
+      new THREE.MeshBasicMaterial({ color: '#6fd5f2', transparent: true, opacity: 0.18, depthWrite: false })
+    );
+    rainFootprint.rotation.x = -Math.PI / 2;
+    rainFootprint.position.y = 0.072;
+    scene.add(rainFootprint);
+
+    const rainFootprintEdge = new THREE.Mesh(
+      new THREE.RingGeometry(RAIN_RADIUS - 0.07, RAIN_RADIUS, 36),
+      new THREE.MeshBasicMaterial({ color: '#89e4ff', transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false })
+    );
+    rainFootprintEdge.rotation.x = -Math.PI / 2;
+    rainFootprintEdge.position.y = 0.074;
+    scene.add(rainFootprintEdge);
+
+    // Wide rain sheet streaks (88 individual streaks that stop on the umbrella dome if intercepted!)
+    const RAIN_COUNT = 88;
+    const rainMat = new THREE.MeshBasicMaterial({ color: '#99f0ff', transparent: true, opacity: 0.72 });
+    const streakGeo = new THREE.BoxGeometry(0.024, 0.42, 0.024);
+    const rainDrops = [];
+    for (let i = 0; i < RAIN_COUNT; i++) {
+      const mesh = new THREE.Mesh(streakGeo, rainMat);
+      scene.add(mesh);
+      const ang = (i * 2.39996) % (Math.PI * 2);
+      const rad = Math.sqrt((i + 0.5) / RAIN_COUNT) * RAIN_RADIUS;
+      rainDrops.push({
+        mesh,
+        ox: Math.cos(ang) * rad,
+        oz: Math.sin(ang) * rad,
+        phase: (i * 0.173) % 1,
+        speed: 5.8 + (i % 5) * 0.45,
+      });
+    }
+
+    // Canopy rain impact ripples
+    const canopySplashes = [];
+    for (let i = 0; i < 14; i++) {
+      const sp = new THREE.Mesh(
+        new THREE.RingGeometry(0.04, 0.12, 12),
+        new THREE.MeshBasicMaterial({ color: '#c8fbff', transparent: true, opacity: 0.0, side: THREE.DoubleSide })
+      );
+      sp.rotation.x = -Math.PI / 2;
+      scene.add(sp);
+      canopySplashes.push({ mesh: sp, t: (i / 14), ox: Math.cos(i * 2.1) * 0.72, oz: Math.sin(i * 2.1) * 0.72 });
+    }
+
+    // Wind wisps ahead of the cloud showing cloud direction
+    const windWisps = [];
+    for (let i = 0; i < 6; i++) {
+      const wisp = new THREE.Mesh(
+        new THREE.BoxGeometry(0.45, 0.035, 0.055),
+        new THREE.MeshBasicMaterial({ color: '#8ec7eb', transparent: true, opacity: 0.45 })
+      );
+      scene.add(wisp);
+      windWisps.push(wisp);
+    }
+
+    // Raycaster for mouse drag onto the umbrella horizontal plane
+    const raycaster = new THREE.Raycaster();
+    const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -UMB_Y);
+    const ndc = new THREE.Vector2();
+    const hitPoint = new THREE.Vector3();
+
+    function pointerToWorld(px, py) {
+      ndc.set((px / 960) * 2 - 1, 1 - (py / 540) * 2);
+      raycaster.setFromCamera(ndc, camera);
+      return raycaster.ray.intersectPlane(dragPlane, hitPoint);
+    }
+
+    let state = null;
+
+    function createPotEntity(spec) {
+      const group = new THREE.Group();
+      group.position.set(spec.x, 0.06, spec.z);
+
+      const potMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.42, 0.30, 0.50, 16),
+        mat('#9c5743', { roughness: 0.72 })
+      );
+      potMesh.position.y = 0.25;
+      group.add(potMesh);
+
+      const potRim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.41, 0.045, 8, 20),
+        mat('#b56851', { roughness: 0.68 })
+      );
+      potRim.rotation.x = Math.PI / 2;
+      potRim.position.y = 0.50;
+      group.add(potRim);
+
+      const soilMat = mat('#2a201d', { roughness: 0.95 });
+      const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.06, 16), soilMat);
+      soil.position.y = 0.47;
+      group.add(soil);
+
+      // Ground target ring + progress arc
+      const targetRingMat = new THREE.MeshBasicMaterial({
+        color: '#6df5d8',
+        transparent: true,
+        opacity: 0.45,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const targetRing = new THREE.Mesh(new THREE.RingGeometry(0.58, 0.68, 28), targetRingMat);
+      targetRing.rotation.x = -Math.PI / 2;
+      targetRing.position.y = 0.02;
+      group.add(targetRing);
+
+      const progressDisc = new THREE.Mesh(
+        new THREE.CircleGeometry(0.56, 28),
+        new THREE.MeshBasicMaterial({ color: '#6df5d8', transparent: true, opacity: 0.14, depthWrite: false })
+      );
+      progressDisc.rotation.x = -Math.PI / 2;
+      progressDisc.position.y = 0.015;
+      progressDisc.scale.setScalar(0.01);
+      group.add(progressDisc);
+
+      // Plant sprout -> leaves -> luminous bloom
+      const plant = new THREE.Group();
+      plant.position.y = 0.49;
+      group.add(plant);
+
+      const stemMat = mat('#45bd82', { emissive: '#144d33', emissiveIntensity: 0.45 });
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.055, 0.85, 8), stemMat);
+      stem.position.y = 0.42;
+      stem.scale.y = 0.2;
+      plant.add(stem);
+
+      const leaves = [];
+      for (let i = 0; i < 4; i++) {
+        const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), stemMat);
+        leaf.scale.set(1.5, 0.32, 0.72);
+        const ang = (i / 4) * Math.PI * 2 + 0.4;
+        leaf.position.set(Math.cos(ang) * 0.18, 0.25 + (i % 2) * 0.14, Math.sin(ang) * 0.18);
+        leaf.rotation.y = -ang;
+        leaf.rotation.z = 0.35;
+        plant.add(leaf);
+        leaves.push(leaf);
+      }
+
+      const budMat = new THREE.MeshStandardMaterial({
+        color: spec.bloomColor,
+        emissive: spec.bloomColor,
+        emissiveIntensity: 0.55,
+        roughness: 0.35,
+      });
+      const flowerHead = new THREE.Group();
+      flowerHead.position.y = 0.85;
+      plant.add(flowerHead);
+
+      const core = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), budMat);
+      flowerHead.add(core);
+
+      const petals = [];
+      for (let p = 0; p < 6; p++) {
+        const ang = (p / 6) * Math.PI * 2;
+        const petal = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 6), budMat);
+        petal.scale.set(1.35, 0.34, 0.72);
+        petal.position.set(Math.cos(ang) * 0.18, 0, Math.sin(ang) * 0.18);
+        petal.rotation.y = -ang;
+        flowerHead.add(petal);
+        petals.push(petal);
+      }
+
+      // Floating bloom sparkles
+      const motes = [];
+      for (let m = 0; m < 6; m++) {
+        const mote = new THREE.Mesh(
+          new THREE.SphereGeometry(0.036, 6, 6),
+          new THREE.MeshBasicMaterial({ color: spec.bloomColor, transparent: true, opacity: 0 })
+        );
+        group.add(mote);
+        motes.push({ mesh: mote, phase: m / 6, ang: m * 1.1 });
+      }
+
+      levelGroup.add(group);
+      return {
+        x: spec.x,
+        z: spec.z,
+        bloomColor: spec.bloomColor,
+        progress: 0,
+        bloomed: false,
+        bloomAnim: 0,
+        group,
+        soilMat,
+        targetRing,
+        targetRingMat,
+        progressDisc,
+        stem,
+        leaves,
+        flowerHead,
+        petals,
+        budMat,
+        motes,
+      };
+    }
+
+    function start(levelIndex) {
+      while (levelGroup.children.length) levelGroup.remove(levelGroup.children[0]);
+      const level = LEVELS[levelIndex];
+      const [ux, uz] = level.startUmb;
+      const pots = level.pots.map(createPotEntity);
+      const startCloud = samplePath(level.path, 0);
+
+      state = {
+        levelIndex,
+        level,
+        time: 0,
+        cloudT: 0,
+        cloud: { x: startCloud.x, z: startCloud.z, dx: startCloud.dx, dz: startCloud.dz },
+        umb: { x: ux, z: uz, vx: 0, vz: 0, water: levelIndex === 0 ? 0.15 : 0.0, tiltX: 0, tiltZ: 0 },
+        dragOffset: new THREE.Vector2(0, 0),
+        hasDragged: false,
+        catching: 0,
+        pouringPot: null,
+        lastPourDir: new THREE.Vector2(0, 1),
+        bloomCount: 0,
+        endDelay: 0,
+        graceTimer: 0,
+        outcome: '',
+        pots,
+      };
+      umbrella.position.set(ux, UMB_Y, uz);
+      streamGroup.visible = false;
+      updateLoopAudio(0, 0, 0, false);
+    }
+
+    function update(dt) {
+      if (!state) return;
+      const s = state;
+      s.time += dt;
+
+      if (s.outcome) {
+        s.endDelay -= dt;
+        // Continue animating blooms smoothly during brief celebration beat
+        for (const p of s.pots) {
+          if (p.bloomed) p.bloomAnim = Math.min(1.5, p.bloomAnim + dt * 2.4);
+        }
+        updateLoopAudio(0, 0, 0, false);
+        if (s.endDelay <= 0) {
+          if (s.outcome === 'win') {
+            win(`All ${s.pots.length} ${s.pots.length === 1 ? 'plant' : 'plants'} bloomed with ${Math.max(0, Math.round((1 - s.cloudT) * 100))}% cloud left.`);
+          } else {
+            lose(`The rain cloud passed (${s.bloomCount}/${s.pots.length} plants woken).`);
+          }
+        }
+        return;
+      }
+
+      // Pointer drag handling
+      const ptr = input.pointer;
+      if (ptr.pressed) {
+        ensureAudio();
+        const worldHit = pointerToWorld(ptr.x, ptr.y);
+        if (worldHit) {
+          const dist = Math.hypot(worldHit.x - s.umb.x, worldHit.z - s.umb.z);
+          if (dist < 1.35) {
+            s.dragOffset.set(s.umb.x - worldHit.x, s.umb.z - worldHit.z);
+          } else {
+            s.dragOffset.set(0, 0);
+          }
+        }
+      }
+
+      if (ptr.down) {
+        s.hasDragged = true;
+        const worldHit = pointerToWorld(ptr.x, ptr.y);
+        if (worldHit) {
+          s.dragOffset.multiplyScalar(Math.exp(-5 * dt));
+          const tx = clamp(worldHit.x + s.dragOffset.x, -BENCH_X, BENCH_X);
+          const tz = clamp(worldHit.z + s.dragOffset.y, -BENCH_Z, BENCH_Z);
+          const follow = 1 - Math.exp(-20 * dt);
+          const prevX = s.umb.x;
+          const prevZ = s.umb.z;
+          s.umb.x = lerp(s.umb.x, tx, follow);
+          s.umb.z = lerp(s.umb.z, tz, follow);
+          s.umb.vx = (s.umb.x - prevX) / Math.max(dt, 0.001);
+          s.umb.vz = (s.umb.z - prevZ) / Math.max(dt, 0.001);
+        }
+      } else {
+        s.umb.vx *= Math.exp(-12 * dt);
+        s.umb.vz *= Math.exp(-12 * dt);
+      }
+
+      // Advance moving cloud
+      s.cloudT = Math.min(1, s.cloudT + dt / s.level.duration);
+      const cp = samplePath(s.level.path, s.cloudT);
+      s.cloud.x = cp.x;
+      s.cloud.z = cp.z;
+      s.cloud.dx = cp.dx;
+      s.cloud.dz = cp.dz;
+
+      // Rain catching check
+      const distCloud = Math.hypot(s.umb.x - s.cloud.x, s.umb.z - s.cloud.z);
+      let catchAmt = 0;
+      if (s.cloudT < 1 && distCloud < CATCH_MAX_DIST) {
+        catchAmt = distCloud <= CATCH_FULL_DIST
+          ? 1
+          : 1 - (distCloud - CATCH_FULL_DIST) / (CATCH_MAX_DIST - CATCH_FULL_DIST);
+      }
+      s.catching = catchAmt;
+      if (catchAmt > 0) {
+        s.umb.water = Math.min(MAX_WATER, s.umb.water + catchAmt * CATCH_RATE * dt);
+      }
+
+      // Pouring into closest unbloomed pot within reach
+      let bestPot = null;
+      let bestDist = POUR_DIST;
+      for (const pot of s.pots) {
+        if (pot.bloomed) continue;
+        const d = Math.hypot(s.umb.x - pot.x, s.umb.z - pot.z);
+        if (d < bestDist) {
+          bestDist = d;
+          bestPot = pot;
+        }
+      }
+
+      let pourRateNow = 0;
+      if (bestPot && s.umb.water > 0.005) {
+        s.pouringPot = bestPot;
+        const dx = bestPot.x - s.umb.x;
+        const dz = bestPot.z - s.umb.z;
+        const len = Math.hypot(dx, dz);
+        if (len > 0.15) s.lastPourDir.set(dx / len, dz / len);
+
+        const maxGive = Math.min(s.umb.water, POUR_RATE * dt, 1 - bestPot.progress);
+        s.umb.water = Math.max(0, s.umb.water - maxGive);
+        bestPot.progress = Math.min(1, bestPot.progress + maxGive);
+        pourRateNow = maxGive / Math.max(dt, 0.001);
+
+        if (bestPot.progress >= 1 && !bestPot.bloomed) {
+          bestPot.bloomed = true;
+          bestPot.bloomAnim = 0.01;
+          s.bloomCount++;
+          playBloomSound(s.bloomCount - 1);
+          sfx('hit');
+          if (s.bloomCount === s.pots.length) {
+            s.outcome = 'win';
+            s.endDelay = 0.72;
+            hint('All plants awake!');
+          } else {
+            hint(`${s.bloomCount} of ${s.pots.length} plants woken.`);
+          }
+        }
+      } else {
+        s.pouringPot = null;
+      }
+
+      // Tutorial dynamic coaching on Level 1
+      if (s.levelIndex === 0 && !s.outcome) {
+        if (!s.hasDragged) {
+          hint('Hold and drag the umbrella under the cloud to gather rain.');
+        } else if (s.umb.water < 0.25 && !s.pouringPot) {
+          hint('Hold under the moving rain cloud to fill the umbrella rim.');
+        } else if (!s.pouringPot && s.bloomCount === 0) {
+          hint('Drag the umbrella over the glowing pot to pour.');
+        }
+      }
+
+      // Animate bloomed plants
+      for (const p of s.pots) {
+        if (p.bloomed && p.bloomAnim < 1.5) {
+          p.bloomAnim = Math.min(1.5, p.bloomAnim + dt * 2.2);
+        }
+      }
+
+      // Check cloud exit failure
+      if (s.cloudT >= 1 && !s.outcome) {
+        const remainingNeeded = s.pots.reduce((acc, p) => acc + (p.bloomed ? 0 : 1 - p.progress), 0);
+        // Allow finishing with already-caught rim water for up to 2.5s
+        if (s.umb.water + 0.02 >= remainingNeeded && s.graceTimer < 2.5) {
+          s.graceTimer += dt;
+        } else {
+          s.outcome = 'lose';
+          s.endDelay = 0.25;
+        }
+      }
+
+      // Umbrella banking tilt (velocity + lean toward pouring pot)
+      let targetTiltX = clamp(s.umb.vz * 0.032, -0.22, 0.22);
+      let targetTiltZ = clamp(-s.umb.vx * 0.032, -0.22, 0.22);
+      if (s.pouringPot) {
+        targetTiltX += s.lastPourDir.y * 0.19;
+        targetTiltZ -= s.lastPourDir.x * 0.19;
+      }
+      if (settings.reducedMotion) {
+        targetTiltX *= 0.25;
+        targetTiltZ *= 0.25;
+      }
+      s.umb.tiltX = lerp(s.umb.tiltX, targetTiltX, 1 - Math.exp(-14 * dt));
+      s.umb.tiltZ = lerp(s.umb.tiltZ, targetTiltZ, 1 - Math.exp(-14 * dt));
+
+      updateLoopAudio(catchAmt, pourRateNow, s.pouringPot ? s.pouringPot.progress : 0, true);
+    }
+
+    function render() {
+      if (!state) return;
+      const s = state;
+      const t = s.time;
+
+      // Update HUD pill
+      const lvlStr = `Level ${s.levelIndex + 1}/6`;
+      const plantStr = `Plants ${s.bloomCount}/${s.pots.length}`;
+      if (levelLabel.textContent !== lvlStr) levelLabel.textContent = lvlStr;
+      if (plantLabel.textContent !== plantStr) plantLabel.textContent = plantStr;
+      cloudBarFill.style.transform = `scaleX(${Math.max(0, 1 - s.cloudT)})`;
+
+      // Position umbrella & ground guide
+      const bob = settings.reducedMotion ? 0 : Math.sin(t * 2.4) * 0.035;
+      umbrella.position.set(s.umb.x, UMB_Y + bob, s.umb.z);
+      canopyTilt.rotation.set(s.umb.tiltX, 0, s.umb.tiltZ);
+
+      const waterRatio = clamp(s.umb.water / MAX_WATER, 0, 1);
+      reservoirMat.opacity = waterRatio > 0.01 ? 0.25 + waterRatio * 0.72 : 0;
+      reservoirRing.scale.set(1, 1, 0.4 + waterRatio * 1.45);
+      domeMat.emissiveIntensity = 0.35 + waterRatio * 0.4 + s.catching * 0.35;
+
+      umbGuideRing.position.set(s.umb.x, 0.08, s.umb.z);
+      umbFillDisc.position.set(s.umb.x, 0.075, s.umb.z);
+      umbShadowMat.opacity = 0.24 + waterRatio * 0.42;
+
+      // Tutorial drag pulse
+      dragCue.visible = s.levelIndex === 0 && !s.hasDragged && !s.outcome;
+      if (dragCue.visible) {
+        const pulse = (t * 1.1) % 1;
+        dragCue.position.set(s.umb.x, 0.09, s.umb.z);
+        dragCue.scale.setScalar(0.95 + pulse * 0.42);
+        dragCue.material.opacity = (1 - pulse) * 0.65;
+      }
+
+      // Position cloud & wind wisps
+      const cloudVisible = s.cloudT < 1;
+      cloudGroup.visible = cloudVisible;
+      rainFootprint.visible = cloudVisible;
+      rainFootprintEdge.visible = cloudVisible;
+      cloudGroup.position.set(s.cloud.x, 4.65 + (settings.reducedMotion ? 0 : Math.sin(t * 1.5) * 0.05), s.cloud.z);
+      rainFootprint.position.set(s.cloud.x, 0.072, s.cloud.z);
+      rainFootprintEdge.position.set(s.cloud.x, 0.074, s.cloud.z);
+      rainFootprintEdge.material.opacity = 0.32 + s.catching * 0.35;
+
+      for (let i = 0; i < windWisps.length; i++) {
+        const w = windWisps[i];
+        w.visible = cloudVisible;
+        if (!cloudVisible) continue;
+        const ahead = clamp(s.cloudT + ((i / windWisps.length + t * 0.22) % 1) * 0.28, 0, 1);
+        const wp = samplePath(s.level.path, ahead);
+        w.position.set(wp.x, 4.15 + Math.sin(i * 1.9 + t * 2) * 0.1, wp.z);
+        w.rotation.y = -Math.atan2(wp.dz, wp.dx);
+        w.material.opacity = (1 - ((ahead - s.cloudT) / 0.28)) * 0.45;
+      }
+
+      // Rain sheet streaks (intercepted cleanly at umbrella dome!)
+      for (const drop of rainDrops) {
+        drop.mesh.visible = cloudVisible;
+        if (!cloudVisible) continue;
+        const wx = s.cloud.x + drop.ox;
+        const wz = s.cloud.z + drop.oz;
+        const hitUmb = Math.hypot(wx - s.umb.x, wz - s.umb.z) < UMB_RADIUS * 0.96;
+        const floorY = hitUmb ? UMB_Y + 0.18 : 0.1;
+        const span = 4.35 - floorY;
+        const prog = (drop.phase + t * (drop.speed / 4.35)) % 1;
+        const y = 4.35 - prog * span;
+        drop.mesh.position.set(wx, y, wz);
+        drop.mesh.scale.y = hitUmb ? 0.72 : 1.0;
+      }
+
+      // Canopy impact splashes when under rain
+      for (const sp of canopySplashes) {
+        sp.mesh.visible = s.catching > 0.05 && cloudVisible;
+        if (!sp.mesh.visible) continue;
+        const cyc = (sp.t + t * 1.9) % 1;
+        sp.mesh.position.set(s.umb.x + sp.ox, UMB_Y + 0.25, s.umb.z + sp.oz);
+        sp.mesh.scale.setScalar(0.5 + cyc * 1.6);
+        sp.mesh.material.opacity = (1 - cyc) * 0.55 * s.catching;
+      }
+
+      // Pouring stream from umbrella rim into target pot
+      if (s.pouringPot && s.umb.water > 0.005) {
+        streamGroup.visible = true;
+        const pot = s.pouringPot;
+        const rimX = s.umb.x + s.lastPourDir.x * (UMB_RADIUS * 0.88);
+        const rimZ = s.umb.z + s.lastPourDir.y * (UMB_RADIUS * 0.88);
+        const rimY = UMB_Y - 0.14;
+        const potX = pot.x;
+        const potY = 0.52;
+        const potZ = pot.z;
+
+        for (let i = 0; i < streamSegs.length; i++) {
+          const u = ((i / streamSegs.length) + t * 2.4) % 1;
+          const u2 = Math.min(1, u + 0.06);
+          const easeU = u * u * 0.72 + u * 0.28;
+          const easeU2 = u2 * u2 * 0.72 + u2 * 0.28;
+          const x = lerp(rimX, potX, u);
+          const z = lerp(rimZ, potZ, u);
+          const y = lerp(rimY, potY, easeU);
+          const x2 = lerp(rimX, potX, u2);
+          const z2 = lerp(rimZ, potZ, u2);
+          const y2 = lerp(rimY, potY, easeU2);
+          const seg = streamSegs[i];
+          seg.position.set(x, y, z);
+          dirVec.set(x2 - x, y2 - y, z2 - z).normalize();
+          seg.quaternion.setFromUnitVectors(upAxis, dirVec);
+          const thickness = 0.85 + Math.sin(u * Math.PI) * 0.45;
+          seg.scale.set(thickness, 1.15, thickness);
+        }
+
+        for (let i = 0; i < splashDrops.length; i++) {
+          const cyc = (i / splashDrops.length + t * 3.1) % 1;
+          const ang = i * 1.9 + t * 2.0;
+          const dist = cyc * 0.42;
+          const dy = Math.sin(cyc * Math.PI) * 0.32;
+          splashDrops[i].position.set(potX + Math.cos(ang) * dist, potY + dy, potZ + Math.sin(ang) * dist);
+          splashDrops[i].scale.setScalar(1 - cyc * 0.6);
+        }
+      } else {
+        streamGroup.visible = false;
+      }
+
+      // Update each pot & plant bloom visuals
+      for (const p of s.pots) {
+        const prog = p.progress;
+        // Darken wet soil as pot receives water
+        p.soilMat.color.setRGB(
+          lerp(0.165, 0.08, prog),
+          lerp(0.125, 0.11, prog),
+          lerp(0.114, 0.16, prog)
+        );
+        p.progressDisc.scale.setScalar(Math.max(0.01, prog));
+
+        if (p.bloomed) {
+          // Elastic bloom overshoot pop
+          const b = p.bloomAnim;
+          const pop = b < 0.45
+            ? lerp(0.85, 1.24, b / 0.45)
+            : lerp(1.24, 1.0, Math.min(1, (b - 0.45) / 0.55));
+          const sway = settings.reducedMotion ? 0 : Math.sin(t * 2.1 + p.x) * 0.05;
+          p.stem.scale.y = 1.05 * pop;
+          p.stem.position.y = 0.44 * pop;
+          p.flowerHead.position.y = 0.88 * pop;
+          p.flowerHead.rotation.y = t * 0.45;
+          p.flowerHead.rotation.z = sway;
+          p.leaves.forEach((lf, idx) => {
+            lf.scale.set(1.55 * pop, 0.32, 0.78 * pop);
+            lf.position.y = (0.3 + (idx % 2) * 0.16) * pop;
+          });
+          p.petals.forEach((pt, idx) => {
+            const ang = (idx / 6) * Math.PI * 2;
+            const spread = 0.24 * pop;
+            pt.scale.set(1.45 * pop, 0.36, 0.78 * pop);
+            pt.position.set(Math.cos(ang) * spread, 0.02, Math.sin(ang) * spread);
+            pt.rotation.z = 0.28;
+          });
+          p.budMat.emissiveIntensity = 1.25 + Math.sin(t * 3 + p.x) * 0.15;
+          p.targetRingMat.color.set(p.bloomColor);
+          p.targetRingMat.opacity = 0.35;
+
+          // Rising luminous pollen motes
+          for (const m of p.motes) {
+            const cyc = (m.phase + t * 0.42) % 1;
+            m.mesh.position.set(
+              Math.cos(m.ang + t * 0.8) * (0.18 + cyc * 0.22),
+              1.15 + cyc * 1.15,
+              Math.sin(m.ang + t * 0.8) * (0.18 + cyc * 0.22)
+            );
+            m.mesh.material.opacity = Math.sin(cyc * Math.PI) * 0.8;
+          }
+        } else {
+          // Dormant / growing sprout state
+          const pulse = 0.42 + Math.sin(t * 3.4 + p.x) * 0.18;
+          p.targetRingMat.color.set(s.pouringPot === p ? '#a9fff0' : '#6df5d8');
+          p.targetRingMat.opacity = s.pouringPot === p ? 0.92 : pulse;
+          p.targetRing.scale.setScalar(s.pouringPot === p ? 1.12 : 1 + Math.sin(t * 3.4 + p.x) * 0.04);
+
+          const grow = 0.22 + prog * 0.78;
+          p.stem.scale.y = grow;
+          p.stem.position.y = 0.42 * grow;
+          p.flowerHead.position.y = 0.82 * grow + 0.05;
+          p.leaves.forEach((lf, idx) => {
+            const leafScale = 0.35 + prog * 0.9;
+            lf.scale.set(1.35 * leafScale, 0.32, 0.68 * leafScale);
+            lf.position.y = (0.14 + prog * 0.2 + (idx % 2) * 0.1) * grow;
+          });
+          p.petals.forEach((pt, idx) => {
+            const ang = (idx / 6) * Math.PI * 2;
+            const closedSpread = 0.08 + prog * 0.1;
+            pt.scale.set(0.6 + prog * 0.6, 0.32, 0.5 + prog * 0.2);
+            pt.position.set(Math.cos(ang) * closedSpread, 0.02, Math.sin(ang) * closedSpread);
+            pt.rotation.z = -0.75 + prog * 0.65;
+          });
+          p.budMat.emissiveIntensity = 0.35 + prog * 0.65 + (s.pouringPot === p ? 0.25 : 0);
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    function resize(width, height) {
+      if (!(width > 0 && height > 0)) return;
+      const aspect = width / height;
+      const baseFov = 42;
+      camera.aspect = aspect;
+      if (aspect < 16 / 9) {
+        const halfTan = Math.tan((baseFov * Math.PI) / 360) * ((16 / 9) / aspect);
+        camera.fov = Math.min(72, (2 * Math.atan(halfTan) * 180) / Math.PI);
+      } else {
+        camera.fov = baseFov;
+      }
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height, false);
+    }
+
+    return { start, update, render, resize };
+  },
+});
+</script>
+</body>
+</html>

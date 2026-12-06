@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Whipwake</title>
+</head>
+<body>
+<script type="module">
+  import { mountGame } from '../../base/arcade-kit.js';
+
+  const courses = [
+    {name:'First Cast', hint:'At the amber marker, steer Left and let the blue weight swing into the ring.', rings:[[415,-102,32]], need:1, speed:115},
+    {name:'One Sweep', hint:'Turn early and keep the weight moving. Break one of the two rings to clear.', rings:[[650,-103,27],[780,-105,30]], need:1, speed:128},
+    {name:'Switch Banks', hint:'Turn toward each target early. Let the trailing weight follow the swing.', rings:[[635,-110,25],[1130,110,26],[1600,-106,26]], need:2, speed:138},
+    {name:'Glass Jetty', hint:'Keep the boat inside the pilings. Let the weight reach outward.', rings:[[620,-110,24],[1010,-106,25],[1450,110,26],[1850,112,23]], need:2, speed:149, bend:19},
+    {name:'Long S', hint:'Brake on the approach if you need a little more room to set up.', rings:[[660,113,25],[1130,-112,23],[1620,110,25],[2100,-115,23]], need:3, speed:156, bend:24},
+    {name:'Last Light', hint:'Read the next ring before the rope goes slack. Clear four to finish.', rings:[[620,-112,24],[990,113,24],[1400,-110,22],[1820,-113,24],[2210,114,25],[2630,110,25]], need:4, speed:169, bend:29},
+  ];
+
+  mountGame({
+    id:'whipwake',
+    title:'Whipwake',
+    tagline:'A taut rope, a heavy buoy, and a harbor full of glass.',
+    controls:'← / → steer · ↑ accelerate · ↓ brake',
+    accent:'#62f2dc',
+    levels:courses.map(({name,hint})=>({name,hint})),
+    mode:'2d',
+    setup({ctx,input,win,lose,hint,sfx,settings}) {
+      const W=960,H=540,CX=480,BOAT_Y=335,ROPE=108;
+      const TAU=Math.PI*2;
+      let level,rings,boat,bob,fx,wake,time,score,finish,bumpCooldown,trailTimer,hintText,done;
+
+      function start(index) {
+        level=courses[index];
+        rings=level.rings.map(([s,x,r])=>({s,x,r,broken:false,passed:false}));
+        boat={x:0,s:0,vx:0,vs:level.speed,angle:0,spin:0};
+        bob={x:0,s:-ROPE};
+        fx=[]; wake=[]; time=0; score=0; bumpCooldown=0; trailTimer=0; done=false;
+        hintText='';
+        finish=rings.at(-1).s+230;
+        setHint(level.hint);
+      }
+
+      function setHint(text) {
+        if (text === hintText) return;
+        hintText=text;
+        hint(text);
+      }
+
+      function routeCenter(s) {
+        return (level.bend || 0)*Math.sin(s*.009);
+      }
+
+      function shatter(target) {
+        target.broken=true;
+        score++;
+        sfx('score');
+        const pieces=settings.reducedMotion ? 9 : 24;
+        for(let i=0;i<pieces;i++) {
+          const a=TAU*i/pieces;
+          const v=58+Math.random()*104;
+          fx.push({x:routeCenter(target.s)+target.x,s:target.s,vx:Math.cos(a)*v,vs:Math.sin(a)*v,
+            ttl:.48+Math.random()*.27,spin:a});
+        }
+        setHint(score >= level.need ? 'Quota met. Steer through the striped finish gate.' : 'Glass broken. Get ready for the next ring.');
+      }
+
+      function update(dt) {
+        if(done)return;
+        time+=dt;
+        bumpCooldown=Math.max(0,bumpCooldown-dt);
+        const steer=Number(input.down('ArrowRight'))-Number(input.down('ArrowLeft'));
+        const desiredSpeed=level.speed+(input.down('ArrowUp')?74:0)-(input.down('ArrowDown')?57:0);
+        boat.vs+=(desiredSpeed-boat.vs)*Math.min(1,dt*2.9);
+        const oldVx=boat.vx;
+        boat.vx+=(steer*186-boat.vx)*Math.min(1,dt*(steer?5.1:3.45));
+        boat.s+=boat.vs*dt;
+        const center=routeCenter(boat.s);
+        boat.x+=boat.vx*dt;
+        const off=boat.x-center;
+        if(Math.abs(off)>68) {
+          if(bumpCooldown===0 && Math.abs(boat.vx)>110) {
+            boat.vs*=.82;
+            bumpCooldown=.45;
+            sfx('hit');
+          }
+          boat.x=center+Math.sign(off)*68;
+          boat.vx*=.83;
+        }
+        const accel=(boat.vx-oldVx)/Math.max(.001,dt);
+        boat.spin+=(-4.8*Math.sin(boat.angle)-1.58*boat.spin
+          -1.13*accel/ROPE*Math.cos(boat.angle))*dt;
+        boat.angle+=boat.spin*dt;
+        if(Math.abs(boat.angle)>1.42) {
+          boat.angle=Math.sign(boat.angle)*1.42;
+          boat.spin*=.45;
+        }
+        bob={x:boat.x+ROPE*Math.sin(boat.angle),s:boat.s-ROPE*Math.cos(boat.angle)};
+
+        for(const target of rings) {
+          if(target.passed||target.broken)continue;
+          if(Math.hypot(bob.x-(routeCenter(target.s)+target.x),bob.s-target.s)<target.r+11) shatter(target);
+          else if(boat.s-target.s>ROPE+target.r+13) {
+            target.passed=true;
+            if(score<level.need)setHint('Missed that arc. Start your turn a little earlier on the next pass.');
+          }
+        }
+
+        trailTimer+=dt;
+        if(trailTimer>.028) {
+          trailTimer=0;
+          wake.push({x:boat.x,s:boat.s-15,ttl:1.0});
+        }
+        for(const point of wake) point.ttl-=dt;
+        wake=wake.filter(point=>point.ttl>0);
+        for(const shard of fx) {
+          shard.x+=shard.vx*dt;
+          shard.s+=shard.vs*dt;
+          shard.ttl-=dt;
+        }
+        fx=fx.filter(shard=>shard.ttl>0);
+
+        if(boat.s>=finish) {
+          done=true;
+          const summary=score+' of '+rings.length+' rings shattered';
+          if(score>=level.need) win(summary);
+          else lose(summary+' · need '+level.need+' to clear');
+        }
+      }
+
+      function sx(x) {return CX+x;}
+      function sy(s) {return BOAT_Y+boat.s-s;}
+
+      function stroke(color,width) {ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();}
+
+      function water() {
+        const gradient=ctx.createLinearGradient(0,0,W,H);
+        gradient.addColorStop(0,'#071125');
+        gradient.addColorStop(.5,'#102946');
+        gradient.addColorStop(1,'#081e2e');
+        ctx.fillStyle=gradient; ctx.fillRect(0,0,W,H);
+        const top=boat.s+BOAT_Y+50;
+        const bottom=boat.s+BOAT_Y-H-60;
+        for(const side of [-1,1]) {
+          ctx.beginPath();
+          ctx.moveTo(side<0?0:W,-20);
+          for(let s=top;s>=bottom;s-=14)ctx.lineTo(sx(routeCenter(s)+side*218),sy(s));
+          ctx.lineTo(side<0?0:W,H+20);ctx.closePath();
+          ctx.fillStyle='#0b1523';ctx.fill();
+          ctx.beginPath();
+          for(let s=top;s>=bottom;s-=10)ctx.lineTo(sx(routeCenter(s)+side*218),sy(s));
+          stroke('#2b5364',4);
+          for(let s=Math.floor(bottom/88)*88;s<top;s+=88) {
+            const x=sx(routeCenter(s)+side*221),y=sy(s);
+            ctx.fillStyle='#253244';ctx.fillRect(x-10,y-6,20,12);
+            ctx.fillStyle='#ffd182'; ctx.fillRect(x-3,y-8,6,4);
+          }
+          ctx.setLineDash([10,14]);ctx.beginPath();
+          for(let s=top;s>=bottom;s-=10)ctx.lineTo(sx(routeCenter(s)+side*74),sy(s));
+          stroke('#5ba5ae68',2);ctx.setLineDash([]);
+        }
+        for(let row=Math.floor(bottom/31); row<top/31; row++) {
+          const s=row*31;
+          for(let col=-5;col<=5;col++) {
+            const x=col*38+Math.sin(row*12.7+col*4.5)*16;
+            const y=sy(s)+Math.sin(time*3+col+row)*3;
+            ctx.strokeStyle=(row+col)%5===0 ? '#63cecf49' : '#40718f48';
+            ctx.lineWidth=1;
+            ctx.beginPath();ctx.moveTo(sx(x),y);ctx.lineTo(sx(x+13+(row+120)%8),y+1);ctx.stroke();
+          }
+        }
+        const fy=sy(finish);
+        if(fy>-20&&fy<H+20) {
+          for(let col=0;col<12;col++) {
+            ctx.fillStyle=col%2?'#173548':'#bddde1';
+            ctx.fillRect(sx(routeCenter(finish)-72+12*col),fy-6,12,12);
+          }
+        }
+      }
+
+      function render() {
+        water();
+        const guide=rings.find(target=>!target.broken&&!target.passed);
+        if(guide&&time<16) {
+          const marker=guide.s-100;
+          const yy=sy(marker),xx=sx(routeCenter(marker));
+          if(yy>16&&yy<H+14) {
+            ctx.fillStyle='#ffd182';
+            ctx.beginPath();ctx.moveTo(xx-8,yy);ctx.lineTo(xx,yy-12);ctx.lineTo(xx+8,yy);ctx.closePath();ctx.fill();
+            if(level===courses[0]) {
+              ctx.font='600 12px system-ui';ctx.textAlign='center';
+              ctx.fillText('STEER LEFT',xx+106,yy);
+            }
+          }
+        }
+        for(const target of rings) {
+          if(target.broken)continue;
+          const x=sx(routeCenter(target.s)+target.x),y=sy(target.s);
+          if(y< -35||y>H+35)continue;
+          ctx.save();ctx.globalAlpha=target.passed?.2:1;
+          ctx.shadowColor='#ff87bd';ctx.shadowBlur=target.passed?0:19;
+          ctx.fillStyle='#271735';ctx.beginPath();ctx.arc(x,y,target.r,0,TAU);ctx.fill();
+          ctx.beginPath();ctx.arc(x,y,target.r,0,TAU);stroke('#ff82ba',5);
+          ctx.shadowBlur=0;
+          ctx.beginPath();ctx.arc(x,y,target.r-5,0,TAU);stroke('#ffd8eb',1.5);
+          ctx.beginPath();ctx.moveTo(x-6,y);ctx.lineTo(x+6,y);ctx.moveTo(x,y-6);ctx.lineTo(x,y+6);stroke('#f897b599',1.5);
+          ctx.restore();
+        }
+        for(const point of wake) {
+          const spread=11+(1-point.ttl)*32,y=sy(point.s);
+          ctx.strokeStyle='rgba(137,215,236,'+point.ttl*.52+')';ctx.lineWidth=2;
+          ctx.beginPath();ctx.moveTo(sx(point.x-spread),y+5);ctx.lineTo(sx(point.x-7),y);
+          ctx.moveTo(sx(point.x+7),y);ctx.lineTo(sx(point.x+spread),y+5);ctx.stroke();
+        }
+        for(const shard of fx) {
+          ctx.save();ctx.translate(sx(shard.x),sy(shard.s));ctx.rotate(shard.spin+time*5);ctx.globalAlpha=Math.min(1,shard.ttl*2.7);
+          ctx.fillStyle='#ffd0ec';ctx.beginPath();ctx.moveTo(-3,-6);ctx.lineTo(4,-1);ctx.lineTo(-1,5);ctx.closePath();ctx.fill();ctx.restore();
+        }
+        const bx=sx(boat.x),wx=sx(bob.x),wy=sy(bob.s);
+        ctx.beginPath();ctx.moveTo(bx,BOAT_Y+13);ctx.lineTo(wx,wy);stroke('#99fff1',2.7);
+        ctx.save();ctx.shadowColor='#39eee1';ctx.shadowBlur=17;
+        ctx.fillStyle='#30a9bd';ctx.beginPath();ctx.arc(wx,wy,13,0,TAU);ctx.fill();
+        ctx.shadowBlur=0;ctx.beginPath();ctx.arc(wx,wy,11,0,TAU);stroke('#b6fff4',2.6);
+        ctx.beginPath();ctx.moveTo(wx-7,wy);ctx.lineTo(wx+7,wy);stroke('#edfffb',2);ctx.restore();
+        ctx.save();ctx.translate(bx,BOAT_Y);ctx.rotate(boat.vx/430);
+        ctx.fillStyle='#55f4d8';ctx.beginPath();ctx.moveTo(0,-23);ctx.lineTo(12,-7);ctx.lineTo(11,16);
+        ctx.lineTo(-11,16);ctx.lineTo(-12,-7);ctx.closePath();ctx.fill();
+        ctx.fillStyle='#153c53';ctx.fillRect(-7,-4,14,10);
+        ctx.fillStyle='#efeabf';ctx.fillRect(-9,12,18,3);ctx.restore();
+        ctx.textAlign='left';ctx.font='800 24px system-ui';ctx.fillStyle='#ecfff9';
+        ctx.fillText(score+' / '+level.need,34,54);
+        ctx.font='600 12px system-ui';ctx.fillStyle='#88c5ce';
+        ctx.fillText('RINGS TO CLEAR',35,73);
+        ctx.fillStyle='#243c50';ctx.fillRect(34,89,116,4);
+        ctx.fillStyle='#68edda';ctx.fillRect(34,89,116*Math.min(1,boat.s/finish),4);
+      }
+
+      start(0);
+      return {start,update,render};
+    },
+  });
+</script>
+</body>
+</html>

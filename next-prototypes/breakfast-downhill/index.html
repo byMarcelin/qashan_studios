@@ -1,0 +1,1442 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Breakfast Downhill</title>
+  <style>
+    .bd-hud-stats {
+      position: absolute;
+      bottom: clamp(.5rem, 2vw, 1rem);
+      left: clamp(.5rem, 2vw, 1rem);
+      display: flex;
+      gap: .55rem;
+      align-items: center;
+      pointer-events: none;
+      font: 600 14px/1.2 system-ui, sans-serif;
+      color: #f5f3ed;
+    }
+    .bd-pill {
+      padding: .4rem .7rem;
+      border-radius: .5rem;
+      background: #101416dd;
+      border: 1px solid #ffffff26;
+      backdrop-filter: blur(4px);
+      white-space: nowrap;
+    }
+    .bd-pill strong { color: #ffcf4a; }
+    .bd-world-prompt {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      padding: .38rem .7rem;
+      border-radius: .55rem;
+      background: #182028eb;
+      border: 1.5px solid #ffcf4a;
+      color: #fff8e5;
+      font: 700 14px/1.2 system-ui, sans-serif;
+      box-shadow: 0 6px 20px #0006;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    .bd-world-prompt::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: 100%;
+      transform: translateX(-50%);
+      border: 6px solid transparent;
+      border-top-color: #ffcf4a;
+    }
+    .bd-callout {
+      position: absolute;
+      left: 50%;
+      top: 22%;
+      transform: translate(-50%, -50%);
+      padding: .42rem .85rem;
+      border-radius: 999px;
+      background: #ffcf4af0;
+      color: #182028;
+      font: 800 15px/1.2 system-ui, sans-serif;
+      letter-spacing: .03em;
+      pointer-events: none;
+      box-shadow: 0 8px 24px #0005;
+      opacity: 0;
+      transition: opacity .15s ease;
+    }
+    .bd-callout.is-visible { opacity: 1; }
+    .arcade[data-screen]:not([data-screen="play"]) .bd-hud-stats,
+    .arcade[data-screen]:not([data-screen="play"]) .bd-world-prompt,
+    .arcade[data-screen]:not([data-screen="play"]) .bd-callout {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+import { mountGame } from '../../base/arcade-kit.js';
+
+const STORAGE_BEST_KEY = 'qashan.breakfast-downhill.best';
+const GRAVITY = 13.5;
+const FLIP_VH = 8.45;
+const REST_H = 0.27;
+const CATCH_H = 0.29;
+const RAIL_CLEAR_BOTTOM = 0.45;
+const SKILLET_RADIUS_VIS = 0.92;
+
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const mix = (a, b, t) => a + (b - a) * t;
+const smoothstep = t => {
+  const c = clamp(t, 0, 1);
+  return c * c * (3 - 2 * c);
+};
+
+const LEVELS = [
+  {
+    name: 'Morning Pass',
+    hint: 'Steer with Arrows · Press Space to flip the egg over the rail, then catch it!',
+    length: 88,
+    slope: 0.088,
+    baseSpeed: 8.6,
+    catchRadius: 1.24,
+    rails: [{ s: 32, height: 1.15 }],
+    nodes: [
+      [0, 0, 3.8],
+      [88, 0, 3.8],
+    ],
+    islands: [],
+    promptRailIndex: 0,
+  },
+  {
+    name: 'Shifted Catch',
+    hint: 'Steer right before pressing Space so the egg arcs toward the shifted ramp.',
+    length: 108,
+    slope: 0.092,
+    baseSpeed: 9.0,
+    catchRadius: 1.08,
+    rails: [{ s: 36, height: 1.2 }],
+    nodes: [
+      [0, -2.0, 3.1],
+      [30, -2.0, 3.1],
+      [50, 2.3, 3.0],
+      [108, 2.3, 3.0],
+    ],
+    islands: [],
+  },
+  {
+    name: 'Under the Counter',
+    hint: 'Flip the egg over the counter rail while steering the skillet around the lower bend.',
+    length: 118,
+    slope: 0.095,
+    baseSpeed: 9.3,
+    catchRadius: 1.04,
+    rails: [{ s: 40, height: 1.24, wideSpan: [-2.05, 6.85] }],
+    nodes: [
+      [0, 0, 2.9],
+      [25, 0, 2.9],
+      [40, 3.8, 2.75],
+      [56, 0, 2.9],
+      [118, 0, 2.9],
+    ],
+    islands: [{ s: 40, x: -0.7, width: 3.1, length: 9.2 }],
+  },
+  {
+    name: 'Hot Service',
+    hint: 'Faster downhill grade! Flip earlier before the tall rail (Down brakes, Up boosts).',
+    length: 138,
+    slope: 0.118,
+    baseSpeed: 11.7,
+    catchRadius: 1.0,
+    rails: [{ s: 48, height: 1.38 }],
+    nodes: [
+      [0, 0, 3.0],
+      [40, 0, 2.95],
+      [66, -1.9, 2.85],
+      [138, -1.9, 2.9],
+    ],
+    islands: [],
+  },
+  {
+    name: 'Double Flip',
+    hint: 'Catch the first egg cleanly, then line up right away for the second rail.',
+    length: 142,
+    slope: 0.098,
+    baseSpeed: 9.8,
+    catchRadius: 0.98,
+    rails: [
+      { s: 34, height: 1.2 },
+      { s: 70, height: 1.26 },
+    ],
+    nodes: [
+      [0, -1.6, 2.9],
+      [28, -1.6, 2.85],
+      [48, 1.8, 2.8],
+      [64, 1.8, 2.8],
+      [84, -1.3, 2.8],
+      [142, -1.3, 2.85],
+    ],
+    islands: [],
+  },
+  {
+    name: 'Rush Breakfast',
+    hint: 'Three alternating bends—lead each flip and meet the landing shadow at the rim.',
+    length: 174,
+    slope: 0.104,
+    baseSpeed: 10.4,
+    catchRadius: 0.95,
+    rails: [
+      { s: 34, height: 1.2, wideSpan: [-6.15, 2.05] },
+      { s: 78, height: 1.28, wideSpan: [-2.05, 6.35] },
+      { s: 122, height: 1.32 },
+    ],
+    nodes: [
+      [0, 0.4, 2.85],
+      [22, 0.4, 2.85],
+      [34, -3.2, 2.65],
+      [48, -0.4, 2.8],
+      [66, -0.4, 2.8],
+      [78, 3.4, 2.65],
+      [94, 0.5, 2.8],
+      [114, 0.5, 2.8],
+      [136, -2.1, 2.75],
+      [174, -1.2, 2.9],
+    ],
+    islands: [
+      { s: 34, x: 0.9, width: 2.7, length: 8.2 },
+      { s: 78, x: -0.9, width: 2.7, length: 8.2 },
+    ],
+  },
+];
+
+function trackAt(level, s) {
+  const nodes = level.nodes;
+  if (s <= nodes[0][0]) {
+    return { centerX: nodes[0][1], halfWidth: nodes[0][2], slopeX: 0 };
+  }
+  const last = nodes[nodes.length - 1];
+  if (s >= last[0]) {
+    return { centerX: last[1], halfWidth: last[2], slopeX: 0 };
+  }
+  for (let i = 0; i < nodes.length - 1; i++) {
+    const [s0, x0, w0] = nodes[i];
+    const [s1, x1, w1] = nodes[i + 1];
+    if (s >= s0 && s <= s1) {
+      const span = Math.max(0.001, s1 - s0);
+      const t = (s - s0) / span;
+      const st = smoothstep(t);
+      const dst = 6 * t * (1 - t) / span;
+      return {
+        centerX: mix(x0, x1, st),
+        halfWidth: mix(w0, w1, st),
+        slopeX: (x1 - x0) * dst,
+      };
+    }
+  }
+  return { centerX: last[1], halfWidth: last[2], slopeX: 0 };
+}
+
+function loadRecords() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_BEST_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveRecords(records) {
+  try {
+    localStorage.setItem(STORAGE_BEST_KEY, JSON.stringify(records));
+  } catch {}
+}
+
+function makeEnamelTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+
+  const cols = 8;
+  const rows = 8;
+  const tw = canvas.width / cols;
+  const th = canvas.height / rows;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const even = (r + c) % 2 === 0;
+      ctx.fillStyle = even ? '#fff7e4' : '#c6ece2';
+      ctx.fillRect(c * tw, r * th, tw, th);
+
+      ctx.fillStyle = even ? '#ffffff55' : '#ffffff38';
+      ctx.fillRect(c * tw + 4, r * th + 4, tw - 8, 8);
+    }
+  }
+
+  // Enamel grout grid
+  ctx.strokeStyle = '#9ac6ba';
+  ctx.lineWidth = 4;
+  for (let i = 0; i <= cols; i++) {
+    ctx.beginPath();
+    ctx.moveTo(i * tw, 0);
+    ctx.lineTo(i * tw, canvas.height);
+    ctx.stroke();
+  }
+  for (let j = 0; j <= rows; j++) {
+    ctx.beginPath();
+    ctx.moveTo(0, j * th);
+    ctx.lineTo(canvas.width, j * th);
+    ctx.stroke();
+  }
+
+  // Sunny coral edge bands
+  ctx.fillStyle = '#f26a4b';
+  ctx.fillRect(0, 0, 26, canvas.height);
+  ctx.fillRect(canvas.width - 26, 0, 26, canvas.height);
+  ctx.fillStyle = '#ffd56a';
+  ctx.fillRect(26, 0, 8, canvas.height);
+  ctx.fillRect(canvas.width - 34, 0, 8, canvas.height);
+
+  // Subtle center lane guideline
+  ctx.fillStyle = '#ef6a4b36';
+  for (let y = 16; y < canvas.height; y += 64) {
+    ctx.fillRect(canvas.width / 2 - 6, y, 12, 34);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function makeRailStripeTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#f05f43';
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.fillStyle = '#ffe59c';
+  for (let x = -64; x < 320; x += 48) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 22, 0);
+    ctx.lineTo(x - 10, 64);
+    ctx.lineTo(x - 32, 64);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(6, 1);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makePlateTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fffaf0';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Classic diner checkered rim
+  const cx = 256;
+  const cy = 256;
+  for (let a = 0; a < 24; a++) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, 248, (a / 24) * Math.PI * 2, ((a + 1) / 24) * Math.PI * 2);
+    ctx.closePath();
+    ctx.fillStyle = a % 2 === 0 ? '#f16548' : '#fff6e3';
+    ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.arc(cx, cy, 206, 0, Math.PI * 2);
+  ctx.fillStyle = '#fffdf7';
+  ctx.fill();
+
+  ctx.strokeStyle = '#ffbf3f';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 186, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+class KitchenAudio {
+  constructor(settings) {
+    this.settings = settings;
+    this.ctx = null;
+  }
+
+  ensure() {
+    if (this.settings.muted) return null;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!this.ctx) this.ctx = new AudioCtx();
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    return this.ctx.state === 'running' ? this.ctx : null;
+  }
+
+  flip() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Cast-iron pan flick + upward airy pitch
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(240, now);
+    osc.frequency.exponentialRampToValueAtTime(640, now + 0.14);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.17);
+
+    const ping = ctx.createOscillator();
+    const pingGain = ctx.createGain();
+    ping.type = 'sine';
+    ping.frequency.setValueAtTime(880, now);
+    ping.frequency.exponentialRampToValueAtTime(1180, now + 0.08);
+    pingGain.gain.setValueAtTime(0.06, now);
+    pingGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    ping.connect(pingGain).connect(ctx.destination);
+    ping.start(now);
+    ping.stop(now + 0.11);
+  }
+
+  catchEgg(isRim) {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Warm skillet thump
+    const thump = ctx.createOscillator();
+    const thumpGain = ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(195, now);
+    thump.frequency.exponentialRampToValueAtTime(88, now + 0.12);
+    thumpGain.gain.setValueAtTime(0.18, now);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    thump.connect(thumpGain).connect(ctx.destination);
+    thump.start(now);
+    thump.stop(now + 0.15);
+
+    // Sizzle burst
+    const len = Math.floor(ctx.sampleRate * 0.14);
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 3200;
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.08, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    noise.connect(filter).connect(noiseGain).connect(ctx.destination);
+    noise.start(now);
+
+    if (isRim) {
+      const bell = ctx.createOscillator();
+      const bellGain = ctx.createGain();
+      bell.type = 'sine';
+      bell.frequency.setValueAtTime(1046, now + 0.02);
+      bell.frequency.exponentialRampToValueAtTime(1318, now + 0.16);
+      bellGain.gain.setValueAtTime(0.08, now + 0.02);
+      bellGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      bell.connect(bellGain).connect(ctx.destination);
+      bell.start(now + 0.02);
+      bell.stop(now + 0.19);
+    }
+  }
+
+  clang() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [420, 685].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx === 0 ? 'square' : 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.72, now + 0.24);
+      g.gain.setValueAtTime(0.09, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.26);
+    });
+  }
+
+  splat() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(170, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.2);
+    g.gain.setValueAtTime(0.11, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.23);
+  }
+
+  serve() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [784, 987.77, 1174.66].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + i * 0.055);
+      g.gain.setValueAtTime(0.09, now + i * 0.055);
+      g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.055 + 0.28);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(now + i * 0.055);
+      osc.stop(now + i * 0.055 + 0.3);
+    });
+  }
+}
+
+mountGame({
+  id: 'breakfast-downhill',
+  title: 'Breakfast Downhill',
+  tagline: 'Flip the sizzling egg over stainless pass rails and steer your rolling skillet underneath to catch it.',
+  controls: 'Arrows steer & control speed · Space flips egg · R restarts · Esc pauses',
+  accent: '#ffcf4a',
+  mode: '3d',
+  levels: LEVELS.map(({ name, hint }) => ({ name, hint })),
+  setup({ canvas, stage, input, win, lose, hint, sfx, settings }) {
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#ffe0be');
+    scene.fog = new THREE.Fog('#ffe0be', 48, 128);
+
+    const camera = new THREE.PerspectiveCamera(50, 960 / 540, 0.2, 180);
+
+    // Sunny kitchen lighting
+    const hemi = new THREE.HemisphereLight('#fffbf0', '#d8a67c', 0.92);
+    scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight('#fff2d4', 1.45);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 75;
+    sun.shadow.camera.left = -18;
+    sun.shadow.camera.right = 18;
+    sun.shadow.camera.top = 22;
+    sun.shadow.camera.bottom = -18;
+    sun.shadow.bias = -0.0008;
+    scene.add(sun);
+    scene.add(sun.target);
+
+    const enamelTex = makeEnamelTexture();
+    const railStripeTex = makeRailStripeTexture();
+    const plateTex = makePlateTexture();
+
+    const worldGroup = new THREE.Group();
+    scene.add(worldGroup);
+
+    const kitchenAudio = new KitchenAudio(settings);
+
+    // Extra UI elements mounted in stage
+    const hudStats = document.createElement('div');
+    hudStats.className = 'bd-hud-stats';
+    stage.append(hudStats);
+
+    const worldPrompt = document.createElement('div');
+    worldPrompt.className = 'bd-world-prompt';
+    worldPrompt.hidden = true;
+    stage.append(worldPrompt);
+
+    const callout = document.createElement('div');
+    callout.className = 'bd-callout';
+    stage.append(callout);
+
+    // Build Skillet Group
+    const skilletGroup = new THREE.Group();
+    const ironMat = new THREE.MeshStandardMaterial({ color: '#1e242c', roughness: 0.46, metalness: 0.36 });
+    const rimMat = new THREE.MeshStandardMaterial({ color: '#3b4552', roughness: 0.32, metalness: 0.62 });
+    const glowRimMat = new THREE.MeshBasicMaterial({ color: '#ffd24c', transparent: true, opacity: 0, side: THREE.DoubleSide });
+
+    const panFloor = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.76, 0.08, 32), ironMat);
+    panFloor.position.y = 0.05;
+    panFloor.castShadow = true;
+    panFloor.receiveShadow = true;
+    skilletGroup.add(panFloor);
+
+    const panWall = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 0.84, 0.23, 32, 1, true),
+      new THREE.MeshStandardMaterial({ color: '#222831', roughness: 0.44, metalness: 0.4, side: THREE.DoubleSide })
+    );
+    panWall.position.y = 0.16;
+    panWall.castShadow = true;
+    skilletGroup.add(panWall);
+
+    const panLip = new THREE.Mesh(new THREE.TorusGeometry(0.93, 0.042, 12, 36), rimMat);
+    panLip.rotation.x = Math.PI / 2;
+    panLip.position.y = 0.27;
+    panLip.castShadow = true;
+    skilletGroup.add(panLip);
+
+    const catchGlowRing = new THREE.Mesh(new THREE.RingGeometry(0.74, 0.92, 36), glowRimMat);
+    catchGlowRing.rotation.x = -Math.PI / 2;
+    catchGlowRing.position.y = 0.285;
+    skilletGroup.add(catchGlowRing);
+
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.075, 1.05), ironMat);
+    handle.position.set(0, 0.25, 1.38);
+    handle.rotation.x = -0.14;
+    handle.castShadow = true;
+    skilletGroup.add(handle);
+
+    const handleTip = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.028, 8, 16), rimMat);
+    handleTip.rotation.x = Math.PI / 2 - 0.14;
+    handleTip.position.set(0, 0.32, 1.9);
+    skilletGroup.add(handleTip);
+
+    scene.add(skilletGroup);
+
+    // Build Egg Group (fluffy ivory egg white + bright golden yolk)
+    const eggGroup = new THREE.Group();
+    const whiteMat = new THREE.MeshStandardMaterial({ color: '#fffbf0', roughness: 0.32, metalness: 0.02 });
+    const yolkMat = new THREE.MeshStandardMaterial({
+      color: '#ffaa14', roughness: 0.18, metalness: 0.05, emissive: '#ff8800', emissiveIntensity: 0.12,
+    });
+
+    const whiteBase = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.48, 0.09, 24), whiteMat);
+    whiteBase.scale.set(1.06, 1, 0.94);
+    whiteBase.castShadow = true;
+    eggGroup.add(whiteBase);
+
+    [
+      [0.24, 0.02, 0.16, 0.25],
+      [-0.26, 0.02, 0.12, 0.23],
+      [0.05, 0.02, -0.28, 0.24],
+      [-0.14, 0.02, -0.2, 0.2],
+    ].forEach(([lx, ly, lz, lr]) => {
+      const lobe = new THREE.Mesh(new THREE.CylinderGeometry(lr, lr * 1.04, 0.08, 16), whiteMat);
+      lobe.position.set(lx, ly, lz);
+      lobe.castShadow = true;
+      eggGroup.add(lobe);
+    });
+
+    const yolk = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.65),
+      yolkMat
+    );
+    yolk.scale.set(1.02, 0.84, 1.02);
+    yolk.position.set(0.02, 0.03, 0);
+    yolk.castShadow = true;
+    eggGroup.add(yolk);
+
+    scene.add(eggGroup);
+
+    // Splat mesh (shown on failure)
+    const splatGroup = new THREE.Group();
+    const splatWhite = new THREE.Mesh(new THREE.CircleGeometry(0.68, 24), whiteMat);
+    splatWhite.rotation.x = -Math.PI / 2;
+    splatGroup.add(splatWhite);
+    const splatYolk = new THREE.Mesh(new THREE.CircleGeometry(0.32, 20), yolkMat);
+    splatYolk.rotation.x = -Math.PI / 2;
+    splatYolk.position.set(0.08, 0.01, -0.04);
+    splatGroup.add(splatYolk);
+    splatGroup.visible = false;
+    scene.add(splatGroup);
+
+    // Predicted landing shadow + direct drop shadow
+    const landingShadowGroup = new THREE.Group();
+    const landingDark = new THREE.Mesh(
+      new THREE.CircleGeometry(0.46, 28),
+      new THREE.MeshBasicMaterial({ color: '#1b2230', transparent: true, opacity: 0.42, depthWrite: false })
+    );
+    landingDark.rotation.x = -Math.PI / 2;
+    landingShadowGroup.add(landingDark);
+
+    const landingRingMat = new THREE.MeshBasicMaterial({ color: '#ffcf4a', transparent: true, opacity: 0.92, depthWrite: false });
+    const landingRing = new THREE.Mesh(new THREE.RingGeometry(0.52, 0.68, 32), landingRingMat);
+    landingRing.rotation.x = -Math.PI / 2;
+    landingRing.position.y = 0.01;
+    landingShadowGroup.add(landingRing);
+    landingShadowGroup.visible = false;
+    scene.add(landingShadowGroup);
+
+    const eggAirShadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.38, 20),
+      new THREE.MeshBasicMaterial({ color: '#1b2230', transparent: true, opacity: 0.25, depthWrite: false })
+    );
+    eggAirShadow.rotation.x = -Math.PI / 2;
+    eggAirShadow.visible = false;
+    scene.add(eggAirShadow);
+
+    // Particle pool (butter sizzles / sparks)
+    const particles = [];
+    const particleGeo = new THREE.SphereGeometry(0.08, 8, 8);
+    function spawnParticles(x, y, z, color, count = 10, speed = 4.2) {
+      if (settings.reducedMotion) count = Math.min(count, 4);
+      for (let i = 0; i < count; i++) {
+        const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 });
+        const mesh = new THREE.Mesh(particleGeo, mat);
+        mesh.position.set(x, y, z);
+        scene.add(mesh);
+        const angle = (Math.PI * 2 * i) / count + Math.random() * 0.4;
+        const spd = speed * (0.5 + Math.random() * 0.7);
+        particles.push({
+          mesh,
+          vx: Math.cos(angle) * spd,
+          vy: 1.8 + Math.random() * 2.8,
+          vz: Math.sin(angle) * spd,
+          life: 0.42 + Math.random() * 0.22,
+          maxLife: 0.64,
+        });
+      }
+    }
+
+    function clearParticles() {
+      while (particles.length) {
+        const p = particles.pop();
+        scene.remove(p.mesh);
+        p.mesh.material.dispose();
+      }
+    }
+
+    let state = null;
+    let railVisuals = [];
+    let calloutTimer = 0;
+
+    function showCallout(text, duration = 0.85) {
+      callout.textContent = text;
+      callout.classList.add('is-visible');
+      calloutTimer = duration;
+    }
+
+    function buildLevelGeometry(level) {
+      while (worldGroup.children.length) {
+        const child = worldGroup.children.pop();
+        worldGroup.remove(child);
+        if (child.geometry) child.geometry.dispose();
+      }
+      railVisuals = [];
+
+      const segments = Math.ceil(level.length / 1.5);
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+
+      const curbLeftPos = [];
+      const curbLeftIdx = [];
+      const curbRightPos = [];
+      const curbRightIdx = [];
+      const curbH = 0.24;
+      const curbW = 0.26;
+
+      for (let i = 0; i <= segments; i++) {
+        const s = (i / segments) * level.length;
+        const y = -s * level.slope;
+        const { centerX, halfWidth } = trackAt(level, s);
+        const z = -s;
+
+        positions.push(centerX - halfWidth, y, z);
+        positions.push(centerX + halfWidth, y, z);
+        uvs.push(0, s * 0.16);
+        uvs.push(1, s * 0.16);
+
+        // Left curb box strip (outer edge)
+        const lxOut = centerX - halfWidth - curbW;
+        const lxIn = centerX - halfWidth;
+        curbLeftPos.push(lxOut, y, z, lxIn, y, z, lxIn, y + curbH, z, lxOut, y + curbH, z);
+
+        // Right curb box strip
+        const rxIn = centerX + halfWidth;
+        const rxOut = centerX + halfWidth + curbW;
+        curbRightPos.push(rxIn, y, z, rxOut, y, z, rxOut, y + curbH, z, rxIn, y + curbH, z);
+
+        if (i < segments) {
+          const base = i * 2;
+          indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+
+          const cb = i * 4;
+          const nb = (i + 1) * 4;
+          // Top and inner walls of curbs
+          curbLeftIdx.push(cb + 3, cb + 2, nb + 2, cb + 3, nb + 2, nb + 3);
+          curbLeftIdx.push(cb + 2, cb + 1, nb + 1, cb + 2, nb + 1, nb + 2);
+          curbLeftIdx.push(cb + 0, cb + 3, nb + 3, cb + 0, nb + 3, nb + 0);
+
+          curbRightIdx.push(cb + 3, cb + 2, nb + 2, cb + 3, nb + 2, nb + 3);
+          curbRightIdx.push(cb + 0, cb + 3, nb + 3, cb + 0, nb + 3, nb + 0);
+          curbRightIdx.push(cb + 2, cb + 1, nb + 1, cb + 2, nb + 1, nb + 2);
+        }
+      }
+
+      const rampGeo = new THREE.BufferGeometry();
+      rampGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      rampGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      rampGeo.setIndex(indices);
+      rampGeo.computeVertexNormals();
+
+      const rampMat = new THREE.MeshStandardMaterial({
+        map: enamelTex,
+        roughness: 0.34,
+        metalness: 0.06,
+      });
+      const rampMesh = new THREE.Mesh(rampGeo, rampMat);
+      rampMesh.receiveShadow = true;
+      worldGroup.add(rampMesh);
+
+      // Thick under-slab apron so ramp feels like a solid oversized kitchen ramp
+      const slabMat = new THREE.MeshStandardMaterial({ color: '#e9c7a4', roughness: 0.65 });
+      const curbMat = new THREE.MeshStandardMaterial({ color: '#cbd9dd', roughness: 0.28, metalness: 0.65 });
+
+      const buildCurb = (pos, idx) => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.setIndex(idx);
+        g.computeVertexNormals();
+        const m = new THREE.Mesh(g, curbMat);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        worldGroup.add(m);
+      };
+      buildCurb(curbLeftPos, curbLeftIdx);
+      buildCurb(curbRightPos, curbRightIdx);
+
+      // Kitchen backdrop walls & oversized counter props along the sides
+      const propCounterMat = new THREE.MeshStandardMaterial({ color: '#f3d7ba', roughness: 0.72 });
+      const mugMat = new THREE.MeshStandardMaterial({ color: '#78cbbd', roughness: 0.35 });
+      const ceramicMat = new THREE.MeshStandardMaterial({ color: '#fff8ec', roughness: 0.3 });
+      const butterMat = new THREE.MeshStandardMaterial({ color: '#ffdf6b', roughness: 0.4 });
+
+      for (let s = 12; s < level.length + 14; s += 20) {
+        const { centerX, halfWidth } = trackAt(level, Math.min(s, level.length));
+        const y = -s * level.slope - 2.6;
+        const side = (Math.floor(s / 20) % 2 === 0) ? -1 : 1;
+        const px = centerX + side * (halfWidth + 7.2);
+
+        const pedestal = new THREE.Mesh(new THREE.BoxGeometry(6, 4.5, 9), propCounterMat);
+        pedestal.position.set(px, y, -s);
+        pedestal.receiveShadow = true;
+        worldGroup.add(pedestal);
+
+        if (Math.floor(s / 20) % 3 === 0) {
+          const mug = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.25, 2.8, 20), mugMat);
+          mug.position.set(px, y + 3.6, -s);
+          mug.castShadow = true;
+          worldGroup.add(mug);
+        } else if (Math.floor(s / 20) % 3 === 1) {
+          const stack = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.8, 0.7, 24), ceramicMat);
+          stack.position.set(px, y + 2.6, -s);
+          worldGroup.add(stack);
+        } else {
+          const butter = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.1, 1.4), butterMat);
+          butter.position.set(px, y + 2.8, -s);
+          worldGroup.add(butter);
+        }
+      }
+
+      // Kitchen island obstacles (visually explains why the lower bend detours)
+      const islandMat = new THREE.MeshStandardMaterial({ color: '#f7e5cf', roughness: 0.55 });
+      const islandTopMat = new THREE.MeshStandardMaterial({ color: '#a8dbd1', roughness: 0.35 });
+      (level.islands || []).forEach(isl => {
+        const iy = -isl.s * level.slope;
+        const body = new THREE.Mesh(new THREE.BoxGeometry(isl.width, 0.88, isl.length), islandMat);
+        body.position.set(isl.x, iy + 0.42, -isl.s);
+        body.castShadow = true;
+        body.receiveShadow = true;
+        worldGroup.add(body);
+
+        const top = new THREE.Mesh(new THREE.BoxGeometry(isl.width + 0.22, 0.14, isl.length + 0.22), islandTopMat);
+        top.position.set(isl.x, iy + 0.91, -isl.s);
+        top.receiveShadow = true;
+        worldGroup.add(top);
+      });
+
+      // Stainless Pass Rails
+      const steelMat = new THREE.MeshStandardMaterial({ color: '#d7e2e7', roughness: 0.22, metalness: 0.8 });
+      const cautionMat = new THREE.MeshStandardMaterial({ map: railStripeTex, roughness: 0.38, metalness: 0.15 });
+      const underGlowMat = new THREE.MeshBasicMaterial({ color: '#45d1b5', transparent: true, opacity: 0.28, side: THREE.DoubleSide });
+
+      level.rails.forEach((rail, idx) => {
+        const tr = trackAt(level, rail.s);
+        const ry = -rail.s * level.slope;
+        const leftX = rail.wideSpan ? rail.wideSpan[0] : (tr.centerX - tr.halfWidth - 0.35);
+        const rightX = rail.wideSpan ? rail.wideSpan[1] : (tr.centerX + tr.halfWidth + 0.35);
+        const spanW = rightX - leftX;
+        const midX = (leftX + rightX) * 0.5;
+
+        const group = new THREE.Group();
+        group.position.set(0, ry, -rail.s);
+
+        // Stanchion posts at both ends
+        [leftX, rightX].forEach(px => {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, rail.height + 0.22, 14), steelMat);
+          post.position.set(px, (rail.height + 0.22) * 0.5, 0);
+          post.castShadow = true;
+          group.add(post);
+        });
+
+        // Top stainless rail cylinder
+        const topBar = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, spanW + 0.3, 16), steelMat);
+        topBar.rotation.z = Math.PI / 2;
+        topBar.position.set(midX, rail.height, 0);
+        topBar.castShadow = true;
+        group.add(topBar);
+
+        // Hazard bumper panel spanning from RAIL_CLEAR_BOTTOM up to rail.height
+        const bandH = rail.height - RAIL_CLEAR_BOTTOM - 0.06;
+        const band = new THREE.Mesh(new THREE.BoxGeometry(spanW, Math.max(0.24, bandH), 0.16), cautionMat);
+        band.position.set(midX, RAIL_CLEAR_BOTTOM + bandH * 0.5 + 0.02, 0);
+        band.castShadow = true;
+        group.add(band);
+
+        // Bottom stainless lip marking exact underpass clearance for the skillet
+        const lowLip = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, spanW + 0.2, 12), steelMat);
+        lowLip.rotation.z = Math.PI / 2;
+        lowLip.position.set(midX, RAIL_CLEAR_BOTTOM, 0);
+        group.add(lowLip);
+
+        // Mint underpass strip on ramp floor so player reads "pan fits under"
+        const floorStrip = new THREE.Mesh(
+          new THREE.PlaneGeometry(tr.halfWidth * 1.9, 1.5),
+          underGlowMat
+        );
+        floorStrip.rotation.x = -Math.PI / 2;
+        floorStrip.position.set(tr.centerX, 0.025, 0);
+        group.add(floorStrip);
+
+        // Status beacon lights on top of posts
+        const beaconMat = new THREE.MeshStandardMaterial({
+          color: '#ff9436', emissive: '#ff7020', emissiveIntensity: 0.7, roughness: 0.2,
+        });
+        [leftX, rightX].forEach(px => {
+          const cap = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 12), beaconMat);
+          cap.position.set(px, rail.height + 0.22, 0);
+          group.add(cap);
+        });
+
+        worldGroup.add(group);
+        railVisuals.push({ group, beaconMat, rail, midX, idx });
+      });
+
+      // Finish Serving Counter & Checkered Breakfast Plate
+      const endTrack = trackAt(level, level.length);
+      const endY = -level.length * level.slope;
+      const finishGroup = new THREE.Group();
+      finishGroup.position.set(endTrack.centerX, endY, -level.length);
+
+      const counterDeck = new THREE.Mesh(new THREE.BoxGeometry(endTrack.halfWidth * 2.4, 1.4, 9.5), slabMat);
+      counterDeck.position.set(0, -0.71, -3.5);
+      counterDeck.receiveShadow = true;
+      finishGroup.add(counterDeck);
+
+      const plate = new THREE.Mesh(
+        new THREE.CylinderGeometry(2.15, 1.85, 0.14, 36),
+        new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.22, metalness: 0.05 })
+      );
+      plate.position.set(0, 0.06, -0.6);
+      plate.receiveShadow = true;
+      finishGroup.add(plate);
+
+      // Cute parsley garnish on edge of plate
+      const leafMat = new THREE.MeshStandardMaterial({ color: '#46a85a', roughness: 0.55 });
+      for (let g = 0; g < 3; g++) {
+        const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), leafMat);
+        leaf.scale.set(1.2, 0.45, 0.9);
+        leaf.position.set(-1.1 + g * 0.24, 0.17, -1.55 + (g % 2) * 0.18);
+        finishGroup.add(leaf);
+      }
+
+      worldGroup.add(finishGroup);
+    }
+
+    function updateHud() {
+      if (!state) return;
+      const cleared = state.rails.filter(r => r.cleared).length;
+      const eggLabel = state.egg.state === 'pan' ? 'In skillet' : state.egg.state === 'air' ? 'Airborne!' : 'Dropped';
+      const records = loadRecords();
+      const best = records[state.levelIndex];
+      const bestText = best ? `Best ${best.time.toFixed(1)}s` : 'No record';
+      hudStats.innerHTML =
+        `<span class="bd-pill"><strong>${state.levelIndex + 1}/6</strong> · ${state.level.name}</span>` +
+        `<span class="bd-pill">Rails <strong>${cleared}/${state.rails.length}</strong></span>` +
+        `<span class="bd-pill">${eggLabel}</span>` +
+        `<span class="bd-pill"><strong>${state.elapsed.toFixed(1)}s</strong> · ${bestText}</span>`;
+    }
+
+    function predictLanding() {
+      const e = state.egg;
+      const disc = e.vh * e.vh - 2 * GRAVITY * (CATCH_H - e.h);
+      const tRem = (e.vh + Math.sqrt(Math.max(0, disc))) / GRAVITY;
+      return {
+        x: e.x + e.vx * tRem,
+        s: e.s + e.vs * tRem,
+        tRem,
+      };
+    }
+
+    function triggerFailure(reason, splatX, splatY, splatZ) {
+      if (state.phase !== 'play') return;
+      state.phase = 'fail_beat';
+      state.failTimer = 0.62;
+      state.failReason = reason;
+      state.egg.state = 'splat';
+      splatGroup.position.set(splatX, splatY, splatZ);
+      splatGroup.visible = true;
+      eggGroup.visible = false;
+      landingShadowGroup.visible = false;
+      eggAirShadow.visible = false;
+      spawnParticles(splatX, splatY + 0.12, splatZ, '#ffaa14', 12, 4.6);
+      spawnParticles(splatX, splatY + 0.1, splatZ, '#fffaf0', 8, 3.6);
+      hint(reason);
+      if (!settings.reducedMotion) state.shake = 0.25;
+      updateHud();
+    }
+
+    function start(levelIndex) {
+      const level = LEVELS[levelIndex];
+      clearParticles();
+      buildLevelGeometry(level);
+
+      const startTrack = trackAt(level, 0);
+      state = {
+        levelIndex,
+        level,
+        phase: 'play',
+        elapsed: 0,
+        shake: 0,
+        failTimer: 0,
+        failReason: '',
+        winTimer: 0,
+        rimCatches: 0,
+        hasFlippedOnce: false,
+        pan: {
+          x: startTrack.centerX,
+          s: 0.5,
+          vx: 0,
+          speed: level.baseSpeed,
+          bank: 0,
+          pitch: 0,
+          flipKick: 0,
+          catchDip: 0,
+        },
+        egg: {
+          state: 'pan',
+          x: startTrack.centerX,
+          s: 0.5,
+          h: REST_H,
+          vx: 0,
+          vs: 0,
+          vh: 0,
+          spin: 0,
+        },
+        rails: level.rails.map(r => ({ ...r, passedPan: false, cleared: false })),
+      };
+
+      splatGroup.visible = false;
+      eggGroup.visible = true;
+      landingShadowGroup.visible = false;
+      eggAirShadow.visible = false;
+      const panScale = level.catchRadius / 0.98;
+      skilletGroup.scale.set(panScale, 1, panScale);
+      callout.classList.remove('is-visible');
+      calloutTimer = 0;
+
+      // Sync initial camera immediately so first frame / title backdrop looks great
+      syncVisuals(0);
+      updateHud();
+    }
+
+    function syncVisuals(dt) {
+      const { level, pan, egg } = state;
+      const panY = -pan.s * level.slope;
+
+      // Decay skillet impulse animations
+      pan.flipKick = Math.max(0, pan.flipKick - dt * 5.2);
+      pan.catchDip = Math.max(0, pan.catchDip - dt * 6.0);
+
+      const kickAngle = Math.sin(pan.flipKick * Math.PI) * 0.36;
+      const serveTilt = state.phase === 'serve_beat' ? -0.22 : 0;
+      const dipY = Math.sin(pan.catchDip * Math.PI) * -0.07;
+
+      skilletGroup.position.set(pan.x, panY + dipY, -pan.s);
+      skilletGroup.rotation.set(pan.pitch + kickAngle + serveTilt, -pan.vx * 0.038, pan.bank);
+
+      // Pulse rim glow while egg is airborne
+      if (egg.state === 'air') {
+        glowRimMat.opacity = 0.45 + 0.3 * Math.sin(state.elapsed * 14);
+      } else {
+        glowRimMat.opacity = 0;
+      }
+
+      // Position egg
+      if (egg.state === 'pan') {
+        eggGroup.position.set(pan.x, panY + REST_H + dipY, -pan.s);
+        eggGroup.rotation.set(pan.pitch + kickAngle * 0.5, 0, pan.bank);
+        eggGroup.scale.set(1, 1, 1);
+        landingShadowGroup.visible = false;
+        eggAirShadow.visible = false;
+      } else if (egg.state === 'air') {
+        const eggFloorY = -egg.s * level.slope;
+        eggGroup.position.set(egg.x, eggFloorY + egg.h, -egg.s);
+        const stretch = settings.reducedMotion ? 0 : clamp(Math.abs(egg.vh) * 0.022, 0, 0.18);
+        eggGroup.scale.set(1 - stretch * 0.4, 1 + stretch, 1 - stretch * 0.4);
+        eggGroup.rotation.set(egg.spin * 0.35, egg.spin * 0.6, 0);
+
+        // Direct shadow beneath airborne egg
+        eggAirShadow.visible = true;
+        eggAirShadow.position.set(egg.x, eggFloorY + 0.02, -egg.s);
+        const sScale = clamp(1.15 - egg.h * 0.16, 0.45, 1.05);
+        eggAirShadow.scale.setScalar(sScale);
+
+        // Deterministic predicted landing shadow
+        const land = predictLanding();
+        const landTrack = trackAt(level, clamp(land.s, 0, level.length));
+        const onRamp = land.s >= 0 && land.s <= level.length + 2.2 &&
+          Math.abs(land.x - landTrack.centerX) <= landTrack.halfWidth + 0.2;
+        const landFloorY = -land.s * level.slope;
+
+        landingShadowGroup.visible = true;
+        landingShadowGroup.position.set(land.x, landFloorY + 0.03, -land.s);
+        landingRingMat.color.set(onRamp ? '#ffcf4a' : '#ff5a45');
+        const ringPulse = clamp(0.82 + land.tRem * 0.25, 0.82, 1.25);
+        landingRing.scale.setScalar(ringPulse);
+      } else if (egg.state === 'served') {
+        const endTrack = trackAt(level, level.length);
+        const endY = -level.length * level.slope;
+        eggGroup.position.set(endTrack.centerX, endY + 0.18, -level.length - 0.6);
+        eggGroup.rotation.set(0, 0, 0);
+        eggGroup.scale.set(1.06, 1.0, 1.06);
+        landingShadowGroup.visible = false;
+        eggAirShadow.visible = false;
+      }
+
+      // Steady elevated chase camera keeping pan, rail, egg, and landing shadow in view
+      const camX = pan.x * 0.46;
+      const camY = panY + 7.25;
+      const camZ = -pan.s + 11.4;
+      const shakeAmt = (!settings.reducedMotion && state.shake > 0) ? state.shake * 0.35 : 0;
+      camera.position.set(
+        camX + (Math.random() - 0.5) * shakeAmt,
+        camY + (Math.random() - 0.5) * shakeAmt,
+        camZ
+      );
+      camera.lookAt(pan.x * 0.34, panY + 1.0, -pan.s - 7.4);
+
+      // Sun shadow follows pan
+      sun.position.set(pan.x + 12, panY + 22, -pan.s + 8);
+      sun.target.position.set(pan.x, panY, -pan.s - 8);
+      sun.target.updateMatrixWorld();
+
+      // Project world-anchored tutorial prompt near Rail 0 on Level 1
+      if (state.level.promptRailIndex !== undefined && !state.hasFlippedOnce && state.phase === 'play') {
+        const rv = railVisuals[state.level.promptRailIndex];
+        if (rv) {
+          const p3 = new THREE.Vector3(rv.midX, -rv.rail.s * level.slope + rv.rail.height + 0.95, -rv.rail.s);
+          p3.project(camera);
+          if (p3.z < 1) {
+            const sx = (p3.x * 0.5 + 0.5) * stage.clientWidth;
+            const sy = (-p3.y * 0.5 + 0.5) * stage.clientHeight;
+            worldPrompt.textContent = 'Space · Flip over rail';
+            worldPrompt.style.left = `${clamp(sx, 95, stage.clientWidth - 95)}px`;
+            worldPrompt.style.top = `${clamp(sy, 56, stage.clientHeight - 40)}px`;
+            worldPrompt.hidden = false;
+          } else {
+            worldPrompt.hidden = true;
+          }
+        }
+      } else {
+        worldPrompt.hidden = true;
+      }
+    }
+
+    function update(dt) {
+      if (!state) return;
+
+      if (calloutTimer > 0) {
+        calloutTimer -= dt;
+        if (calloutTimer <= 0) callout.classList.remove('is-visible');
+      }
+
+      if (state.shake > 0) state.shake = Math.max(0, state.shake - dt);
+
+      // Update particles
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.life -= dt;
+        if (p.life <= 0) {
+          scene.remove(p.mesh);
+          p.mesh.material.dispose();
+          particles.splice(i, 1);
+        } else {
+          p.vy -= 11 * dt;
+          p.mesh.position.x += p.vx * dt;
+          p.mesh.position.y += p.vy * dt;
+          p.mesh.position.z += p.vz * dt;
+          p.mesh.material.opacity = clamp(p.life / p.maxLife, 0, 1);
+        }
+      }
+
+      if (state.phase === 'fail_beat') {
+        state.failTimer -= dt;
+        syncVisuals(dt);
+        if (state.failTimer <= 0) {
+          lose(state.failReason);
+        }
+        return;
+      }
+
+      if (state.phase === 'serve_beat') {
+        state.winTimer -= dt;
+        syncVisuals(dt);
+        if (state.winTimer <= 0) {
+          const timeStr = state.elapsed.toFixed(1);
+          const records = loadRecords();
+          const prev = records[state.levelIndex];
+          const isBest = !prev || state.elapsed < prev.time;
+          records[state.levelIndex] = {
+            time: isBest ? state.elapsed : prev.time,
+            rimCatches: Math.max(prev?.rimCatches || 0, state.rimCatches),
+          };
+          saveRecords(records);
+          const bestStr = records[state.levelIndex].time.toFixed(1);
+          const rimNote = state.rimCatches > 0 ? ` · ${state.rimCatches} rim catch${state.rimCatches > 1 ? 'es' : ''}` : '';
+          win(`Order served in ${timeStr}s (Best ${bestStr}s)${rimNote}`);
+        }
+        return;
+      }
+
+      state.elapsed += dt;
+
+      const { level, pan, egg } = state;
+
+      // Input handling
+      const steerDir = (input.down('ArrowRight') || input.down('KeyD') ? 1 : 0)
+        - (input.down('ArrowLeft') || input.down('KeyA') ? 1 : 0);
+      const accelInput = (input.down('ArrowUp') || input.down('KeyW') ? 1 : 0)
+        - (input.down('ArrowDown') || input.down('KeyS') ? 1 : 0);
+
+      // Speed control
+      const targetSpeed = accelInput > 0
+        ? level.baseSpeed * 1.36
+        : accelInput < 0
+          ? level.baseSpeed * 0.54
+          : level.baseSpeed;
+      const speedRate = accelInput !== 0 ? 7.5 : 4.2;
+      pan.speed += (targetSpeed - pan.speed) * Math.min(1, dt * speedRate);
+
+      // Lateral steering + slight bank tilt
+      const maxLatSpeed = 8.4;
+      const targetVx = steerDir * maxLatSpeed;
+      pan.vx += (targetVx - pan.vx) * Math.min(1, dt * 11.5);
+      pan.bank += (-steerDir * 0.16 - pan.bank) * Math.min(1, dt * 10);
+      pan.pitch += ((accelInput * -0.06) - pan.pitch) * Math.min(1, dt * 8);
+
+      const prevPanS = pan.s;
+      pan.s += pan.speed * dt;
+      pan.x += pan.vx * dt;
+
+      // Keep skillet cleanly bounded by raised stainless side curbs
+      const tr = trackAt(level, pan.s);
+      const maxOffset = Math.max(0.6, tr.halfWidth - 0.85);
+      if (pan.x < tr.centerX - maxOffset) {
+        pan.x = tr.centerX - maxOffset;
+        if (pan.vx < -1.8) {
+          spawnParticles(pan.x - 0.8, -pan.s * level.slope + 0.2, -pan.s, '#ffd24c', 4, 2.4);
+          sfx('hit');
+        }
+        pan.vx = Math.max(0, pan.vx * -0.2);
+      } else if (pan.x > tr.centerX + maxOffset) {
+        pan.x = tr.centerX + maxOffset;
+        if (pan.vx > 1.8) {
+          spawnParticles(pan.x + 0.8, -pan.s * level.slope + 0.2, -pan.s, '#ffd24c', 4, 2.4);
+          sfx('hit');
+        }
+        pan.vx = Math.min(0, pan.vx * -0.2);
+      }
+
+      // Flip action (Space)
+      if (input.pressed('Space') && egg.state === 'pan') {
+        state.hasFlippedOnce = true;
+        egg.state = 'air';
+        egg.x = pan.x;
+        egg.s = pan.s;
+        egg.h = REST_H;
+        egg.vx = pan.vx * 0.94;
+        egg.vs = pan.speed * 1.04;
+        egg.vh = FLIP_VH;
+        egg.spin = 0;
+        pan.flipKick = 1.0;
+        kitchenAudio.flip();
+        spawnParticles(pan.x, -pan.s * level.slope + 0.32, -pan.s, '#fff4b8', 7, 2.8);
+      }
+
+      // Update egg & rail crossings
+      if (egg.state === 'pan') {
+        egg.x = pan.x;
+        egg.s = pan.s;
+        egg.h = REST_H;
+
+        // Did pan reach a rail while still carrying the egg?
+        for (const rail of state.rails) {
+          if (!rail.passedPan && prevPanS < rail.s && pan.s >= rail.s) {
+            kitchenAudio.clang();
+            sfx('fail');
+            triggerFailure(
+              'Clipped the rail! Press Space before reaching the bar.',
+              pan.x,
+              -rail.s * level.slope + 0.56,
+              -rail.s
+            );
+            return;
+          }
+        }
+      } else if (egg.state === 'air') {
+        const prevEggX = egg.x;
+        const prevEggS = egg.s;
+        const prevEggH = egg.h;
+
+        egg.x += egg.vx * dt;
+        egg.s += egg.vs * dt;
+        egg.vh -= GRAVITY * dt;
+        egg.h += egg.vh * dt;
+        egg.spin += dt * 4.5;
+
+        // Check rail clearance as egg crosses rail.s
+        for (let i = 0; i < state.rails.length; i++) {
+          const rail = state.rails[i];
+          if (!rail.cleared && prevEggS < rail.s && egg.s >= rail.s) {
+            const alpha = (rail.s - prevEggS) / Math.max(0.0001, egg.s - prevEggS);
+            const hAtRail = mix(prevEggH, egg.h, alpha);
+            const xAtRail = mix(prevEggX, egg.x, alpha);
+            if (hAtRail <= rail.height + 0.08) {
+              kitchenAudio.clang();
+              sfx('fail');
+              const why = egg.vh > 0
+                ? 'Flipped too late — egg hit the rail!'
+                : 'Flipped too early — egg dropped into the rail!';
+              triggerFailure(
+                why,
+                xAtRail,
+                -rail.s * level.slope + clamp(hAtRail, 0.48, rail.height),
+                -rail.s
+              );
+              return;
+            }
+            rail.cleared = true;
+            const rv = railVisuals[i];
+            if (rv) {
+              rv.beaconMat.color.set('#53e6a0');
+              rv.beaconMat.emissive.set('#28c778');
+            }
+            sfx('click');
+          }
+        }
+
+        // Check catch / ground miss when descending past catch height
+        if (egg.vh < 0 && prevEggH > CATCH_H && egg.h <= CATCH_H) {
+          const alpha = (prevEggH - CATCH_H) / Math.max(0.0001, prevEggH - egg.h);
+          const catchX = mix(prevEggX, egg.x, alpha);
+          const catchS = mix(prevEggS, egg.s, alpha);
+          const dx = catchX - pan.x;
+          const ds = catchS - pan.s;
+          const dist = Math.hypot(dx, ds);
+
+          if (dist <= level.catchRadius) {
+            const isRim = dist > level.catchRadius * 0.6;
+            egg.state = 'pan';
+            egg.x = pan.x;
+            egg.s = pan.s;
+            egg.h = REST_H;
+            pan.catchDip = 1.0;
+            if (!settings.reducedMotion) state.shake = isRim ? 0.14 : 0.08;
+            if (isRim) {
+              state.rimCatches += 1;
+              showCallout('RIM CATCH!', 0.9);
+            } else if (state.rails.every(r => r.cleared)) {
+              showCallout('CLEAN CATCH!', 0.7);
+            }
+            kitchenAudio.catchEgg(isRim);
+            spawnParticles(
+              pan.x, -pan.s * level.slope + 0.34, -pan.s,
+              isRim ? '#ffcf4a' : '#fff7d4',
+              isRim ? 14 : 9,
+              3.5
+            );
+          }
+        }
+
+        // Missed skillet and hit ramp / kitchen floor
+        if (egg.state === 'air' && egg.h <= 0.03) {
+          kitchenAudio.splat();
+          sfx('fail');
+          const dx = egg.x - pan.x;
+          const ds = egg.s - pan.s;
+          let why = 'Missed catch — steer under the landing shadow!';
+          if (ds > 0.55) why = 'Egg landed ahead! Keep pace or brake less after flipping.';
+          else if (ds < -0.55) why = 'Egg landed behind! Ease off speed or flip slightly later.';
+          else if (Math.abs(dx) > 0.45) {
+            why = dx > 0
+              ? 'Egg landed to your right! Lead your turn before flipping.'
+              : 'Egg landed to your left! Lead your turn before flipping.';
+          }
+          triggerFailure(why, egg.x, -egg.s * level.slope + 0.03, -egg.s);
+          return;
+        }
+      }
+
+      // Check finish serving plate
+      if (pan.s >= level.length - 0.7) {
+        if (egg.state === 'pan') {
+          state.phase = 'serve_beat';
+          state.winTimer = 0.42;
+          egg.state = 'served';
+          const endTrack = trackAt(level, level.length);
+          const endY = -level.length * level.slope;
+          spawnParticles(endTrack.centerX, endY + 0.3, -level.length - 0.6, '#ffcf4a', 16, 4.5);
+          kitchenAudio.serve();
+          showCallout('ORDER UP!', 0.8);
+        } else if (egg.state === 'air' && pan.s >= level.length + 1.5) {
+          pan.speed *= 0.9;
+        }
+      }
+
+      syncVisuals(dt);
+      updateHud();
+    }
+
+    function render() {
+      renderer.render(scene, camera);
+    }
+
+    function resize(width, height) {
+      camera.aspect = width / Math.max(1, height);
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height, false);
+    }
+
+    return { start, update, render, resize };
+  },
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,1055 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bubblewright</title>
+  <style>
+    .bw-hud {
+      position: absolute;
+      left: 16px;
+      bottom: 14px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 8px 14px;
+      border: 1px solid rgba(130, 232, 224, 0.34);
+      border-radius: 10px;
+      background: rgba(13, 19, 34, 0.82);
+      color: #e9f7ff;
+      font: 600 12px/1.2 system-ui, -apple-system, sans-serif;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      pointer-events: none;
+      backdrop-filter: blur(4px);
+    }
+    .bw-meter {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .bw-bar {
+      width: 78px;
+      height: 7px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      overflow: hidden;
+    }
+    .bw-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #6ee7ff, #7ef7c2, #ffd06b, #ff85a8);
+    }
+    .arcade[data-screen]:not([data-screen="play"]) .bw-hud {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+import { mountGame } from '../../base/arcade-kit.js';
+
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+const TUBE_R = 0.082;
+const WAND_Y = -3.05;
+const RAIL_LIMIT = 5.35;
+const CHARGE_TIME = 1.12;
+const MIN_R = 0.22;
+const MAX_R = 0.88;
+
+const LEVELS = [
+  {
+    name: 'First Breath',
+    hint: 'Aim below a ring. Hold mouse to inflate, release to launch.',
+    shots: 6,
+    drafts: [],
+    hoops: [
+      { x: 0.0, y: 0.45, innerR: 1.20 },
+      { x: 2.5, y: 1.75, innerR: 1.08 },
+    ],
+  },
+  {
+    name: 'Narrow Gauge',
+    hint: 'Big bubbles pop on tight rings. Release early to fit.',
+    shots: 5,
+    drafts: [],
+    hoops: [
+      { x: -2.35, y: 1.10, innerR: 0.58 },
+      { x: 2.25, y: 2.35, innerR: 1.02 },
+    ],
+  },
+  {
+    name: 'Side Draft',
+    hint: 'Wind bends light bubbles further. Lead the draft or charge more lift.',
+    shots: 5,
+    drafts: [
+      { yMin: -0.65, yMax: 1.35, windVx: 3.15 },
+    ],
+    hoops: [
+      { x: 1.55, y: 2.05, innerR: 0.68 },
+      { x: -1.85, y: 2.25, innerR: 0.94 },
+    ],
+  },
+  {
+    name: 'Moving Ring',
+    hint: 'Bigger bubbles rise faster. Size your shot to meet the swing.',
+    shots: 5,
+    drafts: [],
+    hoops: [
+      { x: 0.0, y: 1.45, innerR: 0.65, moveAmp: 3.0, moveSpeed: 1.25, phase: 0.0 },
+      { x: 0.0, y: 2.75, innerR: 0.55, moveAmp: 2.0, moveSpeed: -0.95, phase: 1.5 },
+    ],
+  },
+  {
+    name: 'Crosswinds',
+    hint: 'Opposing drafts curve your path. Size to fit and steer the S-bend.',
+    shots: 5,
+    drafts: [
+      { yMin: -1.35, yMax: 0.15, windVx: 3.35 },
+      { yMin: 0.55, yMax: 2.15, windVx: -3.55 },
+    ],
+    hoops: [
+      { x: 1.85, y: 0.42, innerR: 0.62 },
+      { x: -1.15, y: 2.55, innerR: 0.56 },
+      { x: 2.95, y: 2.55, innerR: 0.86 },
+    ],
+  },
+  {
+    name: 'The Glass Crown',
+    hint: 'Opening, drift, and motion together. Thread the narrow crown.',
+    shots: 5,
+    drafts: [
+      { yMin: -1.15, yMax: 0.55, windVx: -3.4 },
+      { yMin: 0.85, yMax: 2.25, windVx: 2.95 },
+    ],
+    hoops: [
+      { x: -2.45, y: 0.98, innerR: 0.54 },
+      { x: 2.65, y: 2.65, innerR: 0.62 },
+      { x: 0.0, y: 1.98, innerR: 0.52, moveAmp: 2.5, moveSpeed: 1.4, phase: 0.4 },
+    ],
+  },
+];
+
+mountGame({
+  id: 'bubblewright',
+  title: 'Bubblewright',
+  tagline: 'Inflate to the right measure and thread every glowing ring.',
+  controls: 'Mouse only · move wand · hold to inflate · release to launch',
+  accent: '#6ee7d8',
+  mode: '3d',
+  levels: LEVELS.map(({ name, hint }) => ({ name, hint })),
+  setup({ canvas, stage, input, win, lose, hint, sfx, settings }) {
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.8));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#101728');
+    scene.fog = new THREE.Fog('#101728', 18, 34);
+
+    const camera = new THREE.PerspectiveCamera(35, 16 / 9, 0.1, 60);
+    const camBase = new THREE.Vector3(0, 5.7, 15.8);
+    camera.position.copy(camBase);
+    camera.lookAt(0, 0.1, 0);
+
+    scene.add(new THREE.HemisphereLight('#c4e7ff', '#2a1f3d', 2.0));
+    const keyLight = new THREE.DirectionalLight('#fff2da', 2.5);
+    keyLight.position.set(5, 9, 8);
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight('#64e6ff', 1.45);
+    rimLight.position.set(-7, 4, 4);
+    scene.add(rimLight);
+    const upLight = new THREE.PointLight('#ffbb6e', 2.2, 16);
+    upLight.position.set(0, -3.5, 2.5);
+    scene.add(upLight);
+
+    // Static atrium workshop architecture
+    const room = new THREE.Group();
+    scene.add(room);
+
+    const stoneMat = new THREE.MeshStandardMaterial({ color: '#1b243c', roughness: 0.85, metalness: 0.1 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: '#cfa062', roughness: 0.34, metalness: 0.65 });
+    const bronzeMat = new THREE.MeshStandardMaterial({ color: '#4f3a36', roughness: 0.55, metalness: 0.45 });
+    const glassBackMat = new THREE.MeshStandardMaterial({
+      color: '#1f2e4e', roughness: 0.35, metalness: 0.15, emissive: '#10203a', emissiveIntensity: 0.5,
+    });
+
+    const backWall = new THREE.Mesh(new THREE.PlaneGeometry(24, 14), stoneMat);
+    backWall.position.set(0, 0.4, -3.2);
+    room.add(backWall);
+
+    // Back skylight arches & brass ribs for clean depth cues
+    for (let x = -5.4; x <= 5.4; x += 2.7) {
+      const pane = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 9.6), glassBackMat);
+      pane.position.set(x, 0.9, -3.12);
+      room.add(pane);
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.11, 10.0, 0.12), bronzeMat);
+      rib.position.set(x + 1.35, 0.9, -3.05);
+      room.add(rib);
+    }
+
+    // Side workshop pillars & top cornice
+    for (const side of [-1, 1]) {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.55, 9.6, 0.9), bronzeMat);
+      pillar.position.set(side * 6.25, 0.9, 0);
+      room.add(pillar);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.32, 1.1), brassMat);
+      cap.position.set(side * 6.25, -3.28, 0);
+      room.add(cap);
+    }
+    const cornice = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.36, 1.0), bronzeMat);
+    cornice.position.set(0, 5.55, 0);
+    room.add(cornice);
+    const corniceTrim = new THREE.Mesh(new THREE.BoxGeometry(12.8, 0.1, 1.06), brassMat);
+    corniceTrim.position.set(0, 5.36, 0);
+    room.add(corniceTrim);
+
+    // Bottom rail & measurement ticks
+    const railBar = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 12.2, 20), brassMat);
+    railBar.rotation.z = Math.PI / 2;
+    railBar.position.set(0, WAND_Y - 0.18, 0);
+    room.add(railBar);
+
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(13.0, 0.9, 1.8), stoneMat);
+    bench.position.set(0, -3.85, 0);
+    room.add(bench);
+
+    const tickGeo = new THREE.BoxGeometry(0.03, 0.03, 0.24);
+    const tickMat = new THREE.MeshBasicMaterial({ color: '#7ad8d0', transparent: true, opacity: 0.45 });
+    for (let x = -5; x <= 5; x += 1) {
+      const tick = new THREE.Mesh(tickGeo, tickMat);
+      tick.position.set(x, -3.39, 0.2);
+      room.add(tick);
+    }
+
+    // Soap pearl ammo rack along front-left bench
+    const pearlGroup = new THREE.Group();
+    scene.add(pearlGroup);
+    const pearlGeo = new THREE.SphereGeometry(0.14, 18, 14);
+    const pearlMeshes = [];
+    for (let i = 0; i < 6; i++) {
+      const mat = new THREE.MeshPhysicalMaterial({
+        color: '#88f4ea',
+        emissive: '#21757c',
+        emissiveIntensity: 0.55,
+        roughness: 0.12,
+        clearcoat: 1.0,
+        iridescence: 1.0,
+      });
+      const pearl = new THREE.Mesh(pearlGeo, mat);
+      pearl.position.set(-5.3 + i * 0.38, -3.32, 0.55);
+      pearlGroup.add(pearl);
+      pearlMeshes.push(pearl);
+    }
+
+    // Sliding bubble wand
+    const wand = new THREE.Group();
+    wand.position.set(0, WAND_Y, 0);
+    scene.add(wand);
+
+    const wandStem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.72, 16), bronzeMat);
+    wandStem.position.set(0, -0.34, 0.15);
+    wandStem.rotation.x = 0.25;
+    wand.add(wandStem);
+
+    const wandCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.12, 18), brassMat);
+    wandCollar.position.set(0, -0.08, 0.06);
+    wand.add(wandCollar);
+
+    const wandLoopMat = new THREE.MeshStandardMaterial({
+      color: '#f2c179', roughness: 0.25, metalness: 0.75, emissive: '#387e88', emissiveIntensity: 0.35,
+    });
+    const wandLoop = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.032, 12, 32), wandLoopMat);
+    wandLoop.rotation.x = Math.PI / 2;
+    wandLoop.position.set(0, 0.02, 0);
+    wand.add(wandLoop);
+
+    const soapFilmMat = new THREE.MeshBasicMaterial({
+      color: '#8af7ea', transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false,
+    });
+    const soapFilm = new THREE.Mesh(new THREE.CircleGeometry(0.22, 24), soapFilmMat);
+    soapFilm.rotation.x = -Math.PI / 2;
+    soapFilm.position.set(0, 0.02, 0);
+    wand.add(soapFilm);
+
+    const wandHaloMat = new THREE.MeshBasicMaterial({
+      color: '#6ee7ff', transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false,
+    });
+    const wandHalo = new THREE.Mesh(new THREE.RingGeometry(0.27, 0.35, 36), wandHaloMat);
+    wandHalo.rotation.x = -Math.PI / 2;
+    wandHalo.position.set(0, 0.025, 0);
+    wand.add(wandHalo);
+
+    // Subtle caliper width ticks on the wand showing current bubble width
+    const caliperGroup = new THREE.Group();
+    wand.add(caliperGroup);
+    const caliperMat = new THREE.MeshBasicMaterial({ color: '#9cf6ff', transparent: true, opacity: 0.0 });
+    const caliperGeo = new THREE.BoxGeometry(0.035, 0.42, 0.035);
+    const caliperL = new THREE.Mesh(caliperGeo, caliperMat);
+    const caliperR = new THREE.Mesh(caliperGeo, caliperMat);
+    caliperGroup.add(caliperL, caliperR);
+
+    // Dynamic stage groups
+    const levelGroup = new THREE.Group();
+    const bubbleGroup = new THREE.Group();
+    const fxGroup = new THREE.Group();
+    scene.add(levelGroup, bubbleGroup, fxGroup);
+
+    // Shared geometries for bubbles & fx
+    const sphereGeo = new THREE.SphereGeometry(1, 32, 24);
+    const sparkGeo = new THREE.SphereGeometry(0.06, 8, 8);
+    const ringFxGeo = new THREE.RingGeometry(0.88, 1.0, 40);
+
+    // HUD overlay
+    const hud = document.createElement('div');
+    hud.className = 'bw-hud';
+    const hudStats = document.createElement('span');
+    const meterWrap = document.createElement('span');
+    meterWrap.className = 'bw-meter';
+    const meterLabel = document.createElement('span');
+    meterLabel.textContent = 'Size';
+    const meterBar = document.createElement('span');
+    meterBar.className = 'bw-bar';
+    const meterFill = document.createElement('span');
+    meterFill.className = 'bw-fill';
+    meterBar.append(meterFill);
+    meterWrap.append(meterLabel, meterBar);
+    hud.append(hudStats, meterWrap);
+    stage.append(hud);
+
+    // Custom WebAudio synthesizer for bubble inflate, release, pop, clear
+    let audioCtx = null;
+    let inflateOsc = null;
+    let inflateGain = null;
+
+    function ensureAudio() {
+      if (settings.muted) return null;
+      const Audio = window.AudioContext || window.webkitAudioContext;
+      if (!Audio) return null;
+      audioCtx ??= new Audio();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx;
+    }
+
+    function stopInflateHum() {
+      if (inflateOsc) {
+        try { inflateOsc.stop(); inflateOsc.disconnect(); } catch {}
+        inflateOsc = null;
+      }
+      if (inflateGain) {
+        try { inflateGain.disconnect(); } catch {}
+        inflateGain = null;
+      }
+    }
+
+    function updateInflateHum(charge) {
+      if (settings.muted) {
+        stopInflateHum();
+        return;
+      }
+      const ac = ensureAudio();
+      if (!ac || ac.state !== 'running') return;
+      if (!inflateOsc) {
+        inflateOsc = ac.createOscillator();
+        inflateGain = ac.createGain();
+        inflateOsc.type = 'sine';
+        inflateGain.gain.setValueAtTime(0.001, ac.currentTime);
+        inflateGain.gain.exponentialRampToValueAtTime(0.032, ac.currentTime + 0.08);
+        inflateOsc.connect(inflateGain).connect(ac.destination);
+        inflateOsc.start();
+      }
+      inflateOsc.frequency.setTargetAtTime(175 + charge * 320, ac.currentTime, 0.03);
+    }
+
+    function playTone(startFreq, endFreq, duration, type = 'sine', vol = 0.08) {
+      if (settings.muted) return;
+      const ac = ensureAudio();
+      if (!ac || ac.state !== 'running') return;
+      const now = ac.currentTime;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + duration);
+      gain.gain.setValueAtTime(vol, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+      osc.connect(gain).connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + duration);
+    }
+
+    function playChime(combo) {
+      const root = 523.25 * Math.pow(1.12246, Math.min(combo, 4));
+      playTone(root, root * 1.01, 0.24, 'sine', 0.085);
+      playTone(root * 1.5, root * 1.51, 0.28, 'triangle', 0.045);
+    }
+
+    function chargeColor(charge) {
+      const c = new THREE.Color();
+      if (charge < 0.4) {
+        c.lerpColors(new THREE.Color('#66e4ff'), new THREE.Color('#68f7be'), charge / 0.4);
+      } else if (charge < 0.78) {
+        c.lerpColors(new THREE.Color('#68f7be'), new THREE.Color('#ffd166'), (charge - 0.4) / 0.38);
+      } else {
+        c.lerpColors(new THREE.Color('#ffd166'), new THREE.Color('#ff79a8'), (charge - 0.78) / 0.22);
+      }
+      return c;
+    }
+
+    function makeBubbleMesh(charge) {
+      const col = chargeColor(charge);
+      const group = new THREE.Group();
+      const mat = new THREE.MeshPhysicalMaterial({
+        color: '#e8fbff',
+        emissive: col,
+        emissiveIntensity: 0.26 + charge * 0.24,
+        roughness: 0.06,
+        metalness: 0.05,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+        iridescence: 1.0,
+        iridescenceIOR: 1.36,
+        iridescenceThicknessRange: [160, 520],
+        transparent: true,
+        opacity: 0.56,
+        depthWrite: false,
+      });
+      const shell = new THREE.Mesh(sphereGeo, mat);
+      const eqMat = new THREE.MeshBasicMaterial({
+        color: col, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false,
+      });
+      const equator = new THREE.Mesh(new THREE.TorusGeometry(0.98, 0.028, 8, 36), eqMat);
+      equator.rotation.x = Math.PI / 2;
+
+      const glintMat = new THREE.MeshBasicMaterial({
+        color: '#ffffff', transparent: true, opacity: 0.65, depthWrite: false,
+      });
+      const glint = new THREE.Mesh(sphereGeo, glintMat);
+      glint.scale.set(0.18, 0.12, 0.12);
+      glint.position.set(-0.34, 0.42, 0.72);
+
+      group.add(shell, equator, glint);
+      return { group, shell, mat, equator, eqMat };
+    }
+
+    // Ray-plane intersection for accurate mouse X in 3D world at z=0
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const playPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+    const hitPoint = new THREE.Vector3();
+
+    function pointerWorldX() {
+      ndc.set((input.pointer.x / 960) * 2 - 1, 1 - (input.pointer.y / 540) * 2);
+      raycaster.setFromCamera(ndc, camera);
+      if (raycaster.ray.intersectPlane(playPlane, hitPoint)) {
+        return clamp(hitPoint.x, -RAIL_LIMIT, RAIL_LIMIT);
+      }
+      return 0;
+    }
+
+    let state;
+
+    function disposeGroup(group) {
+      for (const child of [...group.children]) {
+        group.remove(child);
+        child.traverse(node => {
+          if (node.geometry && node.geometry !== sphereGeo && node.geometry !== sparkGeo && node.geometry !== ringFxGeo) {
+            node.geometry.dispose();
+          }
+          if (node.material) {
+            if (Array.isArray(node.material)) node.material.forEach(m => m.dispose());
+            else node.material.dispose();
+          }
+        });
+      }
+    }
+
+    function hoopXAt(hoop, t) {
+      if (!hoop.moveAmp) return hoop.baseX;
+      return hoop.baseX + Math.sin(t * hoop.moveSpeed + hoop.phase) * hoop.moveAmp;
+    }
+
+    function spawnBurst(x, y, col, count = 14, ringRadius = 0.45) {
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2 + Math.random() * 0.4;
+        const spd = 1.4 + Math.random() * 2.8;
+        const mat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.9, depthWrite: false });
+        const mesh = new THREE.Mesh(sparkGeo, mat);
+        mesh.position.set(x, y, (Math.random() - 0.5) * 0.3);
+        fxGroup.add(mesh);
+        state.particles.push({
+          mesh, mat,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd + 0.6,
+          vz: (Math.random() - 0.5) * 1.2,
+          life: 0, maxLife: 0.36 + Math.random() * 0.24,
+          gravity: 3.2,
+        });
+      }
+      const rMat = new THREE.MeshBasicMaterial({
+        color: col, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false,
+      });
+      const rMesh = new THREE.Mesh(ringFxGeo, rMat);
+      rMesh.position.set(x, y, 0.05);
+      rMesh.scale.setScalar(ringRadius);
+      fxGroup.add(rMesh);
+      state.rings.push({ mesh: rMesh, mat: rMat, startScale: ringRadius, life: 0, maxLife: 0.38 });
+    }
+
+    function spawnTrailMote(x, y, col, size = 0.5) {
+      if (settings.reducedMotion) return;
+      const mat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55, depthWrite: false });
+      const mesh = new THREE.Mesh(sparkGeo, mat);
+      mesh.position.set(x + (Math.random() - 0.5) * 0.14, y - 0.08, (Math.random() - 0.5) * 0.14);
+      mesh.scale.setScalar(size);
+      fxGroup.add(mesh);
+      state.particles.push({
+        mesh, mat,
+        vx: (Math.random() - 0.5) * 0.3,
+        vy: -0.35,
+        vz: 0,
+        life: 0, maxLife: 0.35,
+        gravity: 0,
+      });
+    }
+
+    function start(levelIndex) {
+      stopInflateHum();
+      disposeGroup(levelGroup);
+      disposeGroup(bubbleGroup);
+      disposeGroup(fxGroup);
+      wandHaloMat.opacity = 0;
+      caliperMat.opacity = 0;
+
+      const level = LEVELS[levelIndex];
+      state = {
+        levelIndex,
+        level,
+        time: 0,
+        shots: level.shots,
+        wandX: 0,
+        inflating: false,
+        charge: 0,
+        inflateMesh: null,
+        reloadTimer: 0,
+        bubbles: [],
+        hoops: [],
+        drafts: [],
+        particles: [],
+        rings: [],
+        shake: 0,
+        outcome: '',
+        endTimer: 0,
+        lastReason: '',
+      };
+
+      // Build glowing hoops
+      for (const def of level.hoops) {
+        const torusR = def.innerR + TUBE_R;
+        const group = new THREE.Group();
+        group.position.set(def.x, def.y, 0);
+
+        const ringMat = new THREE.MeshStandardMaterial({
+          color: '#ffd076',
+          emissive: '#ff9628',
+          emissiveIntensity: 0.95,
+          roughness: 0.24,
+          metalness: 0.45,
+        });
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(torusR, TUBE_R, 18, 64), ringMat);
+        ring.rotation.x = Math.PI / 2;
+        group.add(ring);
+
+        const bezelMat = new THREE.MeshStandardMaterial({ color: '#5c4138', roughness: 0.45, metalness: 0.65 });
+        const bezel = new THREE.Mesh(new THREE.TorusGeometry(torusR + TUBE_R * 0.95, 0.032, 10, 64), bezelMat);
+        bezel.rotation.x = Math.PI / 2;
+        group.add(bezel);
+
+        const innerFieldMat = new THREE.MeshBasicMaterial({
+          color: '#ffce6b', transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false,
+        });
+        const innerField = new THREE.Mesh(new THREE.RingGeometry(def.innerR * 0.88, def.innerR, 48), innerFieldMat);
+        innerField.rotation.x = -Math.PI / 2;
+        group.add(innerField);
+
+        if (def.moveAmp) {
+          const track = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.032, 0.032, def.moveAmp * 2 + 0.5, 12),
+            brassMat
+          );
+          track.rotation.z = Math.PI / 2;
+          track.position.set(def.x, def.y, -0.45 - def.innerR);
+          levelGroup.add(track);
+
+          const arm = new THREE.Mesh(
+            new THREE.BoxGeometry(0.08, 0.08, 0.48 + def.innerR * 0.1),
+            brassMat
+          );
+          arm.position.set(0, 0, -torusR - 0.22);
+          group.add(arm);
+        }
+
+        levelGroup.add(group);
+        state.hoops.push({
+          baseX: def.x,
+          x: def.x,
+          y: def.y,
+          innerR: def.innerR,
+          torusR,
+          moveAmp: def.moveAmp || 0,
+          moveSpeed: def.moveSpeed || 0,
+          phase: def.phase || 0,
+          cleared: false,
+          flash: 0,
+          clearAnim: 0,
+          group,
+          ringMat,
+          innerFieldMat,
+        });
+      }
+
+      // Build visible wind draft zones
+      for (const d of level.drafts) {
+        const dir = Math.sign(d.windVx) || 1;
+        const midY = (d.yMin + d.yMax) * 0.5;
+        const height = d.yMax - d.yMin;
+
+        // Brass air vent on source wall
+        const vent = new THREE.Mesh(new THREE.BoxGeometry(0.32, height * 0.88, 0.5), brassMat);
+        vent.position.set(-dir * 5.9, midY, -0.1);
+        levelGroup.add(vent);
+
+        const ventGlow = new THREE.Mesh(
+          new THREE.BoxGeometry(0.08, height * 0.78, 0.36),
+          new THREE.MeshBasicMaterial({ color: '#6ce8ff', transparent: true, opacity: 0.75 })
+        );
+        ventGlow.position.set(-dir * 5.72, midY, -0.1);
+        levelGroup.add(ventGlow);
+
+        // Soft band backdrop
+        const band = new THREE.Mesh(
+          new THREE.PlaneGeometry(11.6, height),
+          new THREE.MeshBasicMaterial({ color: '#4dc9ff', transparent: true, opacity: 0.045, depthWrite: false })
+        );
+        band.position.set(0, midY, -0.5);
+        levelGroup.add(band);
+
+        const ribbons = [];
+        for (let i = 0; i < 14; i++) {
+          const isRibbon = i < 7;
+          const rMat = new THREE.MeshBasicMaterial({
+            color: isRibbon ? '#8af2ff' : '#d2fbff',
+            transparent: true,
+            opacity: isRibbon ? 0.36 : 0.62,
+            depthWrite: false,
+          });
+          const mesh = isRibbon
+            ? new THREE.Mesh(new THREE.BoxGeometry(1.1 + (i % 3) * 0.45, 0.028, 0.03), rMat)
+            : new THREE.Mesh(sparkGeo, rMat);
+          const rx = -5.6 + (i / 14) * 11.2;
+          const ry = lerp(d.yMin + 0.12, d.yMax - 0.12, ((i * 0.37) % 1));
+          mesh.position.set(rx, ry, isRibbon ? -0.25 : 0.15);
+          if (!isRibbon) mesh.scale.setScalar(0.55);
+          levelGroup.add(mesh);
+          ribbons.push({ mesh, y: ry, phase: i * 1.1 });
+        }
+
+        state.drafts.push({ ...d, dir, ribbons });
+      }
+
+      wand.position.x = 0;
+      updatePearls();
+      updateHud();
+    }
+
+    function updatePearls() {
+      for (let i = 0; i < pearlMeshes.length; i++) {
+        pearlMeshes[i].visible = i < state.shots;
+      }
+    }
+
+    function updateHud() {
+      const cleared = state.hoops.filter(h => h.cleared).length;
+      const text = `Hoops ${cleared}/${state.hoops.length} · Bubbles ${state.shots}`;
+      if (hudStats.textContent !== text) hudStats.textContent = text;
+      const pct = state.inflating ? Math.round(state.charge * 100) : 0;
+      meterFill.style.width = `${pct}%`;
+    }
+
+    function releaseBubble() {
+      if (!state.inflating) return;
+      const charge = clamp(state.charge, 0, 1);
+      const r = lerp(MIN_R, MAX_R, charge);
+      const x = state.wandX;
+      const y = WAND_Y + 0.12 + r;
+
+      if (state.inflateMesh) {
+        bubbleGroup.remove(state.inflateMesh.group);
+        state.inflateMesh = null;
+      }
+      stopInflateHum();
+      state.inflating = false;
+      state.charge = 0;
+      state.shots = Math.max(0, state.shots - 1);
+      state.reloadTimer = 0.22;
+      updatePearls();
+
+      const visual = makeBubbleMesh(charge);
+      visual.group.position.set(x, y, 0);
+      visual.group.scale.setScalar(r);
+      bubbleGroup.add(visual.group);
+
+      const v0 = 1.9 + 5.1 * Math.pow(charge, 0.85);
+      state.bubbles.push({
+        x, y,
+        vx: 0,
+        vy: v0,
+        r,
+        charge,
+        age: 0,
+        maxLife: 1.9 + 1.8 * charge,
+        threaded: 0,
+        wobbleTimer: 0,
+        trailAcc: 0,
+        visual,
+      });
+
+      playTone(250 + charge * 90, 440 + charge * 180, 0.08, 'sine', 0.07);
+    }
+
+    function popBubble(bubble, reasonHint, flashColor = null) {
+      const col = flashColor || chargeColor(bubble.charge);
+      spawnBurst(bubble.x, bubble.y, col, 16, bubble.r * 0.75);
+      bubbleGroup.remove(bubble.visual.group);
+      bubble.visual.mat.dispose();
+      bubble.visual.eqMat.dispose();
+      playTone(540, 130, 0.055, 'triangle', 0.09);
+      if (!settings.reducedMotion) state.shake = Math.min(0.18, state.shake + 0.07);
+      if (reasonHint) {
+        state.lastReason = reasonHint;
+        hint(reasonHint);
+      }
+    }
+
+    function update(dt) {
+      const s = state;
+      s.time += dt;
+
+      if (s.outcome) {
+        s.endTimer -= dt;
+        updateFx(dt);
+        if (s.endTimer <= 0) {
+          stopInflateHum();
+          if (s.outcome === 'win') {
+            win('All ' + s.hoops.length + ' rings threaded!');
+          } else {
+            lose(s.lastReason || 'Out of bubbles. Adjust your size and aim, then retry.');
+          }
+        }
+        return;
+      }
+
+      // Smooth wand tracking
+      const targetX = pointerWorldX();
+      s.wandX = lerp(s.wandX, targetX, 1 - Math.exp(-20 * dt));
+      wand.position.x = s.wandX;
+
+      if (s.reloadTimer > 0) s.reloadTimer = Math.max(0, s.reloadTimer - dt);
+
+      // Update moving hoops
+      for (const h of s.hoops) {
+        h.x = hoopXAt(h, s.time);
+        h.group.position.x = h.x;
+        if (h.flash > 0) h.flash = Math.max(0, h.flash - dt * 2.5);
+        if (h.clearAnim > 0) h.clearAnim = Math.max(0, h.clearAnim - dt * 2.2);
+
+        if (h.cleared) {
+          h.ringMat.color.set('#7affdc');
+          h.ringMat.emissive.set('#27d8a7');
+          h.ringMat.emissiveIntensity = 1.05 + h.clearAnim * 1.4;
+          h.innerFieldMat.color.set('#7affdc');
+          h.innerFieldMat.opacity = 0.05 + h.clearAnim * 0.25;
+        } else {
+          h.ringMat.color.set(h.flash > 0 ? '#ff6f7a' : '#ffd076');
+          h.ringMat.emissive.set(h.flash > 0 ? '#ff3a4d' : '#ff9628');
+          h.ringMat.emissiveIntensity = 0.9 + h.flash * 1.1;
+          h.innerFieldMat.opacity = 0.14;
+        }
+      }
+
+      // Animate draft ribbons
+      for (const d of s.drafts) {
+        for (const r of d.ribbons) {
+          let x = r.mesh.position.x + d.windVx * 1.25 * dt;
+          if (x > 5.8) x = -5.8;
+          if (x < -5.8) x = 5.8;
+          r.mesh.position.x = x;
+          r.mesh.position.y = r.y + Math.sin(s.time * 2.5 + r.phase) * 0.06;
+        }
+      }
+
+      // Pointer inflate / release handling
+      if (input.pointer.pressed && !s.inflating && s.shots > 0 && s.reloadTimer <= 0) {
+        s.inflating = true;
+        s.charge = 0.02;
+        s.inflateMesh = makeBubbleMesh(s.charge);
+        bubbleGroup.add(s.inflateMesh.group);
+        ensureAudio();
+      }
+
+      if (s.inflating) {
+        if (input.pointer.released) {
+          releaseBubble();
+        } else if (input.pointer.down) {
+          s.charge = Math.min(1, s.charge + dt / CHARGE_TIME);
+          const r = lerp(MIN_R, MAX_R, s.charge);
+          const col = chargeColor(s.charge);
+          const { group, mat, eqMat } = s.inflateMesh;
+          group.position.set(s.wandX, WAND_Y + 0.12 + r, 0);
+          const pulse = s.charge >= 0.99 ? Math.sin(s.time * 18) * 0.03 : 0;
+          const stretchY = 1 + 0.13 * s.charge + pulse;
+          const stretchXZ = 1 / Math.sqrt(stretchY);
+          group.scale.set(r * stretchXZ, r * stretchY, r * stretchXZ);
+          mat.emissive.copy(col);
+          mat.emissiveIntensity = 0.28 + s.charge * 0.3;
+          eqMat.color.copy(col);
+
+          wandHaloMat.color.copy(col);
+          wandHaloMat.opacity = 0.35 + s.charge * 0.55;
+          wandHalo.scale.setScalar(1 + s.charge * 0.8);
+
+          caliperMat.color.copy(col);
+          caliperMat.opacity = 0.32;
+          caliperL.position.set(-r, 0.22 + r * 0.5, 0);
+          caliperR.position.set(r, 0.22 + r * 0.5, 0);
+
+          updateInflateHum(s.charge);
+        } else {
+          // Focus lost or Esc pressed mid-hold
+          bubbleGroup.remove(s.inflateMesh.group);
+          s.inflateMesh.mat.dispose();
+          s.inflateMesh.eqMat.dispose();
+          s.inflateMesh = null;
+          s.inflating = false;
+          s.charge = 0;
+          stopInflateHum();
+        }
+      } else {
+        wandHaloMat.opacity = 0;
+        caliperMat.opacity = 0;
+      }
+
+      soapFilm.visible = s.shots > 0 && !s.inflating && s.reloadTimer <= 0;
+
+      // Update flying bubbles with substepped hoop collision
+      const alive = [];
+      for (const b of s.bubbles) {
+        b.age += dt;
+        const drag = 0.55 - 0.25 * b.charge;
+        b.vy = Math.max(0.4, b.vy - drag * dt);
+
+        // Apply active draft forces
+        let inWind = 0;
+        for (const d of s.drafts) {
+          if (b.y >= d.yMin && b.y <= d.yMax) {
+            inWind = d.windVx;
+            const respond = 3.9 - 1.5 * b.charge;
+            b.vx += (d.windVx - b.vx) * Math.min(1, respond * dt);
+          }
+        }
+        if (!inWind) {
+          b.vx *= Math.exp(-0.9 * dt);
+        }
+
+        const speed = Math.hypot(b.vx, b.vy);
+        const steps = Math.max(1, Math.ceil(speed * dt / 0.045));
+        const subDt = dt / steps;
+        let popped = false;
+
+        for (let step = 0; step < steps; step++) {
+          const prevY = b.y;
+          b.x += b.vx * subDt;
+          b.y += b.vy * subDt;
+          const tSub = s.time - dt + (step + 1) * subDt;
+
+          for (const h of s.hoops) {
+            if (h.cleared) continue;
+            const hx = hoopXAt(h, tSub);
+            const dx = Math.abs(b.x - hx);
+            const dy = b.y - h.y;
+            const distToTube = Math.hypot(dx - h.torusR, dy);
+
+            if (distToTube <= b.r + TUBE_R * 0.9) {
+              h.flash = 1.0;
+              popped = true;
+              const reason = b.r >= h.innerR * 0.95
+                ? 'Too large for that ring — release earlier.'
+                : 'Hit the ring rim — adjust aim or timing.';
+              popBubble(b, reason, '#ff8599');
+              break;
+            }
+
+            if (prevY < h.y && b.y >= h.y && dx + b.r <= h.innerR) {
+              h.cleared = true;
+              h.clearAnim = 1.0;
+              b.threaded += 1;
+              b.wobbleTimer = 0.35;
+              const clearance = h.innerR - (dx + b.r);
+              spawnBurst(hx, h.y, '#7affdc', 20, h.innerR * 0.9);
+              playChime(b.threaded + s.hoops.filter(item => item.cleared).length - 1);
+              if (!settings.reducedMotion) s.shake = Math.min(0.14, s.shake + 0.05);
+
+              const clearedCount = s.hoops.filter(item => item.cleared).length;
+              if (b.threaded >= 2) {
+                hint(`Double thread in one shot! (${clearedCount}/${s.hoops.length})`);
+              } else if (clearance < 0.14) {
+                hint(`Narrow clearance! (${clearedCount}/${s.hoops.length})`);
+              } else {
+                hint(`Ring lit! (${clearedCount}/${s.hoops.length})`);
+              }
+            }
+          }
+          if (popped) break;
+        }
+
+        if (popped) continue;
+
+        if (b.age >= b.maxLife) {
+          const msg = b.charge < 0.18
+            ? 'Weak lift fizzled out — hold longer to rise higher.'
+            : 'Bubble faded out before reaching a ring.';
+          popBubble(b, b.threaded > 0 ? '' : msg);
+          continue;
+        }
+        if (Math.abs(b.x) > 6.0 || b.y > 4.3) {
+          const msg = Math.abs(b.x) > 6.0
+            ? 'Carried off course by the draft — lead the wind.'
+            : '';
+          popBubble(b, b.threaded > 0 ? '' : msg);
+          continue;
+        }
+
+        // Visual buoyancy stretch & drift lean on bubble
+        if (b.wobbleTimer > 0) b.wobbleTimer = Math.max(0, b.wobbleTimer - dt);
+        const speedNow = Math.hypot(b.vx, b.vy);
+        const wobble = b.wobbleTimer > 0 ? Math.sin(s.time * 36) * 0.14 * (b.wobbleTimer / 0.35) : Math.sin(s.time * 8 + b.x) * 0.025;
+        const sy = 1 + Math.min(0.18, speedNow * 0.022) + wobble;
+        const sx = 1 / Math.sqrt(sy);
+        b.visual.group.position.set(b.x, b.y, 0);
+        b.visual.group.scale.set(b.r * sx, b.r * sy, b.r * sx);
+        b.visual.group.rotation.z = -Math.atan2(b.vx, Math.max(0.5, b.vy)) * 0.72;
+        if (b.age > b.maxLife - 0.35) {
+          b.visual.mat.opacity = 0.56 * Math.max(0.15, (b.maxLife - b.age) / 0.35);
+        }
+
+        b.trailAcc += dt * (1 + Math.abs(b.vx) * 2.2);
+        if (b.trailAcc >= 0.085) {
+          b.trailAcc = 0;
+          spawnTrailMote(b.x, b.y, chargeColor(b.charge), 0.35 + b.charge * 0.35);
+        }
+
+        alive.push(b);
+      }
+      s.bubbles = alive;
+
+      updateFx(dt);
+      updateHud();
+
+      if (s.hoops.every(h => h.cleared)) {
+        s.outcome = 'win';
+        s.endTimer = 0.55;
+      } else if (s.shots === 0 && s.bubbles.length === 0 && !s.inflating) {
+        s.outcome = 'lose';
+        s.endTimer = 0.3;
+        if (!s.lastReason) {
+          s.lastReason = 'Out of bubbles. Adjust your size and aim, then retry.';
+        }
+      }
+    }
+
+    function updateFx(dt) {
+      const nextParticles = [];
+      for (const p of state.particles) {
+        p.life += dt;
+        if (p.life >= p.maxLife) {
+          fxGroup.remove(p.mesh);
+          p.mat.dispose();
+          continue;
+        }
+        p.vy -= p.gravity * dt;
+        p.mesh.position.x += p.vx * dt;
+        p.mesh.position.y += p.vy * dt;
+        p.mesh.position.z += p.vz * dt;
+        const t = 1 - p.life / p.maxLife;
+        p.mat.opacity = t * 0.85;
+        p.mesh.scale.setScalar(0.3 + 0.7 * t);
+        nextParticles.push(p);
+      }
+      state.particles = nextParticles;
+
+      const nextRings = [];
+      for (const r of state.rings) {
+        r.life += dt;
+        if (r.life >= r.maxLife) {
+          fxGroup.remove(r.mesh);
+          r.mat.dispose();
+          continue;
+        }
+        const t = r.life / r.maxLife;
+        r.mesh.scale.setScalar(r.startScale + t * 1.1);
+        r.mat.opacity = (1 - t) * 0.8;
+        nextRings.push(r);
+      }
+      state.rings = nextRings;
+
+      if (state.shake > 0) {
+        state.shake = Math.max(0, state.shake - dt * 0.8);
+      }
+    }
+
+    function resize(width, height) {
+      const aspect = width / height;
+      const baseHalfW = 16.0 * Math.tan(THREE.MathUtils.degToRad(17.5)) * (16 / 9);
+      if (aspect < 16 / 9) {
+        const halfH = baseHalfW / aspect;
+        camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(halfH / 16.0));
+      } else {
+        camera.fov = 35;
+      }
+      camera.aspect = aspect;
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height, false);
+    }
+
+    const arcadeRoot = stage.closest('.arcade');
+
+    function render() {
+      if (arcadeRoot && arcadeRoot.dataset.screen !== 'play') {
+        stopInflateHum();
+      }
+      const s = state;
+      if (s && s.shake > 0 && !settings.reducedMotion) {
+        camera.position.set(
+          camBase.x + (Math.random() - 0.5) * s.shake,
+          camBase.y + (Math.random() - 0.5) * s.shake,
+          camBase.z
+        );
+      } else {
+        camera.position.copy(camBase);
+      }
+      camera.lookAt(0, 0.1, 0);
+      renderer.render(scene, camera);
+    }
+
+    return { start, update, render, resize };
+  },
+});
+</script>
+</body>
+</html>

@@ -4,6 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Scrap Spit</title>
+  <link rel="icon" href="data:,">
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #111011;
+    }
+  </style>
 </head>
 <body>
 <script type="module">
@@ -11,504 +19,1795 @@ import { mountGame } from '../../base/arcade-kit.js';
 
 const W = 960;
 const H = 540;
-const bounds = { x: 49, y: 111, right: 911, bottom: 479 };
-const capacity = 8;
-const scrapColors = ['#e8ae5a', '#7ed4bb', '#c8d5d1', '#d9794c'];
-const levels = [
+const STORAGE_RECORDS_KEY = 'qashan.arcade:scrap-spit:records';
+
+const MAX_LOAD = 6;
+const PLOW_RADIUS = 20;
+const BLADE_OFFSET = 26;
+const BLADE_RADIUS = 24;
+const DRUM_RADIUS = 19;
+
+const LEVELS = [
   {
-    name: 'The straight shot', hint: 'Hold ↑ to scoop the scrap in front of you.',
-    spawn: [126, 295, 0], seconds: 0, feed: [[158, 295], [195, 295], [232, 295], [269, 295], [306, 295], [343, 295]],
-    drums: [[596, 295], [725, 295]],
+    name: 'First Haul',
+    hint: 'Drive over the silver scrap ribbon, then press Space to spit it through both drums.',
+    sculpture: { x: 865, y: 120 },
+    lights: [
+      { x: 110, y: 80, r: 300 },
+      { x: 520, y: 280, r: 360 },
+      { x: 850, y: 250, r: 290 },
+    ],
+    plow: { x: 135, y: 285, angle: 0 },
+    hasFeeder: true,
+    feederPos: { x: 345, y: 118 },
+    containers: [
+      { x: 48, y: 74, w: 135, h: 52, color: '#333b42' },
+      { x: 640, y: 422, w: 190, h: 58, color: '#3d332d' },
+    ],
+    curbs: [],
+    lines: [
+      { x1: 515, y1: 185, x2: 515, y2: 385, label: 'FIRE ZONE' },
+    ],
+    scrap: [
+      { x: 245, y: 285, kind: 0 },
+      { x: 295, y: 285, kind: 0 },
+      { x: 345, y: 285, kind: 0 },
+      { x: 395, y: 285, kind: 0 },
+      { x: 445, y: 285, kind: 0 },
+    ],
+    drums: [
+      { x: 665, y: 285 },
+      { x: 770, y: 285 },
+    ],
   },
   {
-    name: 'Heavy bend', hint: 'Start your turn before the hopper is full.',
-    spawn: [142, 417, -Math.PI / 2], seconds: 36,
-    feed: [[142, 377], [142, 339], [153, 299], [180, 267], [221, 248], [265, 238], [308, 233], [351, 230]],
-    drums: [[631, 232, 3.5], [760, 232]],
-    walls: [[343, 341, 324, 52]],
+    name: 'Wide Arc',
+    hint: 'Start turning while half loaded — scoop the bend on your approach and fire through both drums.',
+    sculpture: { x: 130, y: 125 },
+    lights: [
+      { x: 160, y: 430, r: 310 },
+      { x: 480, y: 340, r: 330 },
+      { x: 635, y: 145, r: 280 },
+    ],
+    plow: { x: 125, y: 425, angle: 0 },
+    containers: [
+      { x: 38, y: 205, w: 88, h: 100, color: '#2f373e' },
+      { x: 165, y: 205, w: 165, h: 100, color: '#3a3430' },
+      { x: 660, y: 310, w: 255, h: 190, color: '#343b42' },
+    ],
+    curbs: [
+      { x: 525, y: 222, w: 320, h: 22 },
+    ],
+    lines: [],
+    scrap: [
+      { x: 225, y: 425, kind: 0 },
+      { x: 290, y: 425, kind: 1 },
+      { x: 355, y: 418, kind: 0 },
+      { x: 420, y: 402, kind: 2 },
+      { x: 478, y: 356, kind: 3 },
+    ],
+    drums: [
+      { x: 685, y: 165 },
+      { x: 770, y: 110 },
+    ],
   },
   {
-    name: 'Split delivery', hint: 'Clear both rows. A fast, light shot can break a plain drum.',
-    spawn: [125, 296, 0], seconds: 42,
-    feed: [[167, 280], [208, 257], [251, 230], [298, 211], [171, 312], [215, 337], [258, 362], [300, 380]],
-    drums: [[656, 211], [781, 211], [726, 377, 2.5]],
-    walls: [[496, 270, 215, 39]],
+    name: 'Split Bay',
+    hint: 'Use a light burst for the near drum, then sweep wide and pierce the far pair.',
+    sculpture: { x: 830, y: 115 },
+    lights: [
+      { x: 165, y: 280, r: 290 },
+      { x: 495, y: 345, r: 340 },
+      { x: 810, y: 325, r: 280 },
+    ],
+    plow: { x: 140, y: 440, angle: -Math.PI / 2 },
+    containers: [
+      { x: 355, y: 100, w: 185, h: 98, color: '#363b40' },
+      { x: 340, y: 425, w: 170, h: 55, color: '#3d322c' },
+    ],
+    curbs: [
+      { x: 52, y: 208, w: 220, h: 22 },
+      { x: 672, y: 225, w: 22, h: 220 },
+    ],
+    lines: [],
+    scrap: [
+      { x: 142, y: 356, kind: 2 },
+      { x: 148, y: 294, kind: 1 },
+      { x: 248, y: 272, kind: 0 },
+      { x: 340, y: 308, kind: 3 },
+      { x: 434, y: 330, kind: 0 },
+      { x: 528, y: 330, kind: 1 },
+    ],
+    drums: [
+      { x: 160, y: 140 },
+      { x: 768, y: 330 },
+      { x: 856, y: 330 },
+    ],
   },
   {
-    name: 'Cross traffic', hint: 'Fire into the drums’ path while they’re still coming toward it.',
-    spawn: [126, 287, 0], seconds: 41,
-    feed: [[168, 285], [210, 287], [252, 286], [294, 288], [337, 290], [380, 289]],
-    drums: [[610, 291, 2.1, 76, 1.8, 0], [751, 291, 2.1, 98, 1.45, 1.5], [841, 295, 1.45, 56, 2.1, 0.5]],
+    name: 'Rail Yard',
+    hint: 'Pop the left bay first, then time your upward charge when the rolling drums cross.',
+    sculpture: { x: 858, y: 432 },
+    lights: [
+      { x: 160, y: 240, r: 280 },
+      { x: 500, y: 420, r: 320 },
+      { x: 660, y: 165, r: 310 },
+    ],
+    plow: { x: 142, y: 432, angle: -Math.PI / 2 },
+    containers: [
+      { x: 268, y: 100, w: 96, h: 160, color: '#383432' },
+    ],
+    curbs: [
+      { x: 54, y: 236, w: 214, h: 22 },
+      { x: 416, y: 256, w: 472, h: 22 },
+    ],
+    lines: [
+      { x1: 660, y1: 88, x2: 660, y2: 245, label: 'SYNC' },
+    ],
+    scrap: [
+      { x: 148, y: 362, kind: 2 },
+      { x: 158, y: 306, kind: 1 },
+      { x: 295, y: 436, kind: 0 },
+      { x: 435, y: 444, kind: 3 },
+      { x: 565, y: 412, kind: 0 },
+      { x: 638, y: 348, kind: 1 },
+    ],
+    drums: [
+      { x: 164, y: 152 },
+      { x: 660, y: 122, track: { ax: 505, ay: 122, bx: 815, by: 122, speed: 1.45, phase: 0 } },
+      { x: 660, y: 204, track: { ax: 505, ay: 204, bx: 815, by: 204, speed: 1.45, phase: Math.PI } },
+    ],
   },
   {
-    name: 'The slot', hint: 'Square up with the gap. The concrete stops your shot.',
-    spawn: [121, 322, 0], seconds: 39,
-    feed: [[162, 317], [202, 313], [240, 306], [280, 296], [320, 285], [359, 279], [400, 277]],
-    drums: [[688, 279, 3.5], [807, 279]],
-    walls: [[475, 111, 40, 121], [475, 326, 40, 153]],
+    name: 'Slit Shot',
+    hint: 'Thread both firing lines through the single steel window between the containers.',
+    sculpture: { x: 862, y: 118 },
+    lights: [
+      { x: 240, y: 260, r: 330 },
+      { x: 495, y: 255, r: 240 },
+      { x: 745, y: 270, r: 310 },
+    ],
+    plow: { x: 125, y: 425, angle: 0 },
+    containers: [
+      { x: 468, y: 56, w: 54, h: 154, color: '#323a42' },
+      { x: 468, y: 300, w: 54, h: 216, color: '#3b332e' },
+    ],
+    curbs: [
+      { x: 483, y: 210, w: 24, h: 90 },
+    ],
+    lines: [],
+    scrap: [
+      { x: 200, y: 420, kind: 0 },
+      { x: 282, y: 382, kind: 1 },
+      { x: 346, y: 316, kind: 3 },
+      { x: 404, y: 262, kind: 0 },
+      { x: 276, y: 122, kind: 2 },
+      { x: 342, y: 150, kind: 1 },
+      { x: 400, y: 190, kind: 0 },
+    ],
+    drums: [
+      { x: 664, y: 255 },
+      { x: 782, y: 255 },
+      { x: 716, y: 396 },
+    ],
   },
   {
-    name: 'Last load', hint: 'Clear both lanes. The striped drums need a moving shot.',
-    spawn: [128, 409, -0.15], seconds: 53,
-    feed: [[167, 401], [209, 387], [252, 369], [289, 346], [206, 210], [250, 202], [295, 194], [339, 190]],
-    drums: [[649, 190, 3.25], [787, 194], [695, 365, 3.1, 27, 1.65, 0.25], [835, 385]],
-    walls: [[390, 258, 233, 49], [730, 275, 102, 33]],
+    name: 'Chain Shift',
+    hint: 'Keep rolling through both curves to clear the whole yard in one continuous chain.',
+    sculpture: { x: 858, y: 132 },
+    lights: [
+      { x: 260, y: 410, r: 310 },
+      { x: 495, y: 245, r: 320 },
+      { x: 730, y: 350, r: 280 },
+      { x: 170, y: 145, r: 260 },
+    ],
+    plow: { x: 115, y: 432, angle: 0 },
+    containers: [
+      { x: 265, y: 226, w: 172, h: 92, color: '#383430' },
+      { x: 645, y: 74, w: 120, h: 86, color: '#303840' },
+    ],
+    curbs: [
+      { x: 582, y: 292, w: 22, h: 208 },
+      { x: 230, y: 72, w: 22, h: 152 },
+    ],
+    lines: [],
+    scrap: [
+      { x: 205, y: 432, kind: 0 },
+      { x: 280, y: 432, kind: 1 },
+      { x: 352, y: 424, kind: 3 },
+      { x: 422, y: 406, kind: 0 },
+      { x: 486, y: 248, kind: 2 },
+      { x: 458, y: 178, kind: 1 },
+      { x: 398, y: 142, kind: 0 },
+      { x: 334, y: 136, kind: 3 },
+      { x: 556, y: 120, kind: 2 },
+      { x: 512, y: 102, kind: 1 },
+    ],
+    drums: [
+      { x: 670, y: 365 },
+      { x: 765, y: 344 },
+      { x: 162, y: 136 },
+      { x: 88, y: 136 },
+    ],
   },
 ];
+
+const SCRAP_COLORS = [
+  { fill: '#d6dde3', stroke: '#eef5fb', accent: '#8e9aa6' }, // silver ribbon
+  { fill: '#e08444', stroke: '#ffbe82', accent: '#994e1f' }, // copper coil
+  { fill: '#4db8b0', stroke: '#9cf2ea', accent: '#2b6f6a' }, // teal fender
+  { fill: '#e7b93c', stroke: '#ffe794', accent: '#9c7516' }, // hazard plate
+];
+
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+
+function wrapAngle(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function distSq(ax, ay, bx, by) {
+  const dx = ax - bx;
+  const dy = ay - by;
+  return dx * dx + dy * dy;
+}
+
+function segmentCircleHit(ax, ay, bx, by, cx, cy, r) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return distSq(ax, ay, cx, cy) <= r * r;
+  const t = clamp(((cx - ax) * dx + (cy - ay) * dy) / lenSq, 0, 1);
+  const px = ax + dx * t;
+  const py = ay + dy * t;
+  return distSq(px, py, cx, cy) <= r * r;
+}
+
+function loadRecords() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_RECORDS_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveRecord(levelIdx, timeSec, shots) {
+  try {
+    const records = loadRecords();
+    const prev = records[levelIdx];
+    if (!prev || timeSec < prev.time) {
+      records[levelIdx] = { time: Math.round(timeSec * 10) / 10, shots };
+      localStorage.setItem(STORAGE_RECORDS_KEY, JSON.stringify(records));
+    }
+  } catch {}
+}
+
+function createAsphaltPatternCanvas() {
+  const off = document.createElement('canvas');
+  off.width = W;
+  off.height = H;
+  const g = off.getContext('2d');
+
+  g.fillStyle = '#181617';
+  g.fillRect(0, 0, W, H);
+
+  // Subtle concrete yard slab seams
+  g.strokeStyle = 'rgba(255, 255, 255, 0.035)';
+  g.lineWidth = 1;
+  for (let x = 120; x < W; x += 120) {
+    g.beginPath();
+    g.moveTo(x, 56);
+    g.lineTo(x, H - 20);
+    g.stroke();
+  }
+  for (let y = 140; y < H; y += 120) {
+    g.beginPath();
+    g.moveTo(24, y);
+    g.lineTo(W - 24, y);
+    g.stroke();
+  }
+
+  // Deterministic gravel & oil stains
+  let seed = 1337;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 650; i++) {
+    const x = rand() * W;
+    const y = rand() * H;
+    const r = 0.7 + rand() * 1.5;
+    g.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.22)';
+    g.fillRect(x, y, r, r);
+  }
+  for (let i = 0; i < 16; i++) {
+    const x = 60 + rand() * (W - 120);
+    const y = 70 + rand() * (H - 120);
+    const rx = 18 + rand() * 44;
+    const ry = 10 + rand() * 24;
+    const grad = g.createRadialGradient(x, y, 2, x, y, rx);
+    grad.addColorStop(0, 'rgba(8, 7, 9, 0.35)');
+    grad.addColorStop(1, 'rgba(8, 7, 9, 0)');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.ellipse(x, y, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  // Yard perimeter apron & caution border
+  g.strokeStyle = '#383028';
+  g.lineWidth = 4;
+  g.strokeRect(24, 56, W - 48, H - 80);
+
+  g.save();
+  g.beginPath();
+  g.rect(18, 50, W - 36, H - 68);
+  g.rect(28, 60, W - 56, H - 88);
+  g.clip('evenodd');
+  g.fillStyle = '#3a2c1b';
+  g.fillRect(18, 50, W - 36, H - 68);
+  g.strokeStyle = '#d98324';
+  g.lineWidth = 6;
+  for (let x = -H; x < W + H; x += 24) {
+    g.beginPath();
+    g.moveTo(x, 48);
+    g.lineTo(x + 140, H);
+    g.stroke();
+  }
+  g.restore();
+
+  return off;
+}
 
 mountGame({
   id: 'scrap-spit',
   title: 'Scrap Spit',
-  tagline: 'Scoop the yard. Empty the hopper. Leave the drums flat.',
-  controls: '↑ accelerate · ↓ brake / reverse · ← → steer · Space spit',
-  accent: '#f5ac51',
-  levels,
-  mode: '2d',
-  setup({ ctx, input, win, lose, hint, sfx, settings }) {
-    const backdrop = document.createElement('canvas');
-    backdrop.width = W;
-    backdrop.height = H;
-    const floor = backdrop.getContext('2d');
-    let state;
+  tagline: 'Scoop scrap into your front blade, feel the load widen your turn, and spit the pile through hollow yard drums.',
+  controls: 'Arrows drive · Space ejects load · R restarts',
+  accent: '#ff9830',
+  levels: LEVELS.map(({ name, hint }) => ({ name, hint })),
+  setup({ ctx, input, settings, hint, sfx, win, lose }) {
+    const yardBg = createAsphaltPatternCanvas();
 
-    function rectangle(x, y, width, height, radius, fill) {
-      ctx.beginPath();
-      ctx.roundRect(x, y, width, height, radius);
-      ctx.fillStyle = fill;
-      ctx.fill();
+    let audioCtx = null;
+    function getAudio() {
+      if (settings.muted) return null;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      audioCtx ??= new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx.state === 'running' ? audioCtx : null;
     }
 
-    function line(x1, y1, x2, y2, color, width = 1) {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
+    function playScoopSound(count) {
+      const ac = getAudio();
+      if (!ac) return;
+      const now = ac.currentTime;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      const pitch = 360 + count * 52;
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(pitch, now);
+      osc.frequency.exponentialRampToValueAtTime(pitch * 1.42, now + 0.075);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      osc.connect(gain).connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.085);
     }
 
-    function ellipse(x, y, rx, ry, color) {
-      ctx.beginPath();
-      ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fillStyle = color;
-      ctx.fill();
-    }
+    function playSpitSound(mass, piercing) {
+      const ac = getAudio();
+      if (!ac) return;
+      const now = ac.currentTime;
+      // Mechanical hydraulic punch
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = piercing ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(piercing ? 210 : 250, now);
+      osc.frequency.exponentialRampToValueAtTime(52, now + 0.16);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+      osc.connect(gain).connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.18);
 
-    function drawBackdrop() {
-      const sky = floor.createLinearGradient(0, 0, 0, H);
-      sky.addColorStop(0, '#272628');
-      sky.addColorStop(1, '#17171b');
-      floor.fillStyle = sky;
-      floor.fillRect(0, 0, W, H);
-      floor.fillStyle = '#0e0f13';
-      floor.fillRect(39, 103, 882, 385);
-      floor.fillStyle = '#363336';
-      floor.fillRect(bounds.x, bounds.y, bounds.right - bounds.x, bounds.bottom - bounds.y);
-      floor.save();
-      floor.beginPath();
-      floor.rect(bounds.x, bounds.y, bounds.right - bounds.x, bounds.bottom - bounds.y);
-      floor.clip();
-      for (let y = 131; y < bounds.bottom; y += 35) {
-        for (let x = 66; x < bounds.right; x += 35) {
-          floor.fillStyle = ((x + y) % 3 === 0) ? '#4f4747' : '#423e40';
-          floor.fillRect(x, y, 1.5, 1.5);
-        }
+      // Brief metallic scatter burst
+      const bufSize = Math.floor(ac.sampleRate * 0.12);
+      const buf = ac.createBuffer(1, bufSize, ac.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < bufSize; i++) {
+        ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.35));
       }
-      for (const [x, y] of [[96, 130], [873, 118], [462, 470]]) {
-        const glow = floor.createRadialGradient(x, y, 6, x, y, 150);
-        glow.addColorStop(0, '#ff9b493f');
-        glow.addColorStop(1, '#ff9b4900');
-        floor.fillStyle = glow;
-        floor.fillRect(x - 150, y - 150, 300, 300);
-      }
-      floor.restore();
-      floor.fillStyle = '#786048';
-      floor.fillRect(49, 108, 862, 3);
-      floor.fillRect(49, 479, 862, 3);
-      for (let x = 62; x < 905; x += 72) {
-        floor.fillStyle = '#68523e';
-        floor.fillRect(x, 100, 12, 3);
-        floor.fillRect(x, 485, 12, 3);
-      }
-      floor.fillStyle = '#d19052';
-      floor.fillRect(49, 101, 113, 3);
-      floor.fillRect(798, 485, 113, 3);
+      const noise = ac.createBufferSource();
+      noise.buffer = buf;
+      const filter = ac.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 1200 + mass * 160;
+      filter.Q.value = 1.6;
+      const ng = ac.createGain();
+      ng.gain.setValueAtTime(0.11, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      noise.connect(filter).connect(ng).connect(ac.destination);
+      noise.start(now);
     }
 
-    drawBackdrop();
+    function playDrumCrumple(pierceIndex = 0) {
+      const ac = getAudio();
+      if (!ac) return;
+      const now = ac.currentTime;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'square';
+      const base = 175 + pierceIndex * 55;
+      osc.frequency.setValueAtTime(base, now);
+      osc.frequency.exponentialRampToValueAtTime(48, now + 0.19);
+      gain.gain.setValueAtTime(0.11, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.connect(gain).connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.21);
+
+      const ring = ac.createOscillator();
+      const rg = ac.createGain();
+      ring.type = 'sine';
+      ring.frequency.setValueAtTime(520 + pierceIndex * 110, now);
+      ring.frequency.exponentialRampToValueAtTime(290, now + 0.22);
+      rg.gain.setValueAtTime(0.07, now);
+      rg.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      ring.connect(rg).connect(ac.destination);
+      ring.start(now);
+      ring.stop(now + 0.23);
+    }
+
+    function playSculptureLightSound() {
+      const ac = getAudio();
+      if (!ac) return;
+      const now = ac.currentTime;
+      [330, 440, 660].forEach((freq, i) => {
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + i * 0.08);
+        gain.gain.setValueAtTime(0.07, now + i * 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.35);
+        osc.connect(gain).connect(ac.destination);
+        osc.start(now + i * 0.08);
+        osc.stop(now + i * 0.08 + 0.36);
+      });
+    }
+
+    // Level runtime state
+    let currentLevel = 0;
+    let levelData = LEVELS[0];
+    let elapsed = 0;
+    let shotsFired = 0;
+    let finished = false;
+    let victoryTimer = 0;
+    let failTimer = 0;
+    let failReason = '';
+    let feederTimer = 0;
+    let hitstopTimer = 0;
+    let shakePower = 0;
+    let tutorialStep = 0; // 0: need move/scoop, 1: scooped -> press Space, 2: fired
+    let lastSkidSound = -1;
+    let bumpTipTimer = 0;
+
+    let plow = {
+      x: 135, y: 285, vx: 0, vy: 0, angle: 0, steerVis: 0,
+      bladeKick: 0, squash: 0, skid: 0, wobble: 0,
+    };
+    let hopper = [];
+    let scrap = [];
+    let drums = [];
+    let slugs = [];
+    let particles = [];
+    let marks = []; // tire skid marks, scorch rings, wall scuffs
+    let energyArcs = []; // victory return arcs to yard sculpture
+    let sculptureGlow = 0;
 
     function start(index) {
-      const level = levels[index];
-      const [x, y, angle] = level.spawn;
-      state = {
-        index, level, age: 0, timer: level.seconds, car: { x, y, angle, speed: 0, load: 0, kick: 0 },
-        scrap: [], drums: level.drums.map(([dx, dy, hardness = 1.45, travel = 0, rate = 0, phase = 0]) =>
-          ({ x: dx, y: dy, home: dy, hardness, travel, rate, phase, flash: 0, broken: false })),
-        shots: [], particles: [], tracks: [], trackTime: 0, reload: 0, shake: 0,
-        tutorialStep: 0, clearTime: null, result: false, fired: 0, chain: 0,
+      currentLevel = index;
+      levelData = LEVELS[index];
+      elapsed = 0;
+      shotsFired = 0;
+      finished = false;
+      victoryTimer = 0;
+      failTimer = 0;
+      failReason = '';
+      feederTimer = 0;
+      hitstopTimer = 0;
+      shakePower = 0;
+      tutorialStep = 0;
+      lastSkidSound = -1;
+      bumpTipTimer = 0;
+      sculptureGlow = 0;
+
+      plow = {
+        x: levelData.plow.x,
+        y: levelData.plow.y,
+        vx: 0,
+        vy: 0,
+        angle: levelData.plow.angle,
+        steerVis: 0,
+        bladeKick: 0,
+        squash: 0,
+        skid: 0,
+        wobble: 0,
       };
-      refill();
-      hint(level.hint);
-    }
-
-    function refill() {
-      state.scrap = state.level.feed.map(([x, y], index) => ({
-        x, y: y + ((index % 3) - 1) * 5, color: scrapColors[index % scrapColors.length], angle: index * 2.42,
+      hopper = [];
+      scrap = levelData.scrap.map((item, i) => ({
+        x: item.x,
+        y: item.y,
+        kind: item.kind ?? (i % SCRAP_COLORS.length),
+        rot: ((i * 1.17) % 1.4) - 0.7,
+        collected: false,
+        dropAnim: 0,
       }));
-      state.reload = 2.5;
+      drums = levelData.drums.map((d, i) => ({
+        id: i,
+        x: d.x,
+        y: d.y,
+        baseX: d.x,
+        baseY: d.y,
+        track: d.track || null,
+        alive: true,
+        crumple: 0,
+        crumpleAngle: 0,
+        flash: 0,
+      }));
+      slugs = [];
+      particles = [];
+      marks = [];
+      energyArcs = [];
+
+      hint(levelData.hint);
     }
 
-    function emit(x, y, color, count, spread, heading = 0, arc = Math.PI * 2) {
+    function spawnSparks(x, y, dirAngle, spread, count, color = '#ffb84d', speedMin = 80, speedMax = 240, life = 0.35) {
       for (let i = 0; i < count; i++) {
-        const angle = heading + (Math.random() - 0.5) * arc;
-        const speed = spread * (0.32 + Math.random() * 0.68);
-        const life = 0.23 + Math.random() * 0.42;
-        state.particles.push({
-          x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, color,
-          life, max: life, angle, size: 1.3 + Math.random() * 3.5,
+        const a = dirAngle + (Math.random() - 0.5) * spread;
+        const spd = speedMin + Math.random() * (speedMax - speedMin);
+        particles.push({
+          x, y,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          life: life * (0.65 + Math.random() * 0.6),
+          maxLife: life,
+          size: 1.8 + Math.random() * 2.5,
+          color,
+          drag: 3.8,
         });
       }
     }
 
-    function blocked(x, y, radius) {
-      if (x < bounds.x + radius || x > bounds.right - radius ||
-          y < bounds.y + radius || y > bounds.bottom - radius) return true;
-      return (state.level.walls || []).some(([wx, wy, width, height]) => {
-        const cx = Math.max(wx, Math.min(x, wx + width));
-        const cy = Math.max(wy, Math.min(y, wy + height));
-        return (x - cx) ** 2 + (y - cy) ** 2 < radius ** 2;
+    function spawnMetalBurst(x, y, dirAngle, count = 16) {
+      for (let i = 0; i < count; i++) {
+        const a = dirAngle + (Math.random() - 0.5) * 2.5;
+        const spd = 70 + Math.random() * 260;
+        const col = i % 3 === 0 ? '#7ae2d8' : (i % 3 === 1 ? '#ffb347' : '#d6dde3');
+        particles.push({
+          x, y,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          life: 0.42 + Math.random() * 0.3,
+          maxLife: 0.65,
+          size: 2.5 + Math.random() * 3.5,
+          color: col,
+          shard: true,
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 14,
+          drag: 3.2,
+        });
+      }
+    }
+
+    function addMark(mark) {
+      marks.push(mark);
+      if (marks.length > 180) marks.shift();
+    }
+
+    function resolveCircleRect(cx, cy, r, rect) {
+      const nearX = clamp(cx, rect.x, rect.x + rect.w);
+      const nearY = clamp(cy, rect.y, rect.y + rect.h);
+      const dx = cx - nearX;
+      const dy = cy - nearY;
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= r * r) return null;
+      const d = Math.sqrt(d2);
+      if (d > 1e-4) {
+        return { nx: dx / d, ny: dy / d, pen: r - d, hx: nearX, hy: nearY };
+      }
+      // Center inside rect: push out along nearest edge
+      const left = cx - rect.x;
+      const right = rect.x + rect.w - cx;
+      const top = cy - rect.y;
+      const bottom = rect.y + rect.h - cy;
+      const m = Math.min(left, right, top, bottom);
+      if (m === left) return { nx: -1, ny: 0, pen: r + left, hx: rect.x, hy: cy };
+      if (m === right) return { nx: 1, ny: 0, pen: r + right, hx: rect.x + rect.w, hy: cy };
+      if (m === top) return { nx: 0, ny: -1, pen: r + top, hx: cx, hy: rect.y };
+      return { nx: 0, ny: 1, pen: r + bottom, hx: cx, hy: rect.y + rect.h };
+    }
+
+    function computeShotProfile(mass, forwardSpeed) {
+      if (mass <= 0) return { pierce: 0, speed: 0, range: 0, heavy: false };
+      const rolling = forwardSpeed >= 68;
+      const fastRolling = forwardSpeed >= 125;
+      let pierce = 1;
+      if ((mass >= 3 && rolling) || mass >= 5) pierce = 2;
+      if (mass >= 5 && fastRolling) pierce = 3;
+      if (forwardSpeed < 28 && mass >= 3) {
+        // Stationary firing gets reduced pierce & range so driving remains essential
+        pierce = 1;
+      }
+      const speed = 470 + mass * 34 + Math.max(0, forwardSpeed) * 0.62;
+      const range = (forwardSpeed < 30 ? 235 : 320) + mass * 48 + Math.max(0, forwardSpeed) * 0.45;
+      return { pierce, speed, range, heavy: pierce >= 2 };
+    }
+
+    function fireLoad() {
+      if (hopper.length === 0 || finished || victoryTimer > 0) return;
+      const mass = hopper.length;
+      const cos = Math.cos(plow.angle);
+      const sin = Math.sin(plow.angle);
+      const forwardSpeed = plow.vx * cos + plow.vy * sin;
+      const profile = computeShotProfile(mass, forwardSpeed);
+
+      const muzzleX = plow.x + cos * (BLADE_OFFSET + 10);
+      const muzzleY = plow.y + sin * (BLADE_OFFSET + 10);
+      const clumps = hopper.map((item, i) => ({
+        kind: item.kind,
+        ox: (Math.random() - 0.5) * 10,
+        oy: (Math.random() - 0.5) * 10,
+        rot: item.rot + i * 0.5,
+      }));
+      hopper = [];
+      shotsFired++;
+      if (tutorialStep === 1) {
+        tutorialStep = 2;
+        hint('Nice shot! Clear all marked drums to power the yard sculpture.');
+      }
+
+      slugs.push({
+        x: muzzleX,
+        y: muzzleY,
+        prevX: plow.x + cos * BLADE_OFFSET,
+        prevY: plow.y + sin * BLADE_OFFSET,
+        vx: cos * profile.speed,
+        vy: sin * profile.speed,
+        angle: plow.angle,
+        mass,
+        pierce: profile.pierce,
+        maxPierce: profile.pierce,
+        radius: 9 + Math.min(mass, 6) * 1.1,
+        distLeft: profile.range,
+        hitIds: new Set(),
+        clumps,
+        heavy: profile.heavy,
       });
-    }
 
-    function drive(dt) {
-      const { car } = state;
-      const throttle = Number(input.down('ArrowUp')) - Number(input.down('ArrowDown'));
-      const turn = Number(input.down('ArrowRight')) - Number(input.down('ArrowLeft'));
-      const max = 258 - car.load * 6;
-      const goal = throttle > 0 ? max : throttle < 0 ? -90 : 0;
-      const acceleration = throttle === 0 ? 195 : throttle < 0 ? 675 : 455;
-      const travel = (car.speed < -10 ? -1 : 1) * (0.58 + Math.min(1, Math.abs(car.speed) / 128) * 0.42);
-      car.angle += turn * travel * (3.2 / (1 + car.load * 0.12)) * dt;
-      car.speed += Math.sign(goal - car.speed) * Math.min(Math.abs(goal - car.speed), acceleration * dt);
-      const dx = Math.cos(car.angle) * car.speed * dt;
-      const dy = Math.sin(car.angle) * car.speed * dt;
-      let impact = false;
-      if (dx && !blocked(car.x + dx, car.y, 22)) car.x += dx;
-      else if (Math.abs(dx) > 0.5) impact = true;
-      if (dy && !blocked(car.x, car.y + dy, 22)) car.y += dy;
-      else if (Math.abs(dy) > 0.5) impact = true;
-      if (impact && Math.abs(car.speed) > 50) {
-        emit(car.x, car.y, '#e3a15e', 6, 98, car.angle + Math.PI, 1.8);
-        car.speed *= 0.37;
-        sfx('hit');
-      }
-      car.kick = Math.max(0, car.kick - dt * 45);
-      state.trackTime -= dt;
-      if (state.trackTime <= 0 && Math.abs(car.speed) > 75) {
-        state.trackTime = 0.035;
-        for (const side of [-11, 11]) {
-          state.tracks.push({
-            x: car.x - Math.cos(car.angle) * 13 - Math.sin(car.angle) * side,
-            y: car.y - Math.sin(car.angle) * 13 + Math.cos(car.angle) * side, age: 0,
-          });
-        }
-      }
-    }
+      // Tactile blade kick + plow recoil
+      plow.bladeKick = 1;
+      const recoil = 38 + mass * 12;
+      plow.vx -= cos * recoil;
+      plow.vy -= sin * recoil;
+      shakePower = Math.max(shakePower, profile.heavy ? 6.5 : 3.5);
 
-    function collect() {
-      const { car } = state;
-      const cos = Math.cos(car.angle);
-      const sin = Math.sin(car.angle);
-      let count = 0;
-      state.scrap = state.scrap.filter(piece => {
-        if (car.load >= capacity) return true;
-        const dx = piece.x - car.x;
-        const dy = piece.y - car.y;
-        const forward = dx * cos + dy * sin;
-        const side = dy * cos - dx * sin;
-        if (forward < 8 || forward > 41 || Math.abs(side) > 23) return true;
-        car.load++;
-        count++;
-        emit(piece.x, piece.y, piece.color, 5, 94, car.angle + Math.PI, 1.6);
-        return false;
-      });
-      if (count) sfx('click');
-      if (state.index === 0 && state.tutorialStep === 0 && car.load >= 3) {
-        state.tutorialStep = 1;
-        hint('Press Space while rolling to fire the whole load.');
-      }
-    }
-
-    function fire() {
-      const { car } = state;
-      if (!input.pressed('Space')) return;
-      if (!car.load) {
-        hint('Scoop spare metal with the front blade first.');
-        return;
-      }
-      const speed = Math.max(0, car.speed);
-      const power = car.load * (0.43 + speed * 0.004);
-      const size = 5 + Math.sqrt(car.load) * 4;
-      const noseX = car.x + Math.cos(car.angle) * 30;
-      const noseY = car.y + Math.sin(car.angle) * 30;
-      state.shots.push({ x: noseX, y: noseY, angle: car.angle, size, power, speed: 481 + speed * 0.85, hits: 0, t: 0 });
-      state.fired++;
-      car.load = 0;
-      car.kick = 8;
-      car.speed *= 0.82;
-      state.shake = 4;
-      emit(noseX, noseY, '#e9c277', 14, 245, car.angle, 0.65);
+      spawnSparks(muzzleX, muzzleY, plow.angle, 0.9, 8 + mass * 2, profile.heavy ? '#ffae42' : '#eef5fb', 110, 290, 0.26);
+      playSpitSound(mass, profile.heavy);
       sfx('hit');
     }
 
-    function advanceShots(dt) {
-      state.shots = state.shots.filter(shot => {
-        const steps = Math.max(1, Math.ceil(shot.speed * dt / 8));
-        const dx = Math.cos(shot.angle) * shot.speed * dt / steps;
-        const dy = Math.sin(shot.angle) * shot.speed * dt / steps;
-        for (let i = 0; i < steps; i++) {
-          shot.x += dx;
-          shot.y += dy;
-          if (blocked(shot.x, shot.y, shot.size * 0.47)) {
-            emit(shot.x, shot.y, '#a4a69e', 13, 160);
-            return false;
-          }
-          for (const drum of state.drums) {
-            if (drum.broken || Math.hypot(drum.x - shot.x, drum.y - shot.y) > 20 + shot.size * 0.6) continue;
-            if (shot.power < drum.hardness) {
-              drum.flash = 0.22;
-              emit(shot.x, shot.y, '#ffac7c', 12, 180, shot.angle + Math.PI, 1.8);
-              hint('That shot was light. Scoop more and fire while moving forward.');
-              sfx('hit');
-              return false;
-            }
-            drum.broken = true;
-            shot.hits++;
-            state.chain = Math.max(state.chain, shot.hits);
-            shot.power -= drum.hardness * 0.93;
-            state.shake = 7;
-            emit(drum.x, drum.y, drum.hardness >= 3 ? '#ffc27a' : '#ec8555', 27, 282, shot.angle, 3.9);
-            emit(drum.x, drum.y, '#fff0c1', 12, 215);
-            sfx('score');
-            if (shot.power < 0.45) return false;
-          }
-        }
-        shot.t += dt;
-        return shot.t < 2.5;
-      });
+    function triggerVictoryBeat() {
+      if (victoryTimer > 0 || finished) return;
+      victoryTimer = 1.15;
+      playSculptureLightSound();
+      hint('Yard sculpture powered!');
+      const sc = levelData.sculpture;
+      for (const d of drums) {
+        energyArcs.push({
+          sx: d.x, sy: d.y,
+          tx: sc.x, ty: sc.y,
+          cx: (d.x + sc.x) * 0.5 + (Math.random() - 0.5) * 90,
+          cy: (d.y + sc.y) * 0.5 - 55,
+          t: 0,
+        });
+      }
     }
 
     function update(dt) {
-      dt = Math.min(dt, 0.04);
-      if (!state || state.result) return;
-      state.age += dt;
-      for (const p of state.particles) {
+      elapsed += dt;
+      if (bumpTipTimer > 0) bumpTipTimer = Math.max(0, bumpTipTimer - dt);
+      if (shakePower > 0) shakePower = Math.max(0, shakePower - dt * 26);
+
+      if (hitstopTimer > 0) {
+        hitstopTimer -= dt;
+        updateParticles(dt * 0.35);
+        return;
+      }
+
+      if (finished) return;
+
+      // Update moving drums on tracks
+      for (const d of drums) {
+        if (d.flash > 0) d.flash = Math.max(0, d.flash - dt * 5);
+        if (!d.alive) {
+          d.crumple = Math.min(1, d.crumple + dt * 7);
+          continue;
+        }
+        if (d.track) {
+          const wave = 0.5 - 0.5 * Math.cos(elapsed * d.track.speed + d.track.phase);
+          d.x = d.track.ax + (d.track.bx - d.track.ax) * wave;
+          d.y = d.track.ay + (d.track.by - d.track.ay) * wave;
+        }
+      }
+
+      // Victory return shot countdown
+      if (victoryTimer > 0) {
+        victoryTimer -= dt;
+        sculptureGlow = Math.min(1, sculptureGlow + dt * 1.6);
+        for (const arc of energyArcs) {
+          arc.t = Math.min(1, arc.t + dt * 1.45);
+        }
+        if (Math.random() < 0.45) {
+          spawnSparks(levelData.sculpture.x, levelData.sculpture.y - 10, -Math.PI / 2, Math.PI * 1.5, 2, '#ffcf66', 40, 130, 0.38);
+        }
+        // Coast plow gently
+        plow.x += plow.vx * dt;
+        plow.y += plow.vy * dt;
+        plow.vx *= Math.exp(-3.5 * dt);
+        plow.vy *= Math.exp(-3.5 * dt);
+        updateParticles(dt);
+        if (victoryTimer <= 0) {
+          finished = true;
+          saveRecord(currentLevel, elapsed, shotsFired);
+          const timeText = elapsed.toFixed(1) + 's';
+          win(`Cleared in ${timeText} (${shotsFired} ${shotsFired === 1 ? 'shot' : 'shots'}).`);
+        }
+        return;
+      }
+
+      // Driving physics
+      const throttle = (input.down('ArrowUp') ? 1 : 0) - (input.down('ArrowDown') ? 1 : 0);
+      const steerInput = (input.down('ArrowRight') ? 1 : 0) - (input.down('ArrowLeft') ? 1 : 0);
+      const loadRatio = hopper.length / MAX_LOAD;
+
+      const cos = Math.cos(plow.angle);
+      const sin = Math.sin(plow.angle);
+      const forwardSpeed = plow.vx * cos + plow.vy * sin;
+      const lateralSpeed = -plow.vx * sin + plow.vy * cos;
+      const speed = Math.hypot(plow.vx, plow.vy);
+
+      // Weight widens turn radius and softens lateral grip
+      const turnRateMax = 3.85 - loadRatio * 2.05; // 3.85 empty -> 1.80 full
+      const speedSteerFactor = 0.44 + 0.56 * Math.min(1, speed / 95);
+      const reverseFlip = forwardSpeed < -18 ? -1 : 1;
+      plow.angle = wrapAngle(plow.angle + steerInput * turnRateMax * speedSteerFactor * reverseFlip * dt);
+      plow.steerVis += (steerInput - plow.steerVis) * Math.min(1, dt * 14);
+
+      const nCos = Math.cos(plow.angle);
+      const nSin = Math.sin(plow.angle);
+      const curForward = plow.vx * nCos + plow.vy * nSin;
+      const curLateral = -plow.vx * nSin + plow.vy * nCos;
+
+      // Forward thrust / braking
+      let nextForward = curForward;
+      if (throttle > 0) {
+        const accel = 440 * (1 - 0.16 * loadRatio);
+        nextForward += accel * dt;
+      } else if (throttle < 0) {
+        if (curForward > 22) {
+          nextForward -= 620 * dt; // firm brake
+        } else {
+          nextForward -= 240 * dt; // slower reverse
+        }
+      } else {
+        nextForward *= Math.exp(-2.6 * dt);
+      }
+      const maxSpeed = 285 - loadRatio * 22;
+      nextForward = clamp(nextForward, -110, maxSpeed);
+
+      // Lateral grip drops under heavy load -> drifts & skids!
+      const lateralGrip = 9.2 - loadRatio * 4.5;
+      const nextLateral = curLateral * Math.exp(-lateralGrip * dt);
+
+      plow.vx = nCos * nextForward - nSin * nextLateral;
+      plow.vy = nSin * nextForward + nCos * nextLateral;
+
+      // Skid & scoop squash calculation
+      const brakingHard = throttle < 0 && curForward > 55;
+      const turningUnderLoad = Math.abs(steerInput) > 0 && speed > 110 && loadRatio > 0.15;
+      const rawSkid = clamp(
+        (Math.abs(curLateral) / 105) * (0.4 + 0.6 * loadRatio) +
+        (brakingHard ? 0.6 : 0) +
+        (turningUnderLoad ? 0.28 * loadRatio : 0),
+        0, 1
+      );
+      plow.skid += (rawSkid - plow.skid) * Math.min(1, dt * 12);
+      const targetSquash = loadRatio > 0 ? plow.skid * (0.35 + 0.65 * loadRatio) : 0;
+      plow.squash += (targetSquash - plow.squash) * Math.min(1, dt * 14);
+      plow.wobble += dt * (4 + speed * 0.04);
+      if (plow.bladeKick > 0) plow.bladeKick = Math.max(0, plow.bladeKick - dt * 5.5);
+
+      // Emit skid marks & blade-scrape sparks when skidding loaded
+      if (plow.skid > 0.42 && speed > 75) {
+        if (Math.random() < 0.75) {
+          const rx = -nCos * 12;
+          const ry = -nSin * 12;
+          const lx = -nSin * 11;
+          const ly = nCos * 11;
+          addMark({ type: 'skid', x: plow.x + rx + lx, y: plow.y + ry + ly, angle: plow.angle, alpha: plow.skid * 0.42 });
+          addMark({ type: 'skid', x: plow.x + rx - lx, y: plow.y + ry - ly, angle: plow.angle, alpha: plow.skid * 0.42 });
+        }
+        if (loadRatio >= 0.45 && Math.random() < 0.35) {
+          const bx = plow.x + nCos * (BLADE_OFFSET + 4);
+          const by = plow.y + nSin * (BLADE_OFFSET + 4);
+          spawnSparks(bx, by, plow.angle + Math.PI, 1.1, 1, '#ffb347', 40, 110, 0.2);
+          if (elapsed - lastSkidSound > 0.25) {
+            lastSkidSound = elapsed;
+          }
+        }
+      }
+
+      // Move plow
+      plow.x += plow.vx * dt;
+      plow.y += plow.vy * dt;
+
+      // Collide plow with yard walls
+      const minX = 24 + PLOW_RADIUS;
+      const maxX = W - 24 - PLOW_RADIUS;
+      const minY = 56 + PLOW_RADIUS;
+      const maxY = H - 24 - PLOW_RADIUS;
+      if (plow.x < minX) { plow.x = minX; if (plow.vx < 0) plow.vx = -plow.vx * 0.25; }
+      if (plow.x > maxX) { plow.x = maxX; if (plow.vx > 0) plow.vx = -plow.vx * 0.25; }
+      if (plow.y < minY) { plow.y = minY; if (plow.vy < 0) plow.vy = -plow.vy * 0.25; }
+      if (plow.y > maxY) { plow.y = maxY; if (plow.vy > 0) plow.vy = -plow.vy * 0.25; }
+
+      // Collide plow with containers and low curbs
+      const solids = [...levelData.containers, ...levelData.curbs];
+      for (const rect of solids) {
+        const hit = resolveCircleRect(plow.x, plow.y, PLOW_RADIUS, rect);
+        if (hit) {
+          plow.x += hit.nx * hit.pen;
+          plow.y += hit.ny * hit.pen;
+          const vn = plow.vx * hit.nx + plow.vy * hit.ny;
+          if (vn < 0) {
+            if (vn < -110) {
+              spawnSparks(hit.hx, hit.hy, Math.atan2(hit.ny, hit.nx), 1.3, 4, '#ffaa44', 50, 130, 0.22);
+            }
+            plow.vx -= (1.15 * vn) * hit.nx;
+            plow.vy -= (1.15 * vn) * hit.ny;
+          }
+        }
+      }
+
+      // Collide plow with intact drums (bump back — must spit scrap to break!)
+      for (const d of drums) {
+        if (!d.alive) continue;
+        const minDist = PLOW_RADIUS + DRUM_RADIUS;
+        const dx = plow.x - d.x;
+        const dy = plow.y - d.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < minDist * minDist && d2 > 1e-4) {
+          const dist = Math.sqrt(d2);
+          const nx = dx / dist;
+          const ny = dy / dist;
+          plow.x += nx * (minDist - dist);
+          plow.y += ny * (minDist - dist);
+          const vn = plow.vx * nx + plow.vy * ny;
+          if (vn < 0) {
+            plow.vx -= 1.35 * vn * nx;
+            plow.vy -= 1.35 * vn * ny;
+            d.flash = 0.6;
+            bumpTipTimer = 1.6;
+            spawnSparks(d.x + nx * DRUM_RADIUS, d.y + ny * DRUM_RADIUS, Math.atan2(ny, nx), 1.0, 4, '#9cf2ea', 40, 110, 0.2);
+          }
+        }
+      }
+
+      // Scoop loose scrap into front blade
+      const bladeX = plow.x + nCos * BLADE_OFFSET;
+      const bladeY = plow.y + nSin * BLADE_OFFSET;
+      for (const piece of scrap) {
+        if (piece.dropAnim > 0) piece.dropAnim = Math.max(0, piece.dropAnim - dt * 3.5);
+        if (piece.collected) continue;
+        if (hopper.length >= MAX_LOAD) continue;
+        if (distSq(bladeX, bladeY, piece.x, piece.y) <= (BLADE_RADIUS + 8) ** 2) {
+          piece.collected = true;
+          hopper.push({
+            kind: piece.kind,
+            rot: piece.rot,
+            jx: (Math.random() - 0.5) * 14,
+            jy: (Math.random() - 0.5) * 6,
+          });
+          playScoopSound(hopper.length);
+          spawnSparks(piece.x, piece.y, plow.angle + Math.PI, 1.2, 4, SCRAP_COLORS[piece.kind].stroke, 50, 120, 0.2);
+          if (tutorialStep === 0 && currentLevel === 0) {
+            tutorialStep = 1;
+            hint('Press Space to spit your entire load forward!');
+          }
+        }
+      }
+
+      // Space ejects load
+      if (input.pressed('Space')) {
+        fireLoad();
+      }
+
+      // Update active fired slugs
+      for (let i = slugs.length - 1; i >= 0; i--) {
+        const s = slugs[i];
+        s.prevX = s.x;
+        s.prevY = s.y;
+        const stepX = s.vx * dt;
+        const stepY = s.vy * dt;
+        s.x += stepX;
+        s.y += stepY;
+        s.distLeft -= Math.hypot(stepX, stepY);
+
+        if (Math.random() < 0.85) {
+          spawnSparks(s.x, s.y, s.angle + Math.PI, 0.7, s.heavy ? 2 : 1, s.heavy ? '#ffb347' : '#d6dde3', 40, 120, 0.18);
+        }
+
+        let shattered = false;
+
+        // Check drums along swept segment
+        for (const d of drums) {
+          if (!d.alive || s.hitIds.has(d.id)) continue;
+          if (segmentCircleHit(s.prevX, s.prevY, s.x, s.y, d.x, d.y, DRUM_RADIUS + s.radius)) {
+            s.hitIds.add(d.id);
+            d.alive = false;
+            d.crumple = 0.05;
+            d.crumpleAngle = s.angle;
+            const pierceIndex = s.maxPierce - s.pierce;
+            s.pierce--;
+
+            addMark({ type: 'scorch', x: d.x, y: d.y, angle: s.angle });
+            spawnMetalBurst(d.x, d.y, s.angle, 18);
+            playDrumCrumple(pierceIndex);
+            if (!settings.reducedMotion) {
+              hitstopTimer = 0.028;
+              shakePower = Math.max(shakePower, 8);
+            }
+
+            if (drums.every(dr => !dr.alive)) {
+              triggerVictoryBeat();
+              break;
+            }
+            if (s.pierce <= 0) {
+              shattered = true;
+              break;
+            } else {
+              // Slight speed drop after piercing first drum
+              s.vx *= 0.86;
+              s.vy *= 0.86;
+            }
+          }
+        }
+
+        // Check tall containers (low curbs do NOT block slugs!)
+        if (!shattered) {
+          for (const rect of levelData.containers) {
+            const hit = resolveCircleRect(s.x, s.y, s.radius * 0.7, rect);
+            if (hit) {
+              addMark({ type: 'scuff', x: hit.hx, y: hit.hy, angle: Math.atan2(hit.ny, hit.nx) });
+              spawnMetalBurst(hit.hx, hit.hy, Math.atan2(hit.ny, hit.nx), 12);
+              sfx('hit');
+              shattered = true;
+              break;
+            }
+          }
+        }
+
+        // Check yard walls / range limit
+        if (!shattered && (s.x < 24 || s.x > W - 24 || s.y < 56 || s.y > H - 24 || s.distLeft <= 0)) {
+          spawnMetalBurst(clamp(s.x, 26, W - 26), clamp(s.y, 58, H - 26), s.angle + Math.PI, 10);
+          shattered = true;
+        }
+
+        if (shattered) {
+          slugs.splice(i, 1);
+        }
+      }
+
+      // Check tutorial feeder OR failure condition when out of usable scrap
+      const remainingDrums = drums.filter(d => d.alive).length;
+      const looseCount = scrap.filter(p => !p.collected).length;
+      if (remainingDrums > 0 && slugs.length === 0 && victoryTimer === 0) {
+        if (hopper.length + looseCount < remainingDrums) {
+          if (levelData.hasFeeder) {
+            feederTimer += dt;
+            if (feederTimer >= 0.75) {
+              feederTimer = 0;
+              // Drop fresh ribbon for safe tutorial repetition
+              const xs = [260, 310, 360, 410];
+              xs.forEach((sx, idx) => {
+                scrap.push({ x: sx, y: 285, kind: idx % 2, rot: (idx - 1.5) * 0.25, collected: false, dropAnim: 1 });
+              });
+              spawnSparks(levelData.feederPos.x, levelData.feederPos.y + 30, Math.PI / 2, 0.8, 8, '#eef5fb', 60, 140, 0.28);
+              playScoopSound(2);
+              hint('Fresh scrap dropped! Scoop it up and press Space before turning past the drums.');
+            }
+          } else {
+            if (failTimer === 0) {
+              failReason = currentLevel === 1
+                ? 'Wasted the scrap pile — start turning earlier while half loaded.'
+                : `Out of scrap with ${remainingDrums} ${remainingDrums === 1 ? 'drum' : 'drums'} left.`;
+              hint(failReason);
+            }
+            failTimer += dt;
+            if (failTimer >= 0.55) {
+              finished = true;
+              lose(failReason);
+              return;
+            }
+          }
+        } else {
+          feederTimer = 0;
+          failTimer = 0;
+        }
+      }
+
+      updateParticles(dt);
+    }
+
+    function updateParticles(dt) {
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
         p.life -= dt;
+        if (p.life <= 0) {
+          particles.splice(i, 1);
+          continue;
+        }
         p.x += p.vx * dt;
         p.y += p.vy * dt;
-        p.vx *= Math.pow(0.12, dt);
-        p.vy *= Math.pow(0.18, dt);
-        p.angle += dt * 5;
-      }
-      state.particles = state.particles.filter(p => p.life > 0);
-      for (const track of state.tracks) track.age += dt;
-      state.tracks = state.tracks.filter(track => track.age < 0.92);
-      state.shake = Math.max(0, state.shake - dt * 29);
-      if (state.clearTime !== null) {
-        state.clearTime -= dt;
-        if (state.clearTime <= 0) {
-          state.result = true;
-          win(state.chain >= 2 ? state.chain + ' drums in one shot. Yard clear.' : 'Yard clear. Metal recovered.');
-        }
-        return;
-      }
-      drive(dt);
-      collect();
-      fire();
-      for (const drum of state.drums) {
-        drum.y = drum.home + Math.sin(state.age * drum.rate + drum.phase) * drum.travel;
-        drum.flash = Math.max(0, drum.flash - dt);
-      }
-      advanceShots(dt);
-      if (state.drums.every(drum => drum.broken)) {
-        state.clearTime = 0.57;
-        hint('Yard clear');
-        return;
-      }
-      if (state.car.load === 0 && state.shots.length === 0 && state.reload <= 0) {
-        const message = state.fired > 0 ? 'Fresh scrap along the start lane.' : state.level.hint;
-        refill();
-        hint(message);
-      } else {
-        state.reload -= dt;
-      }
-      if (state.level.seconds) {
-        state.timer = Math.max(0, state.timer - dt);
-        if (state.timer === 0) {
-          state.result = true;
-          sfx('fail');
-          lose('Shift over. Try a faster line through the yard.');
-        }
+        const drag = Math.exp(-p.drag * dt);
+        p.vx *= drag;
+        p.vy *= drag;
+        if (p.vrot) p.rot += p.vrot * dt;
       }
     }
 
-    function drawWall([x, y, width, height]) {
-      rectangle(x + 5, y + 8, width, height, 5, '#141316');
-      rectangle(x, y, width, height, 5, '#685b55');
-      rectangle(x + 3, y + 3, width - 6, height - 6, 2, '#484146');
-      line(x + 3, y + 3, x + width - 4, y + 3, '#b47753', 2);
-      for (let next = x + 9; next < x + width - 4; next += 16) {
-        line(next - 3, y + 12, next + 3, y + 6, '#d0945c', 2);
-      }
-    }
-
-    function drawDrum(drum) {
-      const { x, y } = drum;
-      if (drum.broken) {
-        ellipse(x + 2, y + 4, 21, 8, '#202024');
-        line(x - 11, y + 4, x - 2, y - 1, '#875444', 4);
-        line(x + 4, y - 2, x + 14, y + 5, '#79564c', 5);
-        return;
-      }
-      if (drum.travel) {
-        line(x, drum.home - drum.travel - 10, x, drum.home + drum.travel + 10, '#776257', 2);
-        ellipse(x, drum.home - drum.travel - 11, 3, 3, '#99714e');
-        ellipse(x, drum.home + drum.travel + 11, 3, 3, '#99714e');
-      }
-      const heavy = drum.hardness >= 3;
-      ellipse(x + 4, y + 13, 23, 16, '#17171b');
-      rectangle(x - 19, y - 6, 38, 19, 7, heavy ? '#704934' : '#8a4736');
-      ellipse(x, y - 6, 20, 13, drum.flash ? '#fce7a9' : heavy ? '#d18b45' : '#e77955');
-      ellipse(x, y - 6, 13, 8, '#352b2c');
-      ellipse(x - 4, y - 8, 6, 2, '#54413c');
-      if (heavy) {
-        for (let i = -11; i < 15; i += 8) line(x + i, y + 13, x + i + 5, y + 6, '#edbc65', 2);
-      } else {
-        line(x - 15, y + 9, x + 15, y + 9, '#b96d50', 2);
-      }
-    }
-
-    function chip(x, y, angle, size, color) {
+    function drawScrapPiece(x, y, kind, rot, scaleX = 1, scaleY = 1) {
+      const pal = SCRAP_COLORS[kind % SCRAP_COLORS.length];
       ctx.save();
       ctx.translate(x, y);
-      ctx.rotate(angle);
+      ctx.rotate(rot);
+      ctx.scale(scaleX, scaleY);
+
+      // Shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+      ctx.fillRect(-7, -2, 16, 8);
+
+      // Distinct silhouette per scrap kind
+      ctx.fillStyle = pal.fill;
+      ctx.strokeStyle = pal.stroke;
+      ctx.lineWidth = 1.2;
+      if (kind === 0) {
+        // Silver ribbon strip
+        ctx.beginPath();
+        ctx.roundRect(-9, -4, 18, 8, 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = pal.accent;
+        ctx.fillRect(-5, -1.5, 10, 3);
+      } else if (kind === 1) {
+        // Copper coil ring
+        ctx.beginPath();
+        ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#181617';
+        ctx.beginPath();
+        ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (kind === 2) {
+        // Teal fender shard
+        ctx.beginPath();
+        ctx.moveTo(-8, -4);
+        ctx.lineTo(8, -2);
+        ctx.lineTo(5, 5);
+        ctx.lineTo(-6, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Hazard plate
+        ctx.fillRect(-7, -5, 14, 10);
+        ctx.strokeRect(-7, -5, 14, 10);
+        ctx.fillStyle = pal.accent;
+        ctx.fillRect(-4, -2, 8, 4);
+      }
+      ctx.restore();
+    }
+
+    function drawContainer(rect) {
+      const { x, y, w, h, color } = rect;
+      // Drop shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+      ctx.fillRect(x + 8, y + 10, w, h);
+
+      // Front vertical face (2.5D tilt)
+      ctx.fillStyle = '#1e2124';
+      ctx.fillRect(x, y + h - 10, w, 10);
+
+      // Top roof face
       ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(-size, -size * 0.55);
-      ctx.lineTo(size * 0.62, -size * 0.72);
-      ctx.lineTo(size, size * 0.22);
-      ctx.lineTo(size * 0.04, size * 0.68);
-      ctx.lineTo(-size * 0.81, size * 0.57);
-      ctx.fill();
-      ctx.restore();
+      ctx.fillRect(x, y, w, h - 10);
+
+      // Corrugated ribs
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+      const step = 16;
+      if (w >= h) {
+        for (let rx = x + 10; rx < x + w - 8; rx += step) {
+          ctx.fillRect(rx, y + 5, 5, h - 20);
+        }
+      } else {
+        for (let ry = y + 10; ry < y + h - 18; ry += step) {
+          ctx.fillRect(x + 5, ry, w - 10, 5);
+        }
+      }
+
+      // Steel frame highlight
+      ctx.strokeStyle = '#636d78';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
     }
 
-    function drawCar(car) {
+    function drawCurb(rect) {
+      const { x, y, w, h } = rect;
+      // Low open hazard curb (plow blocked, slugs fly over!)
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
+      ctx.fillRect(x + 3, y + 4, w, h);
+
+      ctx.fillStyle = '#25211d';
+      ctx.fillRect(x, y, w, h);
+
       ctx.save();
-      ctx.translate(car.x, car.y);
-      ctx.rotate(car.angle);
-      ctx.translate(-car.kick, 0);
-      ellipse(1, 4, 28, 20, '#141316b0');
-      for (const side of [-1, 1]) {
-        rectangle(-17, side * 13 - 4, 28, 9, 4, '#1b1b21');
-        for (let i = -14; i <= 8; i += 5) line(i, side * 13 - 3, i, side * 13 + 4, '#514547', 1.5);
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
+      ctx.strokeStyle = '#e69128';
+      ctx.lineWidth = 6;
+      for (let s = -h - 20; s < w + h + 20; s += 18) {
+        ctx.beginPath();
+        ctx.moveTo(x + s, y - 4);
+        ctx.lineTo(x + s + h + 8, y + h + 4);
+        ctx.stroke();
       }
-      rectangle(-18, -11, 34, 22, 5, '#ad643c');
-      rectangle(-14, -10, 29, 18, 4, '#d38f54');
-      rectangle(-15, -8, 12, 15, 3, '#2a2c32');
-      rectangle(-13, -7, 7, 13, 2, '#83b5b1');
-      line(-11, -5, -9, 3, '#bfe5d0', 1.5);
-      rectangle(1, -8, 17, 17, 3, '#58413a');
-      for (let i = 0; i < car.load; i++) {
-        chip(3 + ((i * 5) % 13), -6 + ((i * 7) % 13), i * 1.9, 4.7, scrapColors[i % scrapColors.length]);
+      ctx.restore();
+
+      ctx.strokeStyle = '#ffbe66';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x, y, w, h);
+    }
+
+    function drawDrum(d) {
+      if (!d.alive) {
+        // Crumpled hollow drum on the ground
+        ctx.save();
+        ctx.translate(d.x, d.y);
+        ctx.rotate(d.crumpleAngle);
+        const squash = 0.55 + d.crumple * 0.25;
+        ctx.scale(1.25, squash);
+
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.beginPath();
+        ctx.arc(3, 4, DRUM_RADIUS * 0.9, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#234a4a';
+        ctx.strokeStyle = '#5ab8b2';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-16, -9);
+        ctx.lineTo(4, -14);
+        ctx.lineTo(17, -4);
+        ctx.lineTo(14, 10);
+        ctx.lineTo(-8, 12);
+        ctx.lineTo(-18, 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#12181a';
+        ctx.beginPath();
+        ctx.arc(2, 0, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        return;
       }
-      line(16, -16, 23, -20, '#845644', 4);
-      line(16, 16, 23, 20, '#845644', 4);
-      line(22, -19, 22, 19, '#ece0c1', 4);
-      line(25, -16, 25, 16, '#fdaf62', 2);
-      ellipse(12, -11, 3, 2.4, '#fff0ba');
-      ellipse(12, 11, 3, 2.4, '#fff0ba');
+
+      // Draw trolley rail if moving drum
+      ctx.save();
+      ctx.translate(d.x, d.y);
+
+      // Ground shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+      ctx.beginPath();
+      ctx.ellipse(5, 7, DRUM_RADIUS + 1, DRUM_RADIUS * 0.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Lower painted cylinder skirt (2.5D depth)
+      ctx.fillStyle = d.flash > 0 ? '#9cf2ea' : '#1f7074';
+      ctx.beginPath();
+      ctx.arc(0, 4, DRUM_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Main drum wall
+      ctx.fillStyle = d.flash > 0 ? '#d8fffb' : '#32a8a4';
+      ctx.beginPath();
+      ctx.arc(0, 0, DRUM_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+
+      // White painted target stripe
+      ctx.strokeStyle = '#eef8f7';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, DRUM_RADIUS - 3, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Hollow interior opening
+      ctx.fillStyle = '#131d20';
+      ctx.beginPath();
+      ctx.arc(0, 0, DRUM_RADIUS - 7, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle glowing orange target ring / beacon pulse on drum rim
+      const pulse = 0.55 + 0.45 * Math.sin(elapsed * 5 + d.id);
+      ctx.strokeStyle = `rgba(255, 168, 64, ${0.45 + pulse * 0.4})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, DRUM_RADIUS + 4, 0, Math.PI * 2);
+      ctx.stroke();
+
       ctx.restore();
     }
 
-    function drawHud() {
-      const alive = state.drums.filter(drum => !drum.broken).length;
+    function drawYardSculpture() {
+      const sc = levelData.sculpture;
+      const lit = sculptureGlow;
+      ctx.save();
+      ctx.translate(sc.x, sc.y);
+
+      // Base concrete plinth
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+      ctx.beginPath();
+      ctx.arc(4, 6, 30, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#292624';
+      ctx.strokeStyle = lit > 0.1 ? '#ffae42' : '#4a4540';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 27, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      if (lit > 0.05) {
+        const g = ctx.createRadialGradient(0, -6, 4, 0, -6, 68 * (0.6 + lit * 0.4));
+        g.addColorStop(0, `rgba(255, 188, 72, ${0.55 * lit})`);
+        g.addColorStop(1, 'rgba(255, 130, 30, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, -6, 70, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Welded scrap crane/totem silhouette
+      ctx.strokeStyle = lit > 0.2 ? '#ffcf70' : '#736d67';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-12, 12);
+      ctx.lineTo(0, -18);
+      ctx.lineTo(12, 12);
+      ctx.moveTo(-14, -4);
+      ctx.lineTo(14, -10);
+      ctx.stroke();
+
+      // Recovered-metal star bulbs
+      const bulbs = [
+        { x: 0, y: -18 },
+        { x: -13, y: -4 },
+        { x: 13, y: -10 },
+      ];
+      for (const b of bulbs) {
+        ctx.fillStyle = lit > 0.25 ? '#ffe794' : '#3a3530';
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, lit > 0.25 ? 4.5 : 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = lit > 0.35 ? '#ffd478' : 'rgba(220, 210, 195, 0.35)';
+      ctx.font = '700 9px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(lit > 0.35 ? 'YARD LIT' : 'SCULPTURE', 0, 22);
+
+      ctx.restore();
+    }
+
+    function drawPlow() {
+      const cos = Math.cos(plow.angle);
+      const sin = Math.sin(plow.angle);
+      const forwardSpeed = plow.vx * cos + plow.vy * sin;
+      const profile = computeShotProfile(hopper.length, forwardSpeed);
+
+      // Aim sightline when holding scrap
+      if (hopper.length > 0 && !finished && victoryTimer === 0) {
+        const sightLen = profile.heavy ? 185 : 115;
+        const startX = plow.x + cos * (BLADE_OFFSET + 14);
+        const startY = plow.y + sin * (BLADE_OFFSET + 14);
+        ctx.save();
+        ctx.strokeStyle = profile.heavy ? 'rgba(255, 178, 66, 0.72)' : 'rgba(225, 236, 245, 0.42)';
+        ctx.lineWidth = profile.heavy ? 2.5 : 1.8;
+        ctx.setLineDash([7, 7]);
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(startX + cos * sightLen, startY + sin * sightLen);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Chevron indicator (single vs double pierce)
+        const tipX = startX + cos * sightLen;
+        const tipY = startY + sin * sightLen;
+        ctx.translate(tipX, tipY);
+        ctx.rotate(plow.angle);
+        ctx.strokeStyle = profile.heavy ? '#ffc257' : '#d6dde3';
+        ctx.lineWidth = 2.2;
+        const count = profile.pierce >= 2 ? 2 : 1;
+        for (let c = 0; c < count; c++) {
+          const ox = -c * 8;
+          ctx.beginPath();
+          ctx.moveTo(ox - 6, -6);
+          ctx.lineTo(ox + 1, 0);
+          ctx.lineTo(ox - 6, 6);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.translate(plow.x, plow.y);
+      ctx.rotate(plow.angle);
+
+      // Headlight warm beams
+      const beam = ctx.createLinearGradient(16, 0, 145, 0);
+      beam.addColorStop(0, 'rgba(255, 186, 86, 0.24)');
+      beam.addColorStop(1, 'rgba(255, 186, 86, 0)');
+      ctx.fillStyle = beam;
+      ctx.beginPath();
+      ctx.moveTo(16, -12);
+      ctx.lineTo(145, -42);
+      ctx.lineTo(145, 42);
+      ctx.lineTo(16, 12);
+      ctx.closePath();
+      ctx.fill();
+
+      // Chassis shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+      ctx.beginPath();
+      ctx.roundRect(-20, -16, 44, 36, 7);
+      ctx.fill();
+
+      // Four chunky rubber tires (front ones turn slightly with steerVis)
+      const wheels = [
+        { x: -12, y: -16, a: 0 },
+        { x: -12, y: 16, a: 0 },
+        { x: 10, y: -16, a: plow.steerVis * 0.38 },
+        { x: 10, y: 16, a: plow.steerVis * 0.38 },
+      ];
+      for (const w of wheels) {
+        ctx.save();
+        ctx.translate(w.x, w.y);
+        ctx.rotate(w.a);
+        ctx.fillStyle = '#141415';
+        ctx.strokeStyle = '#3c3a38';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(-6.5, -3.5, 13, 7, 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Main plow body
+      ctx.fillStyle = '#e08624';
+      ctx.strokeStyle = '#ffbe66';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(-18, -13, 34, 26, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Rear hazard stripes
+      ctx.fillStyle = '#25211e';
+      ctx.fillRect(-18, -10, 6, 20);
+      ctx.fillStyle = '#f5b841';
+      ctx.fillRect(-17, -8, 4, 4);
+      ctx.fillRect(-17, 4, 4, 4);
+
+      // Cab roll cage
+      ctx.fillStyle = '#24272b';
+      ctx.strokeStyle = '#8b939c';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(-8, -9, 17, 18, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      // Roof work beacon (glows brighter when carrying heavy piercing momentum)
+      const beaconColor = profile.heavy ? '#ffe078' : '#ff8c2a';
+      ctx.fillStyle = beaconColor;
+      ctx.beginPath();
+      ctx.arc(-1, 0, profile.heavy ? 4.2 : 3.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Hydraulic arms + Front steel scoop blade
+      const kick = plow.bladeKick * 9;
+      ctx.strokeStyle = '#9aa4ae';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(12, -9);
+      ctx.lineTo(22 + kick, -12);
+      ctx.moveTo(12, 9);
+      ctx.lineTo(22 + kick, 12);
+      ctx.stroke();
+
+      // Hopper cradle & squashing loaded scrap!
+      if (hopper.length > 0) {
+        const squash = plow.squash;
+        // Squash flattens forward spread and widens laterally, hugging closer to ground shadow
+        const sx = 1 - squash * 0.34;
+        const sy = 1 + squash * 0.38;
+        const groundDrop = squash * 3.5;
+
+        // Ground-hugging shadow under full squashed load
+        ctx.fillStyle = `rgba(0, 0, 0, ${0.32 + squash * 0.35})`;
+        ctx.beginPath();
+        ctx.ellipse(25 + kick, groundDrop, 9 * sx + 3, 14 * sy + 2, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (profile.heavy) {
+          ctx.fillStyle = 'rgba(255, 165, 55, 0.28)';
+          ctx.beginPath();
+          ctx.ellipse(26 + kick, 0, 14, 18 * sy, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        hopper.forEach((item, idx) => {
+          const jitter = Math.sin(plow.wobble + idx * 1.9) * (0.9 + squash * 1.4);
+          const lx = 23 + kick + (idx % 2) * 3.5 * sx + jitter * 0.5;
+          const ly = ((idx - (hopper.length - 1) * 0.5) * 4.8) * sy + groundDrop * 0.4;
+          drawScrapPiece(lx, ly, item.kind, item.rot + jitter * 0.08, 0.72 * sx, 0.72 * sy);
+        });
+      }
+
+      // Steel U-shaped front plow blade
+      ctx.save();
+      ctx.translate(22 + kick, 0);
+      ctx.fillStyle = '#4f5861';
+      ctx.strokeStyle = '#c2ccd6';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(8, -19);
+      ctx.lineTo(12, -16);
+      ctx.lineTo(5, -14);
+      ctx.lineTo(5, 14);
+      ctx.lineTo(12, 16);
+      ctx.lineTo(8, 19);
+      ctx.lineTo(0, 17);
+      ctx.lineTo(0, -17);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.restore();
+    }
+
+    function drawSlug(s) {
+      ctx.save();
+      // Motion streak
+      const trailLen = s.heavy ? 54 : 32;
+      const nx = Math.cos(s.angle);
+      const ny = Math.sin(s.angle);
+      const grad = ctx.createLinearGradient(s.x, s.y, s.x - nx * trailLen, s.y - ny * trailLen);
+      grad.addColorStop(0, s.heavy ? 'rgba(255, 200, 90, 0.9)' : 'rgba(220, 232, 244, 0.75)');
+      grad.addColorStop(1, 'rgba(255, 130, 30, 0)');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = s.radius * 1.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y);
+      ctx.lineTo(s.x - nx * trailLen, s.y - ny * trailLen);
+      ctx.stroke();
+
+      // Core compacted metal clumps
+      for (const c of s.clumps) {
+        drawScrapPiece(s.x + c.ox, s.y + c.oy, c.kind, c.rot + elapsed * 12, 0.76, 0.76);
+      }
+      ctx.restore();
+    }
+
+    function drawWorldPrompt(x, y, text, accent = '#ffb84d') {
+      ctx.save();
+      ctx.font = '700 13px system-ui, sans-serif';
+      const padX = 11;
+      const w = ctx.measureText(text).width + padX * 2;
+      const h = 26;
+      const bx = clamp(x - w / 2, 34, W - 34 - w);
+      const by = clamp(y - h / 2, 64, H - 34 - h);
+
+      ctx.fillStyle = 'rgba(16, 15, 17, 0.9)';
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, w, h, 7);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#fff5e4';
+      ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      ctx.fillText(text, bx + w / 2, by + h / 2 + 0.5);
+      ctx.restore();
+    }
+
+    function drawStatusBar() {
+      const remainingDrums = drums.filter(d => d.alive).length;
+      const records = loadRecords();
+      const best = records[currentLevel];
+
+      ctx.save();
+      // Compact bottom-left status pill (keeps top HUD completely clear!)
+      ctx.fillStyle = 'rgba(15, 15, 17, 0.86)';
+      ctx.strokeStyle = 'rgba(255, 152, 48, 0.35)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(30, H - 40, 380, 28, 7);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#f5e8d3';
+      ctx.font = '700 12px system-ui, sans-serif';
       ctx.textAlign = 'left';
-      ctx.font = '700 11px system-ui';
-      ctx.fillStyle = '#dca775';
-      ctx.fillText('YARD 0' + (state.index + 1), 51, 28);
-      ctx.font = '800 24px system-ui';
-      ctx.fillStyle = '#fff2e0';
-      ctx.fillText(state.level.name.toUpperCase(), 49, 57);
-      ctx.font = '700 11px system-ui';
-      ctx.fillStyle = '#c1ad93';
-      ctx.fillText('HOPPER', 429, 31);
-      for (let i = 0; i < capacity; i++) {
-        rectangle(429 + i * 17, 47, 12, 12, 2, i < state.car.load ? '#f0aa5f' : '#4d474c');
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`LVL ${currentLevel + 1}/${LEVELS.length} · ${levelData.name.toUpperCase()}`, 42, H - 25.5);
+
+      // Drum indicators
+      let dx = 222;
+      for (const d of drums) {
+        ctx.fillStyle = d.alive ? '#32a8a4' : '#3a3836';
+        ctx.strokeStyle = d.alive ? '#ffbe66' : '#555';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(dx, H - 26, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        dx += 17;
       }
-      ctx.fillStyle = '#c1ad93';
-      ctx.fillText('DRUMS LEFT', 665, 31);
-      ctx.fillText(state.level.seconds ? 'SHIFT' : 'PRACTICE', 836, 31);
-      ctx.fillStyle = '#fff2e0';
-      ctx.font = '800 24px system-ui';
-      ctx.fillText(String(alive).padStart(2, '0'), 664, 56);
-      const seconds = Math.ceil(state.timer);
-      const clock = state.level.seconds ? '0:' + String(seconds).padStart(2, '0') : '—';
-      ctx.fillStyle = state.level.seconds && seconds < 7 ? '#fd825c' : '#fff2e0';
-      ctx.fillText(clock, 835, 56);
-      if (state.chain >= 2) {
-        ctx.font = '800 13px system-ui';
-        ctx.fillStyle = '#ffd291';
-        ctx.fillText('BEST SHOT  ×' + state.chain, 51, 506);
+
+      // Hopper capacity dots
+      ctx.fillStyle = '#9aa4ae';
+      ctx.font = '600 11px system-ui, sans-serif';
+      ctx.fillText('LOAD', 304, H - 25.5);
+      for (let i = 0; i < MAX_LOAD; i++) {
+        ctx.fillStyle = i < hopper.length ? '#ff9e36' : '#2d2b29';
+        ctx.fillRect(340 + i * 10, H - 31, 7, 10);
       }
+
+      // Bottom-right timer + best
+      ctx.fillStyle = 'rgba(15, 15, 17, 0.86)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.beginPath();
+      ctx.roundRect(W - 210, H - 40, 180, 28, 7);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#dcd4c6';
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.textAlign = 'right';
+      const bestStr = best ? ` · BEST ${best.time.toFixed(1)}s` : '';
+      ctx.fillText(`${elapsed.toFixed(1)}s${bestStr}`, W - 42, H - 25.5);
+
+      ctx.restore();
     }
 
     function render() {
-      if (!state) return;
-      ctx.drawImage(backdrop, 0, 0);
       ctx.save();
-      ctx.beginPath();
-      ctx.rect(bounds.x, bounds.y, bounds.right - bounds.x, bounds.bottom - bounds.y);
-      ctx.clip();
-      if (!settings.reducedMotion && state.shake > 0) {
-        ctx.translate(Math.sin(state.age * 104) * state.shake, Math.cos(state.age * 135) * state.shake * 0.55);
+      if (shakePower > 0 && !settings.reducedMotion) {
+        ctx.translate((Math.random() - 0.5) * shakePower, (Math.random() - 0.5) * shakePower);
       }
-      if (state.index === 0 && state.tutorialStep < 2) {
-        ctx.setLineDash([6, 9]);
-        line(128, 295, 766, 295, '#b88d5d63', 1.5);
+
+      ctx.drawImage(yardBg, 0, 0);
+
+      // Orange overhead work light pools on yard floor
+      for (const l of levelData.lights) {
+        const g = ctx.createRadialGradient(l.x, l.y, 12, l.x, l.y, l.r);
+        g.addColorStop(0, 'rgba(255, 146, 48, 0.19)');
+        g.addColorStop(0.55, 'rgba(255, 120, 32, 0.08)');
+        g.addColorStop(1, 'rgba(255, 110, 20, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(l.x, l.y, l.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Yard painted lines / firing zones
+      for (const ln of levelData.lines) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 168, 64, 0.32)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([10, 8]);
+        ctx.beginPath();
+        ctx.moveTo(ln.x1, ln.y1);
+        ctx.lineTo(ln.x2, ln.y2);
+        ctx.stroke();
         ctx.setLineDash([]);
+        if (ln.label) {
+          ctx.fillStyle = 'rgba(255, 184, 84, 0.5)';
+          ctx.font = '700 10px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(ln.label, (ln.x1 + ln.x2) / 2, ln.y1 - 8);
+        }
+        ctx.restore();
       }
-      for (const track of state.tracks) ellipse(track.x, track.y, 2.4, 2.4, '#1c181c' + Math.round(65 * (1 - track.age / 0.92)).toString(16).padStart(2, '0'));
-      for (const wall of state.level.walls || []) drawWall(wall);
-      for (const scrap of state.scrap) {
-        ellipse(scrap.x + 1, scrap.y + 3, 9, 4, '#17171bb0');
-        chip(scrap.x, scrap.y, scrap.angle, 8, scrap.color);
+
+      // Moving drum trolley tracks
+      for (const d of drums) {
+        if (!d.track) continue;
+        ctx.save();
+        ctx.strokeStyle = '#3c3a37';
+        ctx.lineWidth = 7;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(d.track.ax, d.track.ay);
+        ctx.lineTo(d.track.bx, d.track.by);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ff9830';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 10]);
+        ctx.beginPath();
+        ctx.moveTo(d.track.ax, d.track.ay);
+        ctx.lineTo(d.track.bx, d.track.by);
+        ctx.stroke();
+        ctx.restore();
       }
-      for (const drum of state.drums) drawDrum(drum);
-      for (const shot of state.shots) {
-        const trail = 28 + shot.size;
-        line(shot.x, shot.y, shot.x - Math.cos(shot.angle) * trail, shot.y - Math.sin(shot.angle) * trail, '#ffc57f75', shot.size * 0.54);
-        ellipse(shot.x, shot.y, shot.size, shot.size * 0.72, '#f5b96f');
-        for (let i = 0; i < 4; i++) chip(shot.x + (i - 1.5) * 4, shot.y + ((i % 2) * 2 - 1) * 4, i + shot.t * 12, shot.size * 0.4, scrapColors[i]);
+
+      // Tire skid marks, scorch rings, scuffs
+      for (const m of marks) {
+        ctx.save();
+        ctx.translate(m.x, m.y);
+        ctx.rotate(m.angle);
+        if (m.type === 'skid') {
+          ctx.fillStyle = `rgba(10, 10, 11, ${m.alpha})`;
+          ctx.fillRect(-5, -2.2, 10, 4.4);
+        } else if (m.type === 'scorch') {
+          const g = ctx.createRadialGradient(0, 0, 3, 0, 0, 26);
+          g.addColorStop(0, 'rgba(10, 9, 9, 0.65)');
+          g.addColorStop(1, 'rgba(10, 9, 9, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(0, 0, 26, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (m.type === 'scuff') {
+          ctx.fillStyle = 'rgba(255, 180, 90, 0.5)';
+          ctx.fillRect(-3, -6, 6, 12);
+        }
+        ctx.restore();
       }
-      drawCar(state.car);
-      if (state.clearTime !== null) {
-        const glow = ctx.createRadialGradient(843, 141, 6, 843, 141, 110);
-        glow.addColorStop(0, '#ffd5866b');
-        glow.addColorStop(1, '#ffd58600');
-        ctx.fillStyle = glow;
-        ctx.fillRect(723, 111, 188, 140);
-        line(821, 154, 837, 120, '#ffc879', 5);
-        line(837, 120, 859, 145, '#ffc879', 5);
-        line(859, 145, 879, 119, '#ffc879', 5);
+
+      // Tutorial scrap feeder chute on Level 1
+      if (levelData.hasFeeder) {
+        ctx.save();
+        const fp = levelData.feederPos;
+        ctx.fillStyle = '#2d3339';
+        ctx.strokeStyle = '#7b8691';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(fp.x - 28, fp.y - 16, 56, 32, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#d6dde3';
+        ctx.font = '700 9px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('SCRAP CHUTE', fp.x, fp.y + 3);
+        ctx.restore();
       }
-      for (const p of state.particles) {
-        ctx.globalAlpha = p.life / p.max;
-        chip(p.x, p.y, p.angle, p.size, p.color);
+
+      // Low curbs, containers, yard sculpture
+      for (const curb of levelData.curbs) drawCurb(curb);
+      for (const c of levelData.containers) drawContainer(c);
+      drawYardSculpture();
+
+      // Loose scrap pieces
+      for (const piece of scrap) {
+        if (piece.collected) continue;
+        const sc = 1 + piece.dropAnim * 0.45;
+        drawScrapPiece(piece.x, piece.y - piece.dropAnim * 18, piece.kind, piece.rot, sc, sc);
       }
+
+      // Drums
+      for (const d of drums) drawDrum(d);
+
+      // Plow & Slugs
+      drawPlow();
+      for (const s of slugs) drawSlug(s);
+
+      // Victory energy arcs flying to yard sculpture
+      for (const arc of energyArcs) {
+        const t = arc.t;
+        const mt = 1 - t;
+        const ax = mt * mt * arc.sx + 2 * mt * t * arc.cx + t * t * arc.tx;
+        const ay = mt * mt * arc.sy + 2 * mt * t * arc.cy + t * t * arc.ty;
+        ctx.fillStyle = '#ffd56b';
+        ctx.beginPath();
+        ctx.arc(ax, ay, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 168, 64, 0.35)';
+        ctx.beginPath();
+        ctx.arc(ax, ay, 12, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Particles
+      for (const p of particles) {
+        const alpha = clamp(p.life / p.maxLife, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(p.x, p.y);
+        if (p.shard) {
+          ctx.rotate(p.rot);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(-p.size, -p.size * 0.45, p.size * 2, p.size * 0.9);
+        } else {
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(0, 0, p.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // In-world contextual prompts (especially Tutorial Level 1)
+      if (!finished && victoryTimer === 0) {
+        if (currentLevel === 0) {
+          if (tutorialStep === 0) {
+            drawWorldPrompt(320, 232, '↑ Drive over scrap to scoop');
+          } else if (tutorialStep === 1 && hopper.length > 0) {
+            drawWorldPrompt(plow.x + 115, plow.y - 46, 'SPACE — spit load!', '#ffe078');
+          }
+        }
+        if (bumpTipTimer > 0) {
+          drawWorldPrompt(plow.x, plow.y - 44, hopper.length > 0 ? 'Press SPACE to fire scrap!' : 'Scoop scrap first!', '#9cf2ea');
+        }
+        if (failTimer > 0 && failReason) {
+          drawWorldPrompt(W / 2, 92, failReason, '#ff735c');
+        }
+      }
+
+      // Orange work-light overhead fixtures on corners
+      const poles = [
+        { x: 28, y: 60 },
+        { x: W - 28, y: 60 },
+        { x: 28, y: H - 28 },
+        { x: W - 28, y: H - 28 },
+      ];
+      for (const p of poles) {
+        ctx.fillStyle = '#ff9830';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      drawStatusBar();
       ctx.restore();
-      drawHud();
     }
 
     return { start, update, render };

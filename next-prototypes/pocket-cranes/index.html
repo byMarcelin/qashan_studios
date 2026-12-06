@@ -1,0 +1,1470 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pocket Cranes</title>
+  <style>
+    .pc-hud {
+      position: absolute;
+      top: 0;
+      right: 5.5rem;
+      padding: clamp(.45rem, 2vw, .9rem);
+      display: flex;
+      gap: .5rem;
+      align-items: center;
+      pointer-events: none;
+    }
+    .pc-pill {
+      margin: 0;
+      padding: .42rem .75rem;
+      border-radius: .5rem;
+      background: #131c24ea;
+      border: 1px solid #ffffff26;
+      color: #edf5fa;
+      font-size: .86rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      display: flex;
+      align-items: center;
+      gap: .6rem;
+      box-shadow: 0 4px 14px rgba(10, 18, 26, 0.25);
+    }
+    .pc-sep {
+      opacity: .35;
+    }
+    .pc-bar {
+      width: 4.4rem;
+      height: .42rem;
+      border-radius: 99px;
+      background: #ffffff20;
+      overflow: hidden;
+    }
+    .pc-bar > i {
+      display: block;
+      height: 100%;
+      width: 100%;
+      background: #2dd4bf;
+      transform-origin: left center;
+      transition: background-color .15s linear;
+    }
+    .pc-sway {
+      padding: .14rem .42rem;
+      border-radius: .32rem;
+      font-size: .74rem;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+      background: #10b9812e;
+      color: #6ee7b7;
+      border: 1px solid #10b98155;
+    }
+    .pc-sway.is-swaying {
+      background: #f59e0b33;
+      color: #fcd34d;
+      border-color: #f59e0b66;
+    }
+    .pc-cue {
+      position: absolute;
+      left: 0;
+      top: 0;
+      transform: translate(-50%, -100%);
+      padding: .34rem .68rem;
+      border-radius: .45rem;
+      background: #131c24e8;
+      border: 1px solid #f5b942aa;
+      color: #fef3c7;
+      font: 700 .82rem/1.2 system-ui, -apple-system, sans-serif;
+      white-space: nowrap;
+      pointer-events: none;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+    }
+    .pc-cue.is-ready {
+      border-color: #2dd4bfcc;
+      color: #ccfbf1;
+    }
+    .arcade[data-screen]:not([data-screen="play"]) .pc-hud,
+    .arcade[data-screen]:not([data-screen="play"]) .pc-cue {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+import { mountGame } from '../../base/arcade-kit.js';
+
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+const TROLLEY_Y = 5.55;
+const CABLE_LEN = 2.55;
+const CRADLE_TOP_Y = 0.26;
+const WATER_Y = -0.35;
+const DECK_LOW_Y = -0.26;
+const DECK_HIGH_Y = 1.48;
+const DECK_THICK = 0.36;
+const CRATE_W = 0.84;
+const CRATE_H = 0.72;
+const GRAVITY = 24.0;
+const PEND_G = 24.0;
+const PEND_DAMP = 0.48;
+const MAX_SWAY_ANG = 0.62;
+const BAY_X_MIN = -6.0;
+const BAY_X_MAX = 6.0;
+const BAY_Z_MIN = -2.35;
+const BAY_Z_MAX = 2.35;
+
+const CRATE_COLORS = ['#e85d3f', '#2e86de', '#f59e0b'];
+
+const LEVELS = [
+  {
+    name: 'Dockside Check',
+    hint: 'Drag the crate from the yellow cradle and release over the deck when it glows green.',
+    duration: 36,
+    cradle: { x: -4.2, z: 0.0 },
+    crates: 1,
+    decks: [
+      { x: 2.3, z: 0.0, size: 3.05, period: 6.2, phase: 0.14, catchThreshold: 0.48 },
+    ],
+  },
+  {
+    name: 'Long Span',
+    hint: 'Pull smoothly to settle the cable, or release right as your swing crosses the green deck.',
+    duration: 13.5,
+    cradle: { x: -5.0, z: 0.25 },
+    crates: 2,
+    decks: [
+      { x: 3.9, z: -0.2, size: 2.35, period: 4.5, phase: 0.12, catchThreshold: 0.62 },
+    ],
+  },
+  {
+    name: 'Cross-Bay Cadence',
+    hint: 'Diagonal haul—steer both bridge and trolley into the brisk platform rhythm.',
+    duration: 13.0,
+    cradle: { x: -4.8, z: 1.75 },
+    crates: 2,
+    decks: [
+      { x: 4.3, z: -1.6, size: 2.15, period: 3.8, phase: 0.10, catchThreshold: 0.65 },
+    ],
+  },
+  {
+    name: 'Rapid Hoist',
+    hint: 'Short catch window on a fast hoist. Time your swing or glide in cleanly.',
+    duration: 12.5,
+    cradle: { x: -5.2, z: -1.15 },
+    crates: 2,
+    decks: [
+      { x: 4.9, z: 1.25, size: 1.98, period: 3.2, phase: 0.08, catchThreshold: 0.68 },
+    ],
+  },
+  {
+    name: 'Twin Barges',
+    hint: 'Fill both rising decks—one fast near deck and one slow far barge.',
+    duration: 14.0,
+    cradle: { x: -4.9, z: 0.0 },
+    crates: 2,
+    decks: [
+      { x: 1.5, z: -1.65, size: 2.02, period: 3.0, phase: 0.22, catchThreshold: 0.66 },
+      { x: 5.0, z: 1.45, size: 2.12, period: 5.0, phase: 0.06, catchThreshold: 0.60 },
+    ],
+  },
+  {
+    name: 'Harbor Master',
+    hint: 'Three staggered decks across the bay. Flow smoothly from cradle to crest.',
+    duration: 18.5,
+    cradle: { x: -5.2, z: 0.15 },
+    crates: 3,
+    decks: [
+      { x: -0.35, z: 1.75, size: 1.92, period: 2.9, phase: 0.28, catchThreshold: 0.66 },
+      { x: 2.65, z: -1.75, size: 1.88, period: 3.8, phase: 0.10, catchThreshold: 0.67 },
+      { x: 5.25, z: 0.25, size: 1.94, period: 4.5, phase: 0.02, catchThreshold: 0.64 },
+    ],
+  },
+];
+
+mountGame({
+  id: 'pocket-cranes',
+  title: 'Pocket Cranes',
+  tagline: 'Haul swinging cargo from dock cradle to rising harbor decks.',
+  controls: 'Mouse only · drag crate from cradle, release over green rising deck',
+  accent: '#f5b942',
+  mode: '3d',
+  levels: LEVELS.map(({ name, hint }) => ({ name, hint })),
+  setup({ canvas, stage, input, win, lose, hint, sfx, settings }) {
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.8));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#cce0ec');
+    scene.fog = new THREE.FogExp2('#cce0ec', 0.016);
+
+    const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 80);
+    camera.position.set(0, 7.6, 11.4);
+    camera.lookAt(0, 1.35, -0.1);
+
+    // Toy-scale sunny industrial lighting
+    const hemi = new THREE.HemisphereLight('#e0f2fe', '#334155', 1.35);
+    const sun = new THREE.DirectionalLight('#fff5dc', 2.05);
+    sun.position.set(-5.5, 13.0, 8.5);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 30;
+    sun.shadow.camera.left = -9;
+    sun.shadow.camera.right = 9;
+    sun.shadow.camera.top = 7;
+    sun.shadow.camera.bottom = -7;
+    sun.shadow.bias = -0.0008;
+    const fillLight = new THREE.DirectionalLight('#93c5fd', 0.65);
+    fillLight.position.set(7, 5, -6);
+    scene.add(hemi, sun, fillLight);
+
+    // HUD pill
+    const hudExtra = document.createElement('div');
+    hudExtra.className = 'pc-hud';
+    const statusPill = document.createElement('p');
+    statusPill.className = 'pc-pill';
+    const levelLabel = document.createElement('span');
+    const sep1 = document.createElement('span');
+    sep1.className = 'pc-sep';
+    sep1.textContent = '·';
+    const cargoLabel = document.createElement('span');
+    const swayBadge = document.createElement('span');
+    swayBadge.className = 'pc-sway';
+    swayBadge.textContent = 'Steady';
+    const timerLabel = document.createElement('span');
+    const timerBar = document.createElement('span');
+    timerBar.className = 'pc-bar';
+    const timerFill = document.createElement('i');
+    timerBar.append(timerFill);
+    statusPill.append(levelLabel, sep1, cargoLabel, swayBadge, timerLabel, timerBar);
+    hudExtra.append(statusPill);
+    stage.append(hudExtra);
+
+    // In-world floating prompt for tutorial / clear guidance
+    const worldCue = document.createElement('div');
+    worldCue.className = 'pc-cue';
+    worldCue.hidden = true;
+    stage.append(worldCue);
+
+    // Procedural Web Audio (motor whir, magnet grab, release snap, hydraulic lock, splash, clang, horn)
+    let audioCtx = null;
+    let motorOsc = null;
+    let motorGain = null;
+    let audioReady = false;
+
+    function ensureAudio() {
+      if (settings.muted) return;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) {
+        audioCtx = new AC();
+        motorOsc = audioCtx.createOscillator();
+        motorOsc.type = 'triangle';
+        motorOsc.frequency.value = 110;
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 340;
+        motorGain = audioCtx.createGain();
+        motorGain.gain.value = 0;
+        motorOsc.connect(filter).connect(motorGain).connect(audioCtx.destination);
+        motorOsc.start();
+        audioReady = true;
+      }
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    }
+
+    function updateMotorAudio(speedNorm, active) {
+      if (!audioReady || !audioCtx) return;
+      const now = audioCtx.currentTime;
+      const on = active && !settings.muted && audioCtx.state === 'running';
+      motorGain.gain.setTargetAtTime(on ? clamp(speedNorm, 0, 1) * 0.045 : 0, now, 0.05);
+      motorOsc.frequency.setTargetAtTime(95 + clamp(speedNorm, 0, 1) * 145, now, 0.06);
+    }
+
+    function playTone(freqStart, freqEnd, duration, type = 'triangle', peak = 0.09, delay = 0) {
+      if (settings.muted || !audioCtx || audioCtx.state !== 'running') return;
+      const t0 = audioCtx.currentTime + delay;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, t0);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t0 + duration);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.exponentialRampToValueAtTime(peak, t0 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t0 + duration);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(t0);
+      osc.stop(t0 + duration + 0.02);
+    }
+
+    function playGrabSound() {
+      playTone(140, 260, 0.09, 'square', 0.055);
+      playTone(320, 440, 0.07, 'sine', 0.06, 0.03);
+    }
+
+    function playReleaseSound() {
+      playTone(520, 180, 0.09, 'triangle', 0.075);
+    }
+
+    function playLandSuccessSound(index) {
+      playTone(135, 62, 0.14, 'triangle', 0.11);
+      const notes = [440, 554.37, 659.25];
+      const base = notes[index % notes.length];
+      playTone(base, base * 1.01, 0.22, 'sine', 0.075, 0.03);
+      playTone(base * 1.5, base * 1.5, 0.26, 'sine', 0.06, 0.09);
+    }
+
+    function playClangFailSound() {
+      playTone(210, 72, 0.26, 'sawtooth', 0.07);
+      playTone(155, 58, 0.28, 'square', 0.05, 0.02);
+    }
+
+    function playSplashSound() {
+      if (settings.muted || !audioCtx || audioCtx.state !== 'running') return;
+      const now = audioCtx.currentTime;
+      const len = Math.floor(audioCtx.sampleRate * 0.36);
+      const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.35));
+      }
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      const filt = audioCtx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.setValueAtTime(900, now);
+      filt.frequency.exponentialRampToValueAtTime(260, now + 0.34);
+      const g = audioCtx.createGain();
+      g.gain.setValueAtTime(0.14, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+      src.connect(filt).connect(g).connect(audioCtx.destination);
+      src.start(now);
+      playTone(240, 110, 0.18, 'sine', 0.07, 0.04);
+    }
+
+    function playWinHorn() {
+      playTone(293.66, 293.66, 0.18, 'triangle', 0.08);
+      playTone(392.0, 392.0, 0.34, 'triangle', 0.085, 0.14);
+    }
+
+    const mat = (color, opts = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0.12, ...opts });
+
+    // Static harbor environment
+    // Water bay
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: '#1b647d',
+      roughness: 0.24,
+      metalness: 0.18,
+    });
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(34, 24), waterMat);
+    water.rotation.x = -Math.PI / 2;
+    water.position.set(1.5, WATER_Y, 0);
+    water.receiveShadow = true;
+    scene.add(water);
+
+    // Subtle floating bay water ripple bars
+    const waterRibbons = [];
+    const ribbonMat = new THREE.MeshBasicMaterial({ color: '#7dd3fc', transparent: true, opacity: 0.22 });
+    for (let i = 0; i < 10; i++) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(1.4 + (i % 3) * 0.6, 0.015, 0.08), ribbonMat);
+      strip.position.set(-1.5 + (i % 5) * 2.1, WATER_Y + 0.015, -2.4 + Math.floor(i / 5) * 4.4);
+      scene.add(strip);
+      waterRibbons.push({ mesh: strip, baseX: strip.position.x, phase: i * 0.7 });
+    }
+
+    // Left concrete harbor quay (holds cradle)
+    const quayMat = mat('#8a96a3', { roughness: 0.85 });
+    const quay = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.4, 7.2), quayMat);
+    quay.position.set(-5.6, -0.44, 0);
+    quay.receiveShadow = true;
+    scene.add(quay);
+
+    // Quay yellow safety curb strip along edge (x = -2.85)
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 7.22), mat('#eab308', { roughness: 0.55 }));
+    curb.position.set(-2.92, 0.28, 0);
+    curb.receiveShadow = true;
+    scene.add(curb);
+
+    // Quay timber fenders & dock bollards
+    const fenderMat = mat('#475569', { roughness: 0.7 });
+    for (let z = -2.6; z <= 2.6; z += 1.3) {
+      const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.2, 10), fenderMat);
+      piling.position.set(-2.72, -0.25, z);
+      scene.add(piling);
+    }
+
+    // Background harbor retaining wall & toy-scale silhouette buildings
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(19, 1.3, 1.4), mat('#64748b', { roughness: 0.88 }));
+    backWall.position.set(1.2, -0.3, -4.1);
+    backWall.receiveShadow = true;
+    scene.add(backWall);
+
+    const bgPalette = ['#94a3b8', '#cbd5e1', '#d97757', '#475569'];
+    const bgBlocks = [
+      [-5.8, 0.9, -5.2, 2.2, 1.8, 1.6, 0],
+      [-2.8, 0.65, -5.4, 1.7, 1.3, 1.5, 2],
+      [1.4, 1.05, -5.5, 2.4, 2.1, 1.6, 1],
+      [4.5, 0.75, -5.3, 1.8, 1.5, 1.4, 3],
+      [7.4, 1.15, -5.0, 2.1, 2.3, 1.7, 0],
+    ];
+    for (const [bx, by, bz, w, h, d, c] of bgBlocks) {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(bgPalette[c], { roughness: 0.86 }));
+      box.position.set(bx, by - 0.1, bz);
+      scene.add(box);
+    }
+
+    // Overhead Bridge Crane Structure (Static outer legs + runway beams)
+    const steelDark = mat('#2a3441', { metalness: 0.45, roughness: 0.45 });
+    const gantryYellow = mat('#efa629', { metalness: 0.25, roughness: 0.42 });
+    const orangeAccent = mat('#f97316', { metalness: 0.2, roughness: 0.4 });
+
+    for (const sideX of [-6.9, 6.9]) {
+      // Runway beam along Z
+      const runway = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 6.6), steelDark);
+      runway.position.set(sideX, TROLLEY_Y + 0.18, 0);
+      runway.castShadow = true;
+      scene.add(runway);
+
+      // End A-frame pillars
+      for (const endZ of [-3.05, 3.05]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.34, 6.2, 0.34), gantryYellow);
+        leg.position.set(sideX, 2.75, endZ);
+        leg.castShadow = true;
+        scene.add(leg);
+        const foot = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.22, 0.68), steelDark);
+        foot.position.set(sideX, -0.24, endZ);
+        scene.add(foot);
+      }
+    }
+
+    // Moving Bridge Girder (slides in Z)
+    const bridgeGroup = new THREE.Group();
+    bridgeGroup.position.set(0, TROLLEY_Y + 0.46, 0);
+    scene.add(bridgeGroup);
+
+    const beamFront = new THREE.Mesh(new THREE.BoxGeometry(14.0, 0.26, 0.16), gantryYellow);
+    beamFront.position.z = 0.22;
+    beamFront.castShadow = true;
+    const beamBack = new THREE.Mesh(new THREE.BoxGeometry(14.0, 0.26, 0.16), gantryYellow);
+    beamBack.position.z = -0.22;
+    beamBack.castShadow = true;
+    bridgeGroup.add(beamFront, beamBack);
+
+    for (const sideX of [-6.88, 6.88]) {
+      const truck = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, 0.86), steelDark);
+      truck.position.x = sideX;
+      bridgeGroup.add(truck);
+    }
+
+    // Moving Trolley Cab (slides in X along bridgeGroup)
+    const trolleyGroup = new THREE.Group();
+    trolleyGroup.position.set(0, TROLLEY_Y + 0.28, 0);
+    scene.add(trolleyGroup);
+
+    const trolleyBody = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.36, 0.72), orangeAccent);
+    trolleyBody.castShadow = true;
+    trolleyGroup.add(trolleyBody);
+
+    const winchDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.42, 14), steelDark);
+    winchDrum.rotation.x = Math.PI / 2;
+    winchDrum.position.y = -0.18;
+    trolleyGroup.add(winchDrum);
+
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: '#fde047',
+      emissive: '#f59e0b',
+      emissiveIntensity: 0.4,
+      roughness: 0.25,
+    });
+    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.16, 10), beaconMat);
+    beacon.position.y = 0.26;
+    trolleyGroup.add(beacon);
+
+    // Steel Cable
+    const cableMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.028, 0.028, 1, 8),
+      mat('#cbd5e1', { metalness: 0.65, roughness: 0.3 })
+    );
+    scene.add(cableMesh);
+
+    // Spreader Clamp Rig (attached at bottom of cable)
+    const spreaderGroup = new THREE.Group();
+    scene.add(spreaderGroup);
+
+    const spreaderBar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.14, 0.62), gantryYellow);
+    spreaderBar.castShadow = true;
+    spreaderGroup.add(spreaderBar);
+
+    const spreaderCap = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.16, 10), steelDark);
+    spreaderCap.position.y = 0.13;
+    spreaderGroup.add(spreaderCap);
+
+    const jawLeft = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.26, 0.28), steelDark);
+    jawLeft.position.set(-0.44, -0.14, 0);
+    const jawRight = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.26, 0.28), steelDark);
+    jawRight.position.set(0.44, -0.14, 0);
+    spreaderGroup.add(jawLeft, jawRight);
+
+    // Helper to build a toy-scale corrugated cargo crate
+    function buildCrateMesh(colorHex) {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(CRATE_W, CRATE_H, CRATE_W),
+        mat(colorHex, { roughness: 0.55, metalness: 0.15 })
+      );
+      body.castShadow = true;
+      body.receiveShadow = true;
+      g.add(body);
+
+      const stripeMat = mat('#f8fafc', { roughness: 0.5 });
+      for (const sx of [-0.26, 0, 0.26]) {
+        const ribF = new THREE.Mesh(new THREE.BoxGeometry(0.07, CRATE_H * 0.72, 0.03), stripeMat);
+        ribF.position.set(sx, 0, CRATE_W * 0.5 + 0.005);
+        const ribB = ribF.clone();
+        ribB.position.z = -CRATE_W * 0.5 - 0.005;
+        g.add(ribF, ribB);
+      }
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(CRATE_W * 0.72, 0.06, CRATE_W * 0.72), steelDark);
+      lid.position.y = CRATE_H * 0.5 + 0.025;
+      g.add(lid);
+      return g;
+    }
+
+    // Active crate mesh (swaps color per crate index)
+    const activeCrateHolder = new THREE.Group();
+    scene.add(activeCrateHolder);
+
+    // Clear Landing Shadow + Predicted Lead Reticle
+    const shadowDiscMat = new THREE.MeshBasicMaterial({
+      color: '#091119',
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+    });
+    const shadowDisc = new THREE.Mesh(new THREE.PlaneGeometry(CRATE_W * 1.05, CRATE_W * 1.05), shadowDiscMat);
+    shadowDisc.rotation.x = -Math.PI / 2;
+    scene.add(shadowDisc);
+
+    const shadowRingMat = new THREE.MeshBasicMaterial({
+      color: '#10f2a0',
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const shadowRing = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.58, 28), shadowRingMat);
+    shadowRing.rotation.x = -Math.PI / 2;
+    scene.add(shadowRing);
+
+    const leadRingMat = new THREE.MeshBasicMaterial({
+      color: '#fef08a',
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const leadRing = new THREE.Mesh(new THREE.RingGeometry(0.14, 0.23, 20), leadRingMat);
+    leadRing.rotation.x = -Math.PI / 2;
+    scene.add(leadRing);
+
+    // Vertical laser plumb line (faint guide connecting crate bottom to landing shadow)
+    const plumbMat = new THREE.MeshBasicMaterial({ color: '#e2e8f0', transparent: true, opacity: 0.24 });
+    const plumbLine = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1, 6), plumbMat);
+    scene.add(plumbLine);
+
+    // Dynamic level objects container
+    const levelGroup = new THREE.Group();
+    scene.add(levelGroup);
+
+    // FX particles (water splash rings + landing sparks)
+    const fxGroup = new THREE.Group();
+    scene.add(fxGroup);
+
+    const splashRings = [];
+    for (let i = 0; i < 3; i++) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.32, 0.48, 24),
+        new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      fxGroup.add(ring);
+      splashRings.push({ mesh: ring, age: -1 });
+    }
+
+    const sparks = [];
+    for (let i = 0; i < 14; i++) {
+      const sp = new THREE.Mesh(
+        new THREE.BoxGeometry(0.09, 0.09, 0.09),
+        new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0 })
+      );
+      fxGroup.add(sp);
+      sparks.push({ mesh: sp, vx: 0, vy: 0, vz: 0, age: -1 });
+    }
+
+    function spawnSplash(x, z) {
+      splashRings.forEach((r, idx) => {
+        r.age = -idx * 0.09;
+        r.mesh.position.set(x, WATER_Y + 0.04, z);
+      });
+    }
+
+    function spawnSparks(x, y, z, colorHex) {
+      sparks.forEach((sp, idx) => {
+        const ang = (idx / sparks.length) * Math.PI * 2 + (idx % 3) * 0.3;
+        const spd = 2.2 + (idx % 4) * 0.75;
+        sp.mesh.material.color.set(colorHex);
+        sp.mesh.position.set(x, y, z);
+        sp.vx = Math.cos(ang) * spd;
+        sp.vy = 2.5 + (idx % 3) * 1.1;
+        sp.vz = Math.sin(ang) * spd;
+        sp.age = 0;
+      });
+    }
+
+    // Raycasting for pointer-to-carry-plane
+    const raycaster = new THREE.Raycaster();
+    const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(TROLLEY_Y - CABLE_LEN));
+    const ndc = new THREE.Vector2();
+    const hitVec = new THREE.Vector3();
+    const projVec = new THREE.Vector3();
+    const upAxis = new THREE.Vector3(0, 1, 0);
+    const tmpVecA = new THREE.Vector3();
+    const tmpVecB = new THREE.Vector3();
+    const tmpDir = new THREE.Vector3();
+
+    function pointerToCarryPlane(px, py) {
+      ndc.set((px / 960) * 2 - 1, 1 - (py / 540) * 2);
+      raycaster.setFromCamera(ndc, camera);
+      return raycaster.ray.intersectPlane(dragPlane, hitVec);
+    }
+
+    function createCradleVisual(cx, cz) {
+      const g = new THREE.Group();
+      g.position.set(cx, CRADLE_TOP_Y, cz);
+
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.14, 1.45), steelDark);
+      base.receiveShadow = true;
+      g.add(base);
+
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.16, 1.12), mat('#f5b942', { roughness: 0.5 }));
+      pad.receiveShadow = true;
+      g.add(pad);
+
+      // 4 corner alignment brackets
+      for (const sx of [-0.62, 0.62]) {
+        for (const sz of [-0.62, 0.62]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.32, 0.16), mat('#f59e0b'));
+          post.position.set(sx, 0.18, sz);
+          post.castShadow = true;
+          g.add(post);
+        }
+      }
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: '#fde047',
+        transparent: true,
+        opacity: 0.75,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const pulseRing = new THREE.Mesh(new THREE.RingGeometry(0.76, 0.9, 28), ringMat);
+      pulseRing.rotation.x = -Math.PI / 2;
+      pulseRing.position.y = 0.09;
+      g.add(pulseRing);
+
+      levelGroup.add(g);
+      return { pulseRing, ringMat };
+    }
+
+    function createDeckEntity(spec) {
+      const group = new THREE.Group();
+      group.position.set(spec.x, 0, spec.z);
+
+      // Submerged guide column
+      const column = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.28, 0.34, 2.2, 12),
+        steelDark
+      );
+      column.position.y = -0.95;
+      group.add(column);
+
+      // Scissor-lift struts
+      const strutA = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.8, 0.12), gantryYellow);
+      const strutB = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.8, 0.12), gantryYellow);
+      group.add(strutA, strutB);
+
+      // Rising platform body
+      const platform = new THREE.Group();
+      group.add(platform);
+
+      const hull = new THREE.Mesh(
+        new THREE.BoxGeometry(spec.size, DECK_THICK, spec.size),
+        mat('#334155', { roughness: 0.58, metalness: 0.28 })
+      );
+      hull.castShadow = true;
+      hull.receiveShadow = true;
+      platform.add(hull);
+
+      const padSize = spec.size * 0.78;
+      const padMat = new THREE.MeshStandardMaterial({
+        color: '#475569',
+        emissive: '#0f172a',
+        emissiveIntensity: 0.3,
+        roughness: 0.55,
+      });
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(padSize, 0.04, padSize), padMat);
+      pad.position.y = DECK_THICK * 0.5 + 0.01;
+      pad.receiveShadow = true;
+      platform.add(pad);
+
+      // Status rim on top of deck
+      const rimMat = new THREE.MeshBasicMaterial({
+        color: '#f59e0b',
+        transparent: true,
+        opacity: 0.9,
+      });
+      const rimThick = 0.08;
+      const rimOff = padSize * 0.5 + 0.02;
+      const rimFront = new THREE.Mesh(new THREE.BoxGeometry(padSize + 0.1, 0.05, rimThick), rimMat);
+      rimFront.position.set(0, DECK_THICK * 0.5 + 0.025, rimOff);
+      const rimBack = rimFront.clone();
+      rimBack.position.z = -rimOff;
+      const rimLeft = new THREE.Mesh(new THREE.BoxGeometry(rimThick, 0.05, padSize + 0.1), rimMat);
+      rimLeft.position.set(-rimOff, DECK_THICK * 0.5 + 0.025, 0);
+      const rimRight = rimLeft.clone();
+      rimRight.position.x = rimOff;
+      platform.add(rimFront, rimBack, rimLeft, rimRight);
+
+      // 4 Corner status beacons
+      const beaconLightMat = new THREE.MeshStandardMaterial({
+        color: '#f59e0b',
+        emissive: '#f59e0b',
+        emissiveIntensity: 0.9,
+        roughness: 0.25,
+      });
+      const half = spec.size * 0.5 - 0.14;
+      for (const sx of [-half, half]) {
+        for (const sz of [-half, half]) {
+          const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.16, 8), steelDark);
+          bollard.position.set(sx, DECK_THICK * 0.5 + 0.08, sz);
+          const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), beaconLightMat);
+          lamp.position.set(sx, DECK_THICK * 0.5 + 0.2, sz);
+          platform.add(bollard, lamp);
+        }
+      }
+
+      // Landed stacked crate container (hidden until filled)
+      const landedHolder = new THREE.Group();
+      landedHolder.position.y = DECK_THICK * 0.5 + CRATE_H * 0.5 + 0.03;
+      platform.add(landedHolder);
+
+      levelGroup.add(group);
+      return {
+        ...spec,
+        halfSize: spec.size * 0.5,
+        y: DECK_LOW_Y,
+        dip: 0,
+        dipVel: 0,
+        ready: false,
+        filled: false,
+        group,
+        platform,
+        strutA,
+        strutB,
+        padMat,
+        rimMat,
+        beaconLightMat,
+        landedHolder,
+      };
+    }
+
+    function evalDeckHeight(deck, t) {
+      const u = ((t / deck.period) + deck.phase) % 1;
+      const s = 0.5 - 0.5 * Math.cos(u * Math.PI * 2);
+      const norm = Math.pow(s, 0.76);
+      const y = lerp(DECK_LOW_Y, DECK_HIGH_Y, norm);
+      const ready = !deck.filled && norm >= deck.catchThreshold;
+      return { y, norm, ready };
+    }
+
+    let state = null;
+
+    function spawnNextCrate() {
+      const s = state;
+      while (activeCrateHolder.children.length) activeCrateHolder.remove(activeCrateHolder.children[0]);
+      const colorHex = CRATE_COLORS[s.delivered % CRATE_COLORS.length];
+      activeCrateHolder.add(buildCrateMesh(colorHex));
+      activeCrateHolder.visible = true;
+
+      s.phase = 'cradle';
+      s.crate.x = s.level.cradle.x;
+      s.crate.y = CRADLE_TOP_Y + 0.08 + CRATE_H * 0.5;
+      s.crate.z = s.level.cradle.z;
+      s.crate.vx = 0;
+      s.crate.vy = 0;
+      s.crate.vz = 0;
+      s.crate.tiltX = 0;
+      s.crate.tiltZ = 0;
+      s.crate.rotVelX = 0;
+      s.crate.rotVelZ = 0;
+      s.pend.ax = 0;
+      s.pend.az = 0;
+      s.pend.wx = 0;
+      s.pend.wz = 0;
+      s.carryTime = 0;
+      s.clampOpen = 0.25;
+      s.hoistBlend = 0;
+    }
+
+    function start(levelIndex) {
+      while (levelGroup.children.length) levelGroup.remove(levelGroup.children[0]);
+      for (const r of splashRings) { r.age = -1; r.mesh.material.opacity = 0; }
+      for (const sp of sparks) { sp.age = -1; sp.mesh.material.opacity = 0; }
+
+      const level = LEVELS[levelIndex];
+      const cradleVis = createCradleVisual(level.cradle.x, level.cradle.z);
+      const decks = level.decks.map(createDeckEntity);
+
+      state = {
+        levelIndex,
+        level,
+        time: 0,
+        timeLeft: level.duration,
+        delivered: 0,
+        phase: 'cradle', // 'cradle' | 'carrying' | 'dropping' | 'returning'
+        trolley: {
+          x: level.cradle.x,
+          z: level.cradle.z,
+          vx: 0,
+          vz: 0,
+        },
+        pend: { ax: 0, az: 0, wx: 0, wz: 0 },
+        crate: {
+          x: level.cradle.x,
+          y: CRADLE_TOP_Y + 0.08 + CRATE_H * 0.5,
+          z: level.cradle.z,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          tiltX: 0,
+          tiltZ: 0,
+          rotVelX: 0,
+          rotVelZ: 0,
+        },
+        dragOffset: new THREE.Vector2(0, 0),
+        carryTime: 0,
+        hoistBlend: 0,
+        clampOpen: 0.25,
+        returnTimer: 0,
+        hasGrabbedOnce: false,
+        lastSwayPeak: 0,
+        outcome: '',
+        outcomeText: '',
+        endDelay: 0,
+        shakeTime: 0,
+        shakeAmp: 0,
+        cradleVis,
+        decks,
+      };
+
+      spawnNextCrate();
+      updateMotorAudio(0, false);
+    }
+
+    function triggerFail(reasonText) {
+      const s = state;
+      if (s.outcome) return;
+      s.outcome = 'lose';
+      s.outcomeText = reasonText;
+      s.endDelay = 0.72;
+      hint(reasonText);
+      if (!settings.reducedMotion) {
+        s.shakeTime = 0.22;
+        s.shakeAmp = 0.16;
+      }
+      updateMotorAudio(0, false);
+    }
+
+    function update(dt) {
+      if (!state) return;
+      const s = state;
+      s.time += dt;
+
+      // Animate FX particles
+      for (const r of splashRings) {
+        if (r.age < 0) {
+          if (r.age > -0.5) r.age += dt;
+          continue;
+        }
+        r.age += dt;
+        const p = r.age / 0.65;
+        if (p >= 1) {
+          r.age = -1;
+          r.mesh.material.opacity = 0;
+        } else {
+          r.mesh.scale.setScalar(1 + p * 2.4);
+          r.mesh.material.opacity = (1 - p) * 0.75;
+        }
+      }
+
+      for (const sp of sparks) {
+        if (sp.age < 0) continue;
+        sp.age += dt;
+        const p = sp.age / 0.45;
+        if (p >= 1) {
+          sp.age = -1;
+          sp.mesh.material.opacity = 0;
+        } else {
+          sp.vy -= 14 * dt;
+          sp.mesh.position.x += sp.vx * dt;
+          sp.mesh.position.y += sp.vy * dt;
+          sp.mesh.position.z += sp.vz * dt;
+          sp.mesh.rotation.x += 8 * dt;
+          sp.mesh.rotation.y += 6 * dt;
+          sp.mesh.material.opacity = 1 - p;
+        }
+      }
+
+      // Advance all rising decks on their cadence
+      for (const d of s.decks) {
+        const evalD = evalDeckHeight(d, s.time);
+        if (d.filled) {
+          // Settle gently toward mid-high display height after catching
+          d.y = lerp(d.y, 1.05, 1 - Math.exp(-4 * dt));
+          d.ready = false;
+        } else {
+          d.y = evalD.y;
+          d.ready = evalD.ready;
+        }
+        if (Math.abs(d.dip) > 0.001 || Math.abs(d.dipVel) > 0.001) {
+          d.dipVel += (-d.dip * 85 - d.dipVel * 11) * dt;
+          d.dip += d.dipVel * dt;
+        }
+      }
+
+      // Shake decay
+      if (s.shakeTime > 0) s.shakeTime = Math.max(0, s.shakeTime - dt);
+
+      // End delay before calling win/lose overlay
+      if (s.outcome) {
+        s.endDelay -= dt;
+        if (s.phase === 'dropping') {
+          s.crate.vy -= GRAVITY * dt;
+          s.crate.x += s.crate.vx * dt;
+          s.crate.y += s.crate.vy * dt;
+          s.crate.z += s.crate.vz * dt;
+          s.crate.tiltX += s.crate.rotVelX * dt;
+          s.crate.tiltZ += s.crate.rotVelZ * dt;
+        }
+        updateMotorAudio(0, false);
+        if (s.endDelay <= 0) {
+          if (s.outcome === 'win') win(s.outcomeText);
+          else lose(s.outcomeText);
+        }
+        return;
+      }
+
+      // Shift countdown timer
+      s.timeLeft = Math.max(0, s.timeLeft - dt);
+      if (s.timeLeft <= 0) {
+        playClangFailSound();
+        triggerFail('Shift timer expired — pull smoothly or release on the swing.');
+        return;
+      }
+
+      const ptr = input.pointer;
+
+      if (s.phase === 'cradle') {
+        s.clampOpen = lerp(s.clampOpen, 0.25, 1 - Math.exp(-10 * dt));
+        // Keep trolley centered above cradle
+        s.trolley.x = lerp(s.trolley.x, s.level.cradle.x, 1 - Math.exp(-12 * dt));
+        s.trolley.z = lerp(s.trolley.z, s.level.cradle.z, 1 - Math.exp(-12 * dt));
+        s.trolley.vx = 0;
+        s.trolley.vz = 0;
+
+        if (ptr.pressed) {
+          ensureAudio();
+          const hit = pointerToCarryPlane(ptr.x, ptr.y);
+          if (hit) {
+            const distCrate = Math.hypot(hit.x - s.crate.x, hit.z - s.crate.z);
+            const distTrolley = Math.hypot(hit.x - s.trolley.x, hit.z - s.trolley.z);
+            if (distCrate < 2.4 || distTrolley < 2.0) {
+              s.phase = 'carrying';
+              s.hasGrabbedOnce = true;
+              s.carryTime = 0;
+              s.hoistBlend = 0;
+              s.lastSwayPeak = 0;
+              s.dragOffset.set(s.trolley.x - hit.x, s.trolley.z - hit.z);
+              playGrabSound();
+            }
+          }
+        }
+      } else if (s.phase === 'carrying') {
+        s.carryTime += dt;
+        s.hoistBlend = Math.min(1, s.hoistBlend + dt * 5.2);
+        s.clampOpen = lerp(s.clampOpen, 0.0, 1 - Math.exp(-18 * dt));
+
+        if (ptr.released || !ptr.down) {
+          const distFromCradle = Math.hypot(s.crate.x - s.level.cradle.x, s.crate.z - s.level.cradle.z);
+          if (distFromCradle < 1.05 && s.carryTime < 0.45) {
+            // Accidental micro-click inside cradle: settle gently back
+            s.phase = 'cradle';
+            s.pend.ax = 0;
+            s.pend.az = 0;
+            s.pend.wx = 0;
+            s.pend.wz = 0;
+            s.crate.x = s.level.cradle.x;
+            s.crate.y = CRADLE_TOP_Y + 0.08 + CRATE_H * 0.5;
+            s.crate.z = s.level.cradle.z;
+          } else {
+            // Release cargo!
+            s.phase = 'dropping';
+            s.clampOpen = 1.0;
+            const swingVx = s.trolley.vx + s.pend.wx * CABLE_LEN * Math.cos(s.pend.ax);
+            const swingVz = s.trolley.vz + s.pend.wz * CABLE_LEN * Math.cos(s.pend.az);
+            s.crate.vx = swingVx * 0.34;
+            s.crate.vz = swingVz * 0.34;
+            s.crate.vy = -0.6;
+            s.crate.rotVelX = 0;
+            s.crate.rotVelZ = 0;
+            playReleaseSound();
+            updateMotorAudio(0, false);
+          }
+        } else {
+          // Move trolley toward pointer
+          const hit = pointerToCarryPlane(ptr.x, ptr.y);
+          const prevVx = s.trolley.vx;
+          const prevVz = s.trolley.vz;
+          if (hit) {
+            s.dragOffset.multiplyScalar(Math.exp(-4.5 * dt));
+            const targetX = clamp(hit.x + s.dragOffset.x, BAY_X_MIN, BAY_X_MAX);
+            const targetZ = clamp(hit.z + s.dragOffset.y, BAY_Z_MIN, BAY_Z_MAX);
+            const follow = 1 - Math.exp(-14.5 * dt);
+            let vx = ((lerp(s.trolley.x, targetX, follow) - s.trolley.x) / Math.max(dt, 0.001));
+            let vz = ((lerp(s.trolley.z, targetZ, follow) - s.trolley.z) / Math.max(dt, 0.001));
+            const spd = Math.hypot(vx, vz);
+            if (spd > 21) {
+              vx *= 21 / spd;
+              vz *= 21 / spd;
+            }
+            s.trolley.x = clamp(s.trolley.x + vx * dt, BAY_X_MIN, BAY_X_MAX);
+            s.trolley.z = clamp(s.trolley.z + vz * dt, BAY_Z_MIN, BAY_Z_MAX);
+            s.trolley.vx = vx;
+            s.trolley.vz = vz;
+          }
+
+          const axTrolley = (s.trolley.vx - prevVx) / Math.max(dt, 0.001);
+          const azTrolley = (s.trolley.vz - prevVz) / Math.max(dt, 0.001);
+
+          // Pendulum dynamics driven by trolley acceleration
+          const effAx = clamp(axTrolley, -42, 42);
+          const effAz = clamp(azTrolley, -42, 42);
+          const alphaX = -(PEND_G / CABLE_LEN) * Math.sin(s.pend.ax) - PEND_DAMP * s.pend.wx - (effAx / CABLE_LEN) * Math.cos(s.pend.ax);
+          const alphaZ = -(PEND_G / CABLE_LEN) * Math.sin(s.pend.az) - PEND_DAMP * s.pend.wz - (effAz / CABLE_LEN) * Math.cos(s.pend.az);
+          s.pend.wx += alphaX * dt;
+          s.pend.wz += alphaZ * dt;
+          s.pend.ax = clamp(s.pend.ax + s.pend.wx * dt, -MAX_SWAY_ANG, MAX_SWAY_ANG);
+          s.pend.az = clamp(s.pend.az + s.pend.wz * dt, -MAX_SWAY_ANG, MAX_SWAY_ANG);
+          if (Math.abs(s.pend.ax) >= MAX_SWAY_ANG) s.pend.wx *= 0.4;
+          if (Math.abs(s.pend.az) >= MAX_SWAY_ANG) s.pend.wz *= 0.4;
+
+          const swayMag = Math.hypot(s.pend.ax, s.pend.az);
+          s.lastSwayPeak = Math.max(s.lastSwayPeak, swayMag);
+
+          const ox = CABLE_LEN * Math.sin(s.pend.ax);
+          const oz = CABLE_LEN * Math.sin(s.pend.az);
+          const dropLen = Math.sqrt(Math.max(0.6, CABLE_LEN * CABLE_LEN - ox * ox - oz * oz));
+          const carryY = TROLLEY_Y - dropLen - 0.12 - CRATE_H * 0.5;
+          const startY = CRADLE_TOP_Y + 0.08 + CRATE_H * 0.5;
+
+          s.crate.x = s.trolley.x + ox;
+          s.crate.z = s.trolley.z + oz;
+          s.crate.y = lerp(startY, carryY, s.hoistBlend);
+          s.crate.tiltX = -s.pend.az;
+          s.crate.tiltZ = s.pend.ax;
+
+          updateMotorAudio(Math.hypot(s.trolley.vx, s.trolley.vz) / 14, true);
+        }
+      } else if (s.phase === 'dropping') {
+        s.clampOpen = lerp(s.clampOpen, 1.0, 1 - Math.exp(-12 * dt));
+        s.trolley.vx *= Math.exp(-8 * dt);
+        s.trolley.vz *= Math.exp(-8 * dt);
+        s.pend.ax *= Math.exp(-6 * dt);
+        s.pend.az *= Math.exp(-6 * dt);
+
+        s.crate.vy -= GRAVITY * dt;
+        s.crate.x += s.crate.vx * dt;
+        s.crate.y += s.crate.vy * dt;
+        s.crate.z += s.crate.vz * dt;
+        s.crate.tiltX = lerp(s.crate.tiltX, 0, 1 - Math.exp(-5 * dt));
+        s.crate.tiltZ = lerp(s.crate.tiltZ, 0, 1 - Math.exp(-5 * dt));
+
+        const crateBottom = s.crate.y - CRATE_H * 0.5;
+
+        // Check collision against unfilled rising decks
+        let handled = false;
+        for (const d of s.decks) {
+          if (d.filled) continue;
+          const deckTop = d.y + d.dip + DECK_THICK * 0.5;
+          const dx = Math.abs(s.crate.x - d.x);
+          const dz = Math.abs(s.crate.z - d.z);
+          const padReach = d.halfSize - 0.14;
+          const edgeReach = d.halfSize + 0.34;
+
+          if (dx <= padReach && dz <= padReach && crateBottom <= deckTop + 0.06) {
+            if (d.ready) {
+              // CLEAN LANDING!
+              d.filled = true;
+              d.dipVel = -2.6;
+              const landedCrate = buildCrateMesh(CRATE_COLORS[s.delivered % CRATE_COLORS.length]);
+              landedCrate.position.set(s.crate.x - d.x, 0, s.crate.z - d.z);
+              d.landedHolder.add(landedCrate);
+              activeCrateHolder.visible = false;
+
+              spawnSparks(s.crate.x, deckTop + 0.1, s.crate.z, '#34d399');
+              playLandSuccessSound(s.delivered);
+              s.delivered++;
+
+              if (s.delivered >= s.level.crates) {
+                s.outcome = 'win';
+                s.endDelay = 0.68;
+                const style = s.lastSwayPeak > 0.34 ? 'Timed swing release' : 'Smooth settled pull';
+                s.outcomeText = `${style} · ${s.timeLeft.toFixed(1)}s left.`;
+                hint('Cargo locked! Clear delivery.');
+                playWinHorn();
+              } else {
+                s.phase = 'returning';
+                s.returnTimer = 0.36;
+                hint(`Delivered ${s.delivered}/${s.level.crates} — grab the next crate!`);
+              }
+              handled = true;
+              break;
+            } else {
+              // Deck was too low!
+              s.crate.y = deckTop + CRATE_H * 0.5;
+              s.crate.vy = 2.8;
+              s.crate.vx *= 0.4;
+              s.crate.rotVelZ = (s.crate.x >= d.x ? -3.5 : 3.5);
+              d.dipVel = -3.8;
+              spawnSparks(s.crate.x, deckTop + 0.1, s.crate.z, '#fb923c');
+              playClangFailSound();
+              triggerFail('Deck was too low — release when the platform glows green.');
+              handled = true;
+              break;
+            }
+          } else if (dx <= edgeReach && dz <= edgeReach && crateBottom <= deckTop + 0.04 && crateBottom >= deckTop - 0.5) {
+            // Clipped the outer edge of the deck
+            s.crate.vy = 1.6;
+            s.crate.vx = (s.crate.x >= d.x ? 3.2 : -3.2);
+            s.crate.vz = (s.crate.z >= d.z ? 2.4 : -2.4);
+            s.crate.rotVelZ = (s.crate.x >= d.x ? -5.5 : 5.5);
+            spawnSparks(s.crate.x, deckTop, s.crate.z, '#f87171');
+            playClangFailSound();
+            triggerFail('Clipped the deck edge — center the landing shadow inside the pad.');
+            handled = true;
+            break;
+          }
+        }
+
+        // Check harbor quay impact (dropped back onto concrete pier outside cradle)
+        if (!handled && s.crate.x <= -2.7 && crateBottom <= CRADLE_TOP_Y + 0.04) {
+          s.crate.y = CRADLE_TOP_Y + CRATE_H * 0.5;
+          s.crate.vy = 1.2;
+          s.crate.vx = 0;
+          s.crate.vz = 0;
+          spawnSparks(s.crate.x, CRADLE_TOP_Y + 0.05, s.crate.z, '#fbbf24');
+          playClangFailSound();
+          triggerFail('Dropped on the concrete quay — carry the crate out over the rising deck.');
+          handled = true;
+        }
+
+        // Check bay water splash
+        if (!handled && crateBottom <= WATER_Y + 0.05) {
+          spawnSplash(s.crate.x, s.crate.z);
+          playSplashSound();
+          triggerFail('Splashed into the harbor bay — keep the landing shadow over a deck.');
+        }
+      } else if (s.phase === 'returning') {
+        s.returnTimer -= dt;
+        s.trolley.x = lerp(s.trolley.x, s.level.cradle.x, 1 - Math.exp(-15 * dt));
+        s.trolley.z = lerp(s.trolley.z, s.level.cradle.z, 1 - Math.exp(-15 * dt));
+        if (s.returnTimer <= 0) {
+          spawnNextCrate();
+        }
+      }
+
+      // Tutorial contextual coaching on Level 1
+      if (s.levelIndex === 0 && !s.outcome) {
+        if (!s.hasGrabbedOnce) {
+          hint('Hold mouse on the crate in the yellow cradle and drag it right.');
+        } else if (s.phase === 'carrying') {
+          const d = s.decks[0];
+          const overDeck = Math.abs(s.crate.x - d.x) <= d.halfSize - 0.14 && Math.abs(s.crate.z - d.z) <= d.halfSize - 0.14;
+          if (!overDeck) {
+            hint('Center the landing shadow over the rising deck.');
+          } else if (!d.ready) {
+            hint('Hold steady—wait for the deck to rise and glow green!');
+          } else {
+            hint('Deck is green—release mouse to drop!');
+          }
+        }
+      }
+    }
+
+    function render() {
+      if (!state) return;
+      const s = state;
+      const t = s.time;
+
+      // Update HUD
+      const lvlStr = `Level ${s.levelIndex + 1}/6`;
+      const cargoStr = `Cargo ${s.delivered}/${s.level.crates}`;
+      const timeStr = `${s.timeLeft.toFixed(1)}s`;
+      if (levelLabel.textContent !== lvlStr) levelLabel.textContent = lvlStr;
+      if (cargoLabel.textContent !== cargoStr) cargoLabel.textContent = cargoStr;
+      if (timerLabel.textContent !== timeStr) timerLabel.textContent = timeStr;
+      timerFill.style.transform = `scaleX(${clamp(s.timeLeft / s.level.duration, 0, 1)})`;
+      timerFill.style.backgroundColor = s.timeLeft < 3.0 ? '#f87171' : s.timeLeft < 6.0 ? '#fbbf24' : '#2dd4bf';
+
+      const swayDist = Math.hypot(Math.sin(s.pend.ax), Math.sin(s.pend.az)) * CABLE_LEN;
+      const isSwaying = s.phase === 'carrying' && swayDist > 0.28;
+      swayBadge.textContent = isSwaying ? 'Swaying' : 'Steady';
+      swayBadge.classList.toggle('is-swaying', isSwaying);
+
+      // Subtle camera shake on impact
+      if (s.shakeTime > 0 && !settings.reducedMotion) {
+        const k = (s.shakeTime / 0.22) * s.shakeAmp;
+        camera.position.set(Math.sin(t * 70) * k, 7.6 + Math.cos(t * 62) * k * 0.6, 11.4);
+      } else {
+        camera.position.set(0, 7.6, 11.4);
+      }
+      camera.lookAt(0, 1.35, -0.1);
+
+      // Water shimmer ribbons
+      if (!settings.reducedMotion) {
+        for (const r of waterRibbons) {
+          r.mesh.position.x = r.baseX + Math.sin(t * 0.9 + r.phase) * 0.22;
+        }
+      }
+
+      // Cradle pulse
+      const cradleActive = s.phase === 'cradle' && !s.outcome;
+      s.cradleVis.pulseRing.visible = cradleActive;
+      if (cradleActive) {
+        const pulse = 0.5 + 0.5 * Math.sin(t * 4.2);
+        s.cradleVis.pulseRing.scale.setScalar(0.96 + pulse * 0.14);
+        s.cradleVis.ringMat.opacity = 0.45 + pulse * 0.45;
+      }
+
+      // Update bridge & trolley
+      bridgeGroup.position.z = s.trolley.z;
+      trolleyGroup.position.set(s.trolley.x, TROLLEY_Y + 0.28, s.trolley.z);
+      beaconMat.emissiveIntensity = s.phase === 'carrying' ? 1.4 + Math.sin(t * 10) * 0.5 : 0.35;
+
+      // Update spreader position & jaws
+      let hookX = s.trolley.x;
+      let hookY = TROLLEY_Y - CABLE_LEN + 0.35;
+      let hookZ = s.trolley.z;
+      let hookTiltX = -s.pend.az;
+      let hookTiltZ = s.pend.ax;
+
+      if (s.phase === 'carrying') {
+        hookX = s.crate.x;
+        hookY = s.crate.y + CRATE_H * 0.5 + 0.16;
+        hookZ = s.crate.z;
+      } else if (s.phase === 'cradle') {
+        hookX = s.crate.x;
+        hookY = lerp(s.crate.y + CRATE_H * 0.5 + 0.26, TROLLEY_Y - CABLE_LEN + 0.35, 0.12);
+        hookZ = s.crate.z;
+        hookTiltX = 0;
+        hookTiltZ = 0;
+      } else {
+        hookX = s.trolley.x + CABLE_LEN * Math.sin(s.pend.ax);
+        hookZ = s.trolley.z + CABLE_LEN * Math.sin(s.pend.az);
+        hookY = TROLLEY_Y - CABLE_LEN + 0.55;
+      }
+
+      spreaderGroup.position.set(hookX, hookY, hookZ);
+      spreaderGroup.rotation.set(hookTiltX, 0, hookTiltZ);
+      jawLeft.position.x = -0.44 - s.clampOpen * 0.12;
+      jawLeft.rotation.z = -s.clampOpen * 0.35;
+      jawRight.position.x = 0.44 + s.clampOpen * 0.12;
+      jawRight.rotation.z = s.clampOpen * 0.35;
+
+      // Update cable from trolley winch to spreader cap
+      tmpVecA.set(s.trolley.x, TROLLEY_Y + 0.1, s.trolley.z);
+      tmpVecB.set(hookX, hookY + 0.18, hookZ);
+      const cableDist = Math.max(0.1, tmpVecA.distanceTo(tmpVecB));
+      cableMesh.position.copy(tmpVecA).lerp(tmpVecB, 0.5);
+      tmpDir.copy(tmpVecB).sub(tmpVecA).normalize();
+      cableMesh.quaternion.setFromUnitVectors(upAxis, tmpDir);
+      cableMesh.scale.set(1, cableDist, 1);
+
+      // Update active crate mesh
+      activeCrateHolder.position.set(s.crate.x, s.crate.y, s.crate.z);
+      activeCrateHolder.rotation.set(s.crate.tiltX, 0, s.crate.tiltZ);
+
+      // Update rising decks & scissor-lift struts
+      for (const d of s.decks) {
+        const topY = d.y + d.dip;
+        d.platform.position.y = topY;
+
+        const liftSpan = Math.max(0.45, topY - WATER_Y + 0.45);
+        const angle = Math.atan2(0.7, liftSpan);
+        const strutLen = Math.hypot(0.7, liftSpan);
+        d.strutA.position.set(0, WATER_Y - 0.15 + liftSpan * 0.5, 0);
+        d.strutA.scale.y = strutLen / 1.8;
+        d.strutA.rotation.z = angle;
+        d.strutB.position.set(0, WATER_Y - 0.15 + liftSpan * 0.5, 0);
+        d.strutB.scale.y = strutLen / 1.8;
+        d.strutB.rotation.z = -angle;
+
+        if (d.filled) {
+          d.rimMat.color.set('#38bdf8');
+          d.rimMat.opacity = 0.75;
+          d.padMat.emissive.set('#0c4a6e');
+          d.padMat.emissiveIntensity = 0.55;
+          d.beaconLightMat.color.set('#38bdf8');
+          d.beaconLightMat.emissive.set('#38bdf8');
+          d.beaconLightMat.emissiveIntensity = 0.8;
+        } else if (d.ready) {
+          d.rimMat.color.set('#10f2a0');
+          d.rimMat.opacity = 0.96;
+          d.padMat.emissive.set('#065f46');
+          d.padMat.emissiveIntensity = 0.95;
+          d.beaconLightMat.color.set('#34d399');
+          d.beaconLightMat.emissive.set('#10f2a0');
+          d.beaconLightMat.emissiveIntensity = 1.6;
+        } else {
+          d.rimMat.color.set('#f59e0b');
+          d.rimMat.opacity = 0.78;
+          d.padMat.emissive.set('#451a03');
+          d.padMat.emissiveIntensity = 0.35;
+          d.beaconLightMat.color.set('#fbbf24');
+          d.beaconLightMat.emissive.set('#f59e0b');
+          d.beaconLightMat.emissiveIntensity = 0.7 + Math.sin(t * 5) * 0.25;
+        }
+      }
+
+      // Compute clear landing shadow directly beneath active crate
+      const showShadow = activeCrateHolder.visible && !s.outcome;
+      shadowDisc.visible = showShadow;
+      shadowRing.visible = showShadow;
+      leadRing.visible = showShadow && s.phase === 'carrying';
+      plumbLine.visible = showShadow && (s.phase === 'carrying' || s.phase === 'dropping');
+
+      if (showShadow) {
+        let surfaceY = WATER_Y + 0.02;
+        let hitDeck = null;
+        if (s.crate.x <= -2.75 && Math.abs(s.crate.z) <= 3.5) {
+          surfaceY = CRADLE_TOP_Y + 0.085;
+        }
+        for (const d of s.decks) {
+          if (Math.abs(s.crate.x - d.x) <= d.halfSize && Math.abs(s.crate.z - d.z) <= d.halfSize) {
+            const top = d.y + d.dip + DECK_THICK * 0.5 + 0.03;
+            if (top > surfaceY) {
+              surfaceY = top;
+              hitDeck = d;
+            }
+          }
+        }
+
+        const heightAbove = Math.max(0.05, (s.crate.y - CRATE_H * 0.5) - surfaceY);
+        const shadowScale = clamp(1.12 - heightAbove * 0.08, 0.72, 1.12);
+        shadowDisc.position.set(s.crate.x, surfaceY + 0.015, s.crate.z);
+        shadowDisc.scale.setScalar(shadowScale);
+        shadowDiscMat.opacity = clamp(0.62 - heightAbove * 0.09, 0.24, 0.62);
+
+        shadowRing.position.set(s.crate.x, surfaceY + 0.02, s.crate.z);
+        shadowRing.scale.setScalar(shadowScale * 1.05);
+
+        let ringHex = '#f87171'; // water / miss
+        if (hitDeck && !hitDeck.filled) {
+          const insidePad = Math.abs(s.crate.x - hitDeck.x) <= hitDeck.halfSize - 0.14 &&
+                            Math.abs(s.crate.z - hitDeck.z) <= hitDeck.halfSize - 0.14;
+          if (!insidePad) ringHex = '#fb7185';
+          else if (hitDeck.ready) ringHex = '#10f2a0';
+          else ringHex = '#fbbf24';
+        } else if (s.crate.x <= -2.75) {
+          ringHex = '#fde047';
+        }
+        shadowRingMat.color.set(ringHex);
+
+        // Predicted drift crosshair during carry
+        if (leadRing.visible) {
+          const swingVx = s.trolley.vx + s.pend.wx * CABLE_LEN * Math.cos(s.pend.ax);
+          const swingVz = s.trolley.vz + s.pend.wz * CABLE_LEN * Math.cos(s.pend.az);
+          const tFall = Math.sqrt(Math.max(0.05, (2 * heightAbove) / GRAVITY));
+          const predX = s.crate.x + swingVx * 0.34 * tFall;
+          const predZ = s.crate.z + swingVz * 0.34 * tFall;
+          leadRing.position.set(predX, surfaceY + 0.028, predZ);
+          leadRingMat.color.set(ringHex);
+        }
+
+        if (plumbLine.visible) {
+          const span = Math.max(0.05, (s.crate.y - CRATE_H * 0.5) - surfaceY);
+          plumbLine.position.set(s.crate.x, surfaceY + span * 0.5, s.crate.z);
+          plumbLine.scale.set(1, span, 1);
+          plumbMat.color.set(ringHex);
+        }
+      }
+
+      // Tutorial in-world anchored prompt (Level 1 only)
+      if (s.levelIndex === 0 && !s.outcome && stage.clientWidth > 0) {
+        let anchorX = s.crate.x;
+        let anchorY = s.crate.y + 0.95;
+        let anchorZ = s.crate.z;
+        let text = 'Hold & drag crate';
+        let isReady = false;
+
+        if (s.hasGrabbedOnce && s.phase === 'carrying') {
+          const d = s.decks[0];
+          anchorX = d.x;
+          anchorY = Math.max(d.y, 0.5) + 1.1;
+          anchorZ = d.z;
+          text = d.ready ? 'Release now!' : 'Wait for green deck';
+          isReady = d.ready;
+        }
+
+        projVec.set(anchorX, anchorY, anchorZ).project(camera);
+        const sx = (projVec.x * 0.5 + 0.5) * stage.clientWidth;
+        const sy = (-projVec.y * 0.5 + 0.5) * stage.clientHeight;
+        worldCue.hidden = false;
+        worldCue.textContent = text;
+        worldCue.classList.toggle('is-ready', isReady);
+        worldCue.style.left = `${sx.toFixed(1)}px`;
+        worldCue.style.top = `${sy.toFixed(1)}px`;
+      } else {
+        worldCue.hidden = true;
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    function resize(width, height) {
+      if (!(width > 0 && height > 0)) return;
+      const aspect = width / height;
+      const baseFov = 42;
+      camera.aspect = aspect;
+      if (aspect < 16 / 9) {
+        const halfTan = Math.tan((baseFov * Math.PI) / 360) * ((16 / 9) / aspect);
+        camera.fov = Math.min(72, (2 * Math.atan(halfTan) * 180) / Math.PI);
+      } else {
+        camera.fov = baseFov;
+      }
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height, false);
+    }
+
+    return { start, update, render, resize };
+  },
+});
+</script>
+</body>
+</html>

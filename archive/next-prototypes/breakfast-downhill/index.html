@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Breakfast Downhill</title>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+import { mountGame } from '../../base/arcade-kit.js';
+
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const mix = (a, b, t) => a + (b - a) * t;
+const floorY = distance => -distance * 0.05;
+const GRAVITY = 13.4;
+const FLIP_VELOCITY = 6.7;
+const REST_HEIGHT = 0.44;
+const colors = {
+  sky: '#fedaba', wall: '#ffe6ce', deckA: '#aee2d8', deckB: '#c9efdf',
+  edge: '#f36853', ink: '#202b3b', steel: '#b7ced3', white: '#fff8e5', yolk: '#ffad22',
+};
+
+const routes = [
+  {
+    name: 'First flip', hint: 'Tap Space before the rail. Catch the egg in the same pan.',
+    finish: 19, rails: [{s: 7.5, height: 1.15}],
+    lanes: [[0, 0, 6.6], [19, 0, 6.6]], pace: 5.3, catchRadius: 0.96,
+  },
+  {
+    name: 'Side plate', hint: 'Steer into the bend before flipping. The egg keeps your heading.',
+    finish: 22, rails: [{s: 9, height: 1.15}],
+    lanes: [[0, -1.55, 5.4], [6.5, -1.55, 5.4], [14, 1.25, 4.65], [22, 1.25, 4.65]], pace: 5.45, catchRadius: 0.87,
+  },
+  {
+    name: 'The lower bend', hint: 'Meet the egg’s landing shadow as the pan takes the lower turn.',
+    finish: 24, rails: [{s: 10.1, height: 1.23}],
+    lanes: [[0, 1.6, 5.15], [7, 1.6, 5.15], [14.8, -1.5, 4.1], [24, -1.5, 4.1]], pace: 5.7, catchRadius: 0.87,
+  },
+  {
+    name: 'Hot service', hint: 'With more speed, flip a little earlier.',
+    finish: 25, rails: [{s: 10.8, height: 1.32}],
+    lanes: [[0, -1, 5.1], [8, -1, 4.6], [15.5, 1.5, 4.55], [25, 1.5, 4.55]], pace: 6.6, catchRadius: 0.83,
+  },
+  {
+    name: 'Double order', hint: 'Catch first, then get ready for another rail.',
+    finish: 29, rails: [{s: 7.8, height: 1.2}, {s: 18.0, height: 1.3}],
+    lanes: [[0, 0, 5.4], [8, 0, 5.1], [13, -1.6, 4.8], [18, -1.6, 4.8], [23, .85, 4.75], [29, .85, 4.75]], pace: 5.85, catchRadius: 0.85,
+  },
+  {
+    name: 'Rush breakfast', hint: 'Bend left, recover, then set up the opposite catch.',
+    finish: 34, rails: [{s: 8.4, height: 1.2}, {s: 19.8, height: 1.37}, {s: 28, height: 1.27}],
+    lanes: [[0, 1, 5.5], [6, 1, 5.4], [13.2, -1.7, 4.1], [18, -1.7, 4.15],
+      [23.5, 1.5, 4.1], [27, 1.5, 4.8], [34, -.65, 4.6]], pace: 6.1, catchRadius: 0.82,
+  },
+];
+
+mountGame({
+  id: 'breakfast-downhill',
+  title: 'Breakfast Downhill',
+  tagline: 'Flip the egg. Catch breakfast.',
+  controls: '← → steer · ↑ accelerate · ↓ brake · Space flip',
+  accent: '#ffac4c',
+  mode: '3d',
+  levels: routes.map(({name, hint}) => ({name, hint})),
+  setup({canvas, input, win, lose, hint, sfx, settings}) {
+    const renderer = new THREE.WebGLRenderer({canvas, antialias: true, powerPreference: 'high-performance'});
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.7));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.24;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(colors.sky);
+    scene.fog = new THREE.FogExp2(colors.sky, 0.028);
+    const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.05, 95);
+    const sun = new THREE.DirectionalLight('#fff0c7', 3);
+    sun.position.set(-7, 12, 4);
+    scene.add(sun, new THREE.HemisphereLight('#fff6df', '#9c889e', 2.3));
+    const world = new THREE.Group();
+    scene.add(world);
+
+    const material = (color, extra = {}) => new THREE.MeshStandardMaterial({color, roughness: 0.76, ...extra});
+    const deckMaterials = [material(colors.deckA), material(colors.deckB)];
+    const wallMat = material(colors.wall);
+    const warningMat = material(colors.edge, {emissive: '#872400', emissiveIntensity: 0.15});
+    const rimMat = material(colors.ink, {metalness: .5});
+    const steelMat = material(colors.steel, {metalness: .52, roughness: .26});
+    const enamelMat = material(colors.white);
+    const yolkMat = material(colors.yolk, {roughness: .34});
+    const shadowMat = new THREE.MeshBasicMaterial({color: '#372b49', transparent: true, opacity: .25, depthWrite: false});
+    const guideMat = new THREE.MeshBasicMaterial({color: '#fbc945', transparent: true, opacity: .84, side: THREE.DoubleSide});
+
+    const box = (width, height, depth, mat) => new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), mat);
+    const cylinder = (top, bottom, height, mat) => new THREE.Mesh(new THREE.CylinderGeometry(top, bottom, height, 36), mat);
+
+    const pan = new THREE.Group();
+    const bowl = cylinder(0.85, 0.72, 0.18, rimMat);
+    bowl.position.y = 0.08;
+    pan.add(bowl);
+    const plate = cylinder(0.71, 0.71, 0.04, steelMat);
+    plate.position.y = .185;
+    pan.add(plate);
+    const panRim = new THREE.Mesh(new THREE.TorusGeometry(.785, .061, 14, 52), rimMat);
+    panRim.rotation.x = -Math.PI / 2;
+    panRim.position.y = .225;
+    pan.add(panRim);
+    const grip = box(.25, .15, .95, rimMat);
+    grip.position.set(0, .105, 1.11);
+    pan.add(grip);
+    const handleAccent = box(.12, .065, .68, warningMat);
+    handleAccent.position.set(0, .195, 1.19);
+    pan.add(handleAccent);
+    scene.add(pan);
+
+    const egg = new THREE.Group();
+    const white = new THREE.Mesh(new THREE.SphereGeometry(.61, 24, 14), enamelMat);
+    white.scale.set(1, .21, .83);
+    egg.add(white);
+    const yolk = new THREE.Mesh(new THREE.SphereGeometry(.31, 24, 16), yolkMat);
+    yolk.position.set(-.08, .10, -.01);
+    yolk.scale.set(1, .63, 1);
+    egg.add(yolk);
+    scene.add(egg);
+
+    const eggShadow = new THREE.Mesh(new THREE.CircleGeometry(.64, 36), shadowMat);
+    eggShadow.rotation.x = -Math.PI / 2;
+    scene.add(eggShadow);
+    const landingRing = new THREE.Mesh(new THREE.RingGeometry(.65, .73, 48), guideMat);
+    landingRing.rotation.x = -Math.PI / 2;
+    scene.add(landingRing);
+
+    let route;
+    let cart;
+    let lifted;
+    let railCursor;
+    let catches;
+    let elapsed;
+    let notice;
+    let ended;
+    let justCaught;
+    const cameraTarget = new THREE.Vector3();
+    const desiredCamera = new THREE.Vector3();
+
+    function laneAt(distance) {
+      const points = route.lanes;
+      for (let i = 1; i < points.length; i++) {
+        if (distance > points[i][0]) continue;
+        const [from, startX, startWidth] = points[i - 1];
+        const [to, endX, endWidth] = points[i];
+        const t = clamp((distance - from) / (to - from), 0, 1);
+        return {x: mix(startX, endX, t), width: mix(startWidth, endWidth, t)};
+      }
+      const [, x, width] = points.at(-1);
+      return {x, width};
+    }
+
+    function makeTrack() {
+      for (const item of [...world.children]) {
+        item.geometry.dispose();
+        world.remove(item);
+      }
+
+      for (let s = -1; s < route.finish + 5; s += 1) {
+        const near = laneAt(s);
+        const far = laneAt(s + 1);
+        const vertices = new Float32Array([
+          near.x - near.width / 2, floorY(s), -s,
+          near.x + near.width / 2, floorY(s), -s,
+          far.x + far.width / 2, floorY(s + 1), -s - 1,
+          far.x - far.width / 2, floorY(s + 1), -s - 1,
+        ]);
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
+        geometry.setIndex([0, 1, 2, 0, 2, 3]);
+        geometry.computeVertexNormals();
+        world.add(new THREE.Mesh(geometry, deckMaterials[Math.abs(s) % 2]));
+        const middleX = (near.x + far.x) / 2;
+        const middleWidth = (near.width + far.width) / 2;
+        for (const side of [-1, 1]) {
+          const curb = box(.11, .13, 1.1, warningMat);
+          curb.position.set(middleX + side * middleWidth / 2, floorY(s + .5) + .04, -s - .5);
+          curb.rotation.y = -Math.atan(far.x - near.x);
+          world.add(curb);
+        }
+        if (s % 4 !== 0) continue;
+        for (const side of [-1, 1]) {
+          const wall = box(3.9, .52, 3.8, wallMat);
+          wall.position.set(middleX + side * (middleWidth / 2 + 1.98), floorY(s) - .54, -s);
+          world.add(wall);
+        }
+      }
+
+      for (const rail of route.rails) {
+        const lane = laneAt(rail.s);
+        for (const side of [-1, 1]) {
+          const pillar = box(.2, 1.6, .23, steelMat);
+          pillar.position.set(lane.x + side * lane.width / 2, floorY(rail.s) + .8, -rail.s);
+          world.add(pillar);
+        }
+        const beam = box(lane.width + .2, rail.height - .36, .25, warningMat);
+        beam.position.set(lane.x, floorY(rail.s) + (rail.height + .36) / 2, -rail.s);
+        world.add(beam);
+        for (let x = -.4; x <= .42; x += .16) {
+          const stripe = box(.29, .094, .011, enamelMat);
+          stripe.position.set(lane.x + lane.width * x, floorY(rail.s) + .75, -rail.s + .13);
+          stripe.rotation.z = .48;
+          world.add(stripe);
+        }
+      }
+
+      const finish = laneAt(route.finish);
+      const dish = cylinder(1.31, 1.18, .09, enamelMat);
+      dish.position.set(finish.x, floorY(route.finish) + .04, -route.finish);
+      const dishRim = new THREE.Mesh(new THREE.TorusGeometry(1.12, .056, 10, 48), warningMat);
+      dishRim.rotation.x = -Math.PI / 2;
+      dishRim.position.copy(dish.position).add(new THREE.Vector3(0, .065, 0));
+      world.add(dish, dishRim);
+    }
+
+    function start(index) {
+      route = routes[index];
+      cart = {x: route.lanes[0][1], s: 0, vx: 0, speed: route.pace};
+      lifted = null;
+      railCursor = 0;
+      catches = 0;
+      elapsed = 0;
+      notice = false;
+      ended = false;
+      justCaught = 0;
+      makeTrack();
+      camera.position.set(cart.x, 6.0, 7.0);
+      if (index === 0) hint('Tap Space on the yellow approach. Follow the landing ring.');
+    }
+
+    function flip() {
+      lifted = {
+        x: cart.x, s: cart.s, y: floorY(cart.s) + REST_HEIGHT,
+        vx: cart.vx * .72, vs: cart.speed, vy: FLIP_VELOCITY, t: 0,
+      };
+      sfx('click');
+    }
+
+    function fail(message) {
+      ended = true;
+      lose(message);
+    }
+
+    function tickEgg(dt) {
+      const rail = route.rails[railCursor];
+      const distanceBefore = lifted?.s ?? cart.s - cart.speed * dt;
+      if (lifted) {
+        lifted.x += lifted.vx * dt;
+        lifted.s += lifted.vs * dt;
+        lifted.y += lifted.vy * dt - GRAVITY * dt * dt * .5;
+        lifted.vy -= GRAVITY * dt;
+        lifted.t += dt;
+      }
+
+      if (rail && distanceBefore <= rail.s && (lifted?.s ?? cart.s) >= rail.s) {
+        if (!lifted || lifted.y < floorY(rail.s) + rail.height + .13) {
+          fail('The egg clipped the rail. Flip earlier.');
+          return;
+        }
+        railCursor++;
+        notice = false;
+      }
+
+      if (!lifted || lifted.vy >= 0 || lifted.y > floorY(lifted.s) + REST_HEIGHT) return;
+      const gap = Math.hypot(lifted.x - cart.x, lifted.s - cart.s);
+      if (gap > route.catchRadius) {
+        fail('Missed the pan. Steer under the landing ring.');
+        return;
+      }
+      lifted = null;
+      justCaught = .5;
+      catches++;
+      sfx('score');
+      hint(railCursor < route.rails.length ? 'Caught. Line up the next rail.' : 'Caught. Coast onto the plate.');
+    }
+
+    function update(dt) {
+      if (!route || ended) return;
+      elapsed += dt;
+      justCaught = Math.max(0, justCaught - dt);
+      const steer = Number(input.down('ArrowRight')) - Number(input.down('ArrowLeft'));
+      const speed = route.pace + (input.down('ArrowUp') ? 1.45 : 0) - (input.down('ArrowDown') ? 1.95 : 0);
+      cart.speed += (speed - cart.speed) * Math.min(1, dt * 3.25);
+      cart.vx += (steer * 3.65 - cart.vx) * Math.min(1, dt * 6.5);
+      if (input.pressed('Space') && !lifted) flip();
+      cart.s += cart.speed * dt;
+      cart.x += cart.vx * dt;
+      const lane = laneAt(cart.s);
+      const limit = lane.width / 2 - .51;
+      const clamped = clamp(cart.x, lane.x - limit, lane.x + limit);
+      if (clamped !== cart.x) cart.vx *= .4;
+      cart.x = clamped;
+      tickEgg(dt);
+
+      const rail = route.rails[railCursor];
+      if (rail && !lifted && !notice && rail.s - cart.s < 3.35) {
+        hint('Rail ahead · Space to flip');
+        notice = true;
+      }
+      if (ended || cart.s < route.finish) return;
+      if (lifted || railCursor < route.rails.length) {
+        fail('Serve with the egg in the pan.');
+        return;
+      }
+      ended = true;
+      win('Breakfast served · ' + catches + ' catch' + (catches === 1 ? '' : 'es'));
+    }
+
+    function paintGuide() {
+      const next = route.rails[railCursor];
+      if (lifted) {
+        const drop = lifted.y - floorY(lifted.s) - REST_HEIGHT;
+        const vertical = lifted.vy + lifted.vs * .05;
+        const t = (vertical + Math.sqrt(Math.max(0, vertical * vertical + GRAVITY * 2 * drop))) / GRAVITY;
+        const landingS = lifted.s + lifted.vs * t;
+        landingRing.visible = true;
+        landingRing.position.set(lifted.x + lifted.vx * t, floorY(landingS) + .029, -landingS);
+        landingRing.scale.setScalar(.83 + Math.sin(elapsed * 9) * .055);
+      } else if (next && next.s - cart.s < 5.6) {
+        const mark = next.s - cart.speed * .46;
+        const lane = laneAt(mark);
+        landingRing.visible = true;
+        landingRing.scale.set(lane.width * .67, .23, 1);
+        landingRing.position.set(lane.x, floorY(mark) + .024, -mark);
+      } else {
+        landingRing.visible = false;
+      }
+    }
+
+    function render() {
+      if (!route) return;
+      const at = floorY(cart.s);
+      pan.position.set(cart.x, at, -cart.s);
+      pan.rotation.y = -cart.vx * .085;
+      pan.rotation.z = settings.reducedMotion ? 0 : -cart.vx * .035;
+      if (lifted) {
+        egg.position.set(lifted.x, lifted.y, -lifted.s);
+        egg.rotation.x = lifted.t * Math.PI * 2;
+        eggShadow.position.set(lifted.x, floorY(lifted.s) + .017, -lifted.s);
+        eggShadow.scale.setScalar(.9 + (lifted.y - floorY(lifted.s)) * .12);
+      } else {
+        egg.position.set(cart.x, at + REST_HEIGHT - justCaught * .14, -cart.s);
+        egg.rotation.x = 0;
+        eggShadow.position.set(cart.x, at + .017, -cart.s);
+        eggShadow.scale.setScalar(1.15);
+      }
+      paintGuide();
+      desiredCamera.set(cart.x * .59, at + 5.75, -cart.s + 7.2);
+      camera.position.lerp(desiredCamera, .24);
+      cameraTarget.set(cart.x * .58, at + .3, -cart.s - 3.35);
+      camera.lookAt(cameraTarget);
+      renderer.render(scene, camera);
+    }
+
+    function resize(width, height) {
+      if (!(width > 0 && height > 0)) return;
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height, false);
+    }
+
+    return {start, update, render, resize};
+  },
+});
+</script>
+</body>
+</html>

@@ -33,6 +33,10 @@ The closest comparison for Running Soup is direct. The designer’s *Hot Soup, C
 
 Build only your assigned game. Use a standalone HTML entry point in the specified folder. Match the assigned 2D or 3D format. Use keyboard-first controls and original visuals. The arrow keys handle movement in every game. Only the two briefs that specify Space use it as a gameplay action.
 
+Import `mountGame` from `../../base/arcade-kit.js`. The shell provides menus, pause, retry, game settings, input and level progression for both batches. Read [the shell API](../../base/ARCADE_KIT.md) before wiring the first level.
+
+Import `mountGame` from `../../base/arcade-kit.js`. The shell provides menus, pause, retry, game settings, input and level progression for both batches. Read [the shell API](../../base/ARCADE_KIT.md) before wiring the first level.
+
 - **Menus.** Boot to a title screen with a focused **Play** button, **Level Select** after the first clear, and **Settings** for sound and reduced screen shake. Use arrows to move focus and Enter to confirm. Esc pauses with Continue, Restart Level, and Main Menu. On success, offer Next Level and Play Again. On failure, offer instant retry. Store cleared levels and best results under a game-specific key.
 - **Tutorial.** Level 1 teaches through play. Put the objective and the first action in the starting view. Use one short prompt placed near the thing to act on. Let a new player repeat it safely, clear it in roughly 20 seconds, and revisit it from Level Select. Every failure farther in should show what caused it. A player should be able to start the next attempt in about a second.
 - **Levels.** Build six compact levels per game, including the tutorial. Make the first three playable before polishing the full six. New layouts should change timing, approach angle, or recovery using the same controls and rule. Give every level a clear finish. Make the first three useful inside a three-minute playtest.

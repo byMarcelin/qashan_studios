@@ -1,0 +1,1192 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shutter Flock</title>
+  <style>
+    .sf-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    .arcade[data-screen]:not([data-screen="play"]) .sf-layer,
+    .arcade[data-screen]:not([data-screen="play"]) .sf-hud {
+      display: none;
+    }
+
+    .sf-hud {
+      position: absolute;
+      top: 0;
+      right: 5.5rem;
+      padding: clamp(.45rem, 2vw, .9rem);
+      display: flex;
+      gap: .55rem;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    .sf-pill {
+      margin: 0;
+      padding: .42rem .72rem;
+      border-radius: .5rem;
+      background: #101416ef;
+      border: 1px solid #ffffff24;
+      color: #fff3da;
+      font-size: .86rem;
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+      display: flex;
+      align-items: center;
+      gap: .5rem;
+    }
+
+    .sf-film-strip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .sf-film-pip {
+      width: 10px;
+      height: 14px;
+      border-radius: 2px;
+      background: #ffcf6e;
+      border: 1px solid #ffeab8;
+      box-shadow: 0 0 6px #ffcf6e66;
+      transition: opacity .15s ease, transform .15s ease;
+    }
+
+    .sf-film-pip[data-used="yes"] {
+      background: #ffffff1a;
+      border-color: #ffffff30;
+      box-shadow: none;
+      opacity: .5;
+    }
+
+    /* Camera viewfinder */
+    .sf-finder {
+      position: absolute;
+      width: 21.458%;
+      height: 24.444%;
+      transform: translate(-50%, -50%);
+      border-radius: 8px;
+      border: 2px solid #fff5db;
+      box-shadow:
+        0 0 0 1px #1d161ae0,
+        inset 0 0 0 1px #1d161ab0,
+        0 6px 24px #00000045;
+      transition: border-color .08s ease, box-shadow .08s ease, transform .08s ease;
+    }
+
+    .sf-finder[data-ready="yes"] {
+      border-color: #d6ff6b;
+      box-shadow:
+        0 0 0 1px #1d2810,
+        0 0 22px #d6ff6b99,
+        inset 0 0 18px #d6ff6b38;
+    }
+
+    .sf-finder[data-snap="yes"] {
+      transform: translate(-50%, -50%) scale(.96);
+    }
+
+    /* Corner L-brackets inside viewfinder */
+    .sf-corner {
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      border-color: inherit;
+      border-style: solid;
+      transition: transform .12s ease;
+    }
+    .sf-corner.tl { top: 6px; left: 6px; border-width: 2px 0 0 2px; }
+    .sf-corner.tr { top: 6px; right: 6px; border-width: 2px 2px 0 0; }
+    .sf-corner.bl { bottom: 6px; left: 6px; border-width: 0 0 2px 2px; }
+    .sf-corner.br { bottom: 6px; right: 6px; border-width: 0 2px 2px 0; }
+
+    .sf-finder[data-ready="yes"] .sf-corner.tl { transform: translate(3px, 3px); }
+    .sf-finder[data-ready="yes"] .sf-corner.tr { transform: translate(-3px, 3px); }
+    .sf-finder[data-ready="yes"] .sf-corner.bl { transform: translate(3px, -3px); }
+    .sf-finder[data-ready="yes"] .sf-corner.br { transform: translate(-3px, -3px); }
+
+    /* Center focus reticle */
+    .sf-reticle {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 20px;
+      height: 20px;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      border: 1.5px solid #fff5db99;
+    }
+    .sf-reticle::before,
+    .sf-reticle::after {
+      content: "";
+      position: absolute;
+      background: #fff5dbb0;
+    }
+    .sf-reticle::before { left: 50%; top: -5px; width: 1.5px; height: 28px; transform: translateX(-50%); }
+    .sf-reticle::after { top: 50%; left: -5px; height: 1.5px; width: 28px; transform: translateY(-50%); }
+
+    .sf-finder[data-ready="yes"] .sf-reticle {
+      border-color: #d6ff6bee;
+    }
+    .sf-finder[data-ready="yes"] .sf-reticle::before,
+    .sf-finder[data-ready="yes"] .sf-reticle::after {
+      background: #d6ff6bee;
+    }
+
+    .sf-badge {
+      position: absolute;
+      top: -1px;
+      right: -1px;
+      padding: .18rem .52rem;
+      border-radius: 0 7px 0 7px;
+      background: #1b161ae6;
+      color: #fff4db;
+      font-size: .82rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: .02em;
+    }
+
+    .sf-finder[data-ready="yes"] .sf-badge {
+      background: #d6ff6b;
+      color: #161f0b;
+    }
+
+    .sf-prompt {
+      position: absolute;
+      left: 50%;
+      bottom: -2.1rem;
+      transform: translateX(-50%);
+      white-space: nowrap;
+      padding: .22rem .58rem;
+      border-radius: 99px;
+      background: #161419e0;
+      border: 1px solid #ffffff2a;
+      color: #fff3da;
+      font-size: .76rem;
+      font-weight: 650;
+      letter-spacing: .02em;
+    }
+
+    .sf-prompt[hidden] {
+      display: none;
+    }
+
+    /* Subtle target lock markers over birds currently inside the frame */
+    .sf-pips {
+      position: absolute;
+      inset: 0;
+    }
+
+    .sf-pip {
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      border: 1.5px solid #ffe48f;
+      box-shadow: 0 0 8px #ffe48f88;
+      opacity: .88;
+    }
+
+    .sf-pip[data-ready="yes"] {
+      border-color: #d6ff6b;
+      box-shadow: 0 0 10px #d6ff6baa;
+    }
+
+    /* Polaroid / contact-sheet print of last shot */
+    .sf-print {
+      position: absolute;
+      left: clamp(.6rem, 2vw, 1rem);
+      bottom: clamp(.6rem, 2vw, 1rem);
+      width: 158px;
+      padding: 6px 6px 8px;
+      border-radius: 7px;
+      background: #14171be6;
+      border: 1px solid #ffffff2b;
+      box-shadow: 0 10px 26px #00000070;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      transform: rotate(-1.5deg);
+    }
+
+    .sf-print[hidden] {
+      display: none;
+    }
+
+    .sf-print[data-keeper="yes"] {
+      border-color: #d6ff6b;
+      box-shadow: 0 10px 28px #d6ff6b33;
+    }
+
+    .sf-print canvas {
+      display: block;
+      width: 144px;
+      height: 91px;
+      border-radius: 3px;
+      background: #2b272c;
+    }
+
+    .sf-print-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: .74rem;
+      font-weight: 650;
+      color: #fff2d6;
+      font-variant-numeric: tabular-nums;
+      padding: 0 2px;
+    }
+
+    .sf-print[data-keeper="yes"] .sf-print-meta {
+      color: #d6ff6b;
+    }
+
+    .sf-flash {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at center, #fffaf0 0%, #ffe6b8 100%);
+      opacity: 0;
+    }
+
+    .sf-curtain {
+      position: absolute;
+      inset: 0;
+      background: #0d0c10;
+      opacity: 0;
+    }
+  </style>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+import { mountGame } from '../../base/arcade-kit.js';
+
+const WIDTH = 960;
+const HEIGHT = 540;
+const FRAME_W = 206;
+const FRAME_H = 132;
+const INNER_HALF_W = FRAME_W * 0.46;
+const INNER_HALF_H = FRAME_H * 0.44;
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+/**
+ * Six hand-tuned levels. Every flight path avoids converging at screen center
+ * (480, 270) so holding the mouse still in the middle never auto-clears.
+ */
+const LEVELS = [
+  {
+    name: 'Morning Drift',
+    hint: 'Aim the viewfinder over 2 birds. Click when the border lights up.',
+    count: 4,
+    goal: 2,
+    film: 6,
+    cycle: 11.0,
+    startPhase: 0.08,
+    trajectory(i, phase) {
+      // High gentle arc: stays above center (y >= 3.3) so center holds 0 birds,
+      // while 4 slow birds visibly bunch and drift across the upper sky.
+      const theta = phase * Math.PI * 2;
+      const cx = Math.sin(theta) * 3.8;
+      const cy = 3.72 + Math.cos(theta * 2) * 0.30;
+      const cz = Math.cos(theta) * 0.5;
+      const tight = 0.32 + 0.68 * Math.pow(Math.cos(theta), 2);
+      const slot = i - 1.5;
+      return [
+        cx + slot * 0.64 * tight,
+        cy + ((i % 2) - 0.5) * 0.44 * tight,
+        cz + slot * 0.14,
+      ];
+    },
+  },
+  {
+    name: 'Twin Streams',
+    hint: 'Two flights cross on the left and right sides. Wait for 3 to overlap.',
+    count: 5,
+    goal: 3,
+    film: 5,
+    cycle: 9.2,
+    startPhase: 0.28,
+    trajectory(i, phase) {
+      const theta = phase * Math.PI * 2;
+      const pinch = 0.25 + 0.75 * Math.pow(Math.sin(theta), 2);
+      if (i < 3) {
+        const sub = i - 1;
+        return [
+          -Math.cos(theta) * 4.2 + sub * 1.95 * pinch,
+          2.65 + Math.sin(theta) * 1.65 + (i % 2 - 0.5) * 0.35,
+          sub * 0.22,
+        ];
+      }
+      const sub = i - 3.5;
+      return [
+        -Math.cos(theta) * 4.2 + sub * 1.65 * pinch,
+        2.65 - Math.sin(theta) * 1.65 + sub * 0.35,
+        0.25 + sub * 0.2,
+      ];
+    },
+  },
+  {
+    name: 'Harbor Turn',
+    hint: 'The flock fans wide over the bay. Lead the tight turn at either headland.',
+    count: 6,
+    goal: 4,
+    film: 5,
+    cycle: 8.6,
+    startPhase: 0.08,
+    trajectory(i, phase) {
+      const theta = phase * Math.PI * 2;
+      const a = theta + (i - 2.5) * 0.48;
+      const x = Math.sin(a) * 4.85;
+      const y = 2.65 + Math.cos(a) * 1.45 + (i % 2 - 0.5) * 0.32;
+      const z = (i - 2.5) * 0.18;
+      return [x, y, z];
+    },
+  },
+  {
+    name: 'Diving Terns',
+    hint: 'Two waves sweep from opposite sky lanes and cross off-center. Lead the swoop.',
+    count: 7,
+    goal: 4,
+    film: 4,
+    cycle: 8.4,
+    startPhase: 0.28,
+    trajectory(i, phase) {
+      const theta = phase * Math.PI * 2;
+      const isA = i < 4;
+      const sub = isA ? i - 1.5 : i - 5;
+      const spread = 0.25 + 0.75 * Math.pow(Math.sin(theta), 2);
+      if (isA) {
+        return [
+          -Math.cos(theta) * 4.0 + sub * 1.85 * spread,
+          2.65 + Math.sin(theta) * 1.75 + Math.sin(theta * 2) * 0.25,
+          sub * 0.2,
+        ];
+      }
+      return [
+        -Math.cos(theta) * 4.0 + sub * 1.8 * spread,
+        2.65 - Math.sin(theta) * 1.75 + Math.sin(theta * 2) * 0.25,
+        0.25 + sub * 0.2,
+      ];
+    },
+  },
+  {
+    name: 'Shifting Crosswind',
+    hint: 'Three ribbons weave across the cove. Catch 5 during a side convergence.',
+    count: 8,
+    goal: 5,
+    film: 4,
+    cycle: 8.8,
+    startPhase: 0.28,
+    trajectory(i, phase) {
+      const theta = phase * Math.PI * 2;
+      const spread = 0.22 + 0.78 * Math.pow(Math.sin(theta), 2);
+      if (i < 3) {
+        const sub = i - 1;
+        return [-Math.cos(theta) * 4.2 + sub * 2.15 * spread, 2.75 + Math.sin(theta) * 1.75 + sub * 0.18, sub * 0.18];
+      }
+      if (i < 6) {
+        const sub = i - 4;
+        return [-Math.cos(theta) * 4.2 + sub * 2.15 * spread, 2.75 - Math.sin(theta) * 1.75 + sub * 0.18, -0.2 + sub * 0.18];
+      }
+      const sub = i - 6.5;
+      return [-Math.cos(theta * 3) * 4.2 + sub * 1.5 * spread, 2.75 + Math.sin(theta) * 0.45, 0.3 + sub * 0.18];
+    },
+  },
+  {
+    name: 'Golden Hour Finale',
+    hint: 'Nine swifts cross in three arcs. Anticipate the brief convergence of 5+.',
+    count: 9,
+    goal: 5,
+    film: 4,
+    cycle: 8.2,
+    startPhase: 0.28,
+    trajectory(i, phase) {
+      const theta = phase * Math.PI * 2;
+      const group = Math.floor(i / 3);
+      const sub = (i % 3) - 1;
+      const spread = 0.2 + 0.8 * Math.pow(Math.sin(theta), 2);
+      const tilt = Math.cos(theta) * 0.55;
+      if (group === 0) {
+        return [-Math.cos(theta) * 4.2 + sub * 2.25 * spread, 2.75 + tilt + Math.sin(theta) * 1.7 + sub * 0.18, -0.25 + sub * 0.15];
+      }
+      if (group === 1) {
+        return [-Math.cos(theta) * 4.2 + sub * 2.25 * spread, 2.75 + tilt - Math.sin(theta) * 1.7 + sub * 0.18, sub * 0.15];
+      }
+      return [-Math.cos(theta * 3) * 4.2 + sub * 2.0 * spread, 2.75 + tilt + Math.sin(theta * 2) * 0.9 + sub * 0.18, 0.25 + sub * 0.15];
+    },
+  },
+];
+
+mountGame({
+  id: 'shutter-flock',
+  title: 'Shutter Flock',
+  tagline: 'Lead the moving flock and frame the decisive shot before film runs out.',
+  controls: 'Mouse only · aim viewfinder · click to snap photo',
+  accent: '#ffd36b',
+  mode: '3d',
+  levels: LEVELS.map(({ name, hint }) => ({ name, hint })),
+  setup({ canvas, stage, input, win, lose, hint, sfx, settings }) {
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.8));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.Fog('#efb97d', 24, 56);
+
+    const camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.1, 90);
+    const camBase = new THREE.Vector3(0, 3.8, 15.8);
+    const camTarget = new THREE.Vector3(0, 2.25, 0);
+    camera.position.copy(camBase);
+    camera.lookAt(camTarget);
+
+    // Amber daylight lighting
+    scene.add(new THREE.HemisphereLight('#fff0c8', '#4b3d59', 2.25));
+    const sunLight = new THREE.DirectionalLight('#ffe0a3', 2.75);
+    sunLight.position.set(-7, 9, 6);
+    scene.add(sunLight);
+    const rimLight = new THREE.DirectionalLight('#9ad0de', 1.2);
+    rimLight.position.set(8, 3, -7);
+    scene.add(rimLight);
+
+    // Warm gradient sky backdrop
+    const skyGeo = new THREE.PlaneGeometry(110, 56);
+    const skyMat = new THREE.ShaderMaterial({
+      depthWrite: false,
+      uniforms: {
+        uTop: { value: new THREE.Color('#9a777d') },
+        uMid: { value: new THREE.Color('#eba268') },
+        uLow: { value: new THREE.Color('#ffe09e') },
+        uSunPos: { value: new THREE.Vector2(-0.24, 0.06) },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTop;
+        uniform vec3 uMid;
+        uniform vec3 uLow;
+        uniform vec2 uSunPos;
+        varying vec2 vUv;
+        void main() {
+          float h = clamp(vUv.y, 0.0, 1.0);
+          vec3 col = h < 0.48
+            ? mix(uLow, uMid, smoothstep(0.0, 0.48, h))
+            : mix(uMid, uTop, smoothstep(0.48, 1.0, h));
+          vec2 p = (vUv - 0.5) * vec2(1.8, 1.0);
+          float d = length(p - uSunPos);
+          float halo = exp(-d * 3.8) * 0.45;
+          float disc = smoothstep(0.085, 0.068, d) * 0.6;
+          col += vec3(1.0, 0.94, 0.76) * (halo + disc);
+          gl_FragColor = vec4(col, 1.0);
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+    const skyBackdrop = new THREE.Mesh(skyGeo, skyMat);
+    skyBackdrop.position.set(0, 10.5, -34);
+    scene.add(skyBackdrop);
+
+    function makeMesh(geo, color, opts = {}) {
+      const mat = new THREE.MeshStandardMaterial({
+        color,
+        roughness: opts.roughness ?? 0.82,
+        metalness: opts.metalness ?? 0.05,
+        flatShading: opts.flatShading ?? true,
+        emissive: opts.emissive ?? '#000000',
+        emissiveIntensity: opts.emissiveIntensity ?? 0,
+      });
+      const m = new THREE.Mesh(geo, mat);
+      if (opts.pos) m.position.set(...opts.pos);
+      return m;
+    }
+
+    // Coastal water
+    const water = makeMesh(new THREE.PlaneGeometry(86, 52), '#2e555e', {
+      roughness: 0.36, metalness: 0.18, flatShading: false, pos: [0, 0, -5],
+    });
+    water.rotation.x = -Math.PI / 2;
+    scene.add(water);
+
+    // Sun shimmer strips on water
+    const shimmers = [];
+    const shimmerGeo = new THREE.BoxGeometry(1, 0.015, 0.08);
+    const shimmerMat = new THREE.MeshBasicMaterial({ color: '#ffd998', transparent: true, opacity: 0.52 });
+    for (let i = 0; i < 36; i++) {
+      const strip = new THREE.Mesh(shimmerGeo, shimmerMat);
+      const baseX = -5.6 + Math.sin(i * 4.13) * 4.2 + (i % 3) * 0.45;
+      const z = -15 + i * 0.58;
+      strip.position.set(baseX, 0.018, z);
+      strip.scale.x = 0.7 + (i % 5) * 0.42;
+      scene.add(strip);
+      shimmers.push({ mesh: strip, baseX, baseScale: strip.scale.x, phase: i * 0.7 });
+    }
+
+    // Distant coastal headlands
+    const ridgeColors = ['#58435b', '#76525f', '#926363'];
+    for (let i = 0; i < 24; i++) {
+      const size = 2.1 + (i % 5) * 0.48;
+      const hill = makeMesh(new THREE.IcosahedronGeometry(size, 0), ridgeColors[i % ridgeColors.length], {
+        pos: [i * 2.35 - 27, -0.55 + (i % 4) * 0.25, -18 - (i % 3) * 2.4],
+      });
+      hill.scale.set(1.45, 0.72 + (i % 3) * 0.14, 0.9);
+      hill.rotation.y = i * 0.6;
+      scene.add(hill);
+    }
+
+    // Midground weathered wooden pilings in shallow water
+    const postPositions = [[-5.6, -2.4, 0.9], [5.8, -3.1, 1.15]];
+    const rippleRings = [];
+    for (const [px, pz, h] of postPositions) {
+      const post = makeMesh(new THREE.CylinderGeometry(0.11, 0.14, h + 0.6, 7), '#4d3a36', {
+        pos: [px, (h - 0.3) * 0.5, pz],
+      });
+      post.rotation.z = px < 0 ? 0.06 : -0.05;
+      scene.add(post);
+      const cap = makeMesh(new THREE.ConeGeometry(0.12, 0.14, 7), '#6c524a', {
+        pos: [px - (px < 0 ? 0.025 : -0.02), h - 0.1, pz],
+      });
+      scene.add(cap);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: '#b7dad4', transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false,
+      });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.32, 24), ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(px, 0.02, pz);
+      scene.add(ring);
+      rippleRings.push({ mesh: ring, mat: ringMat, phase: px });
+    }
+
+    // Foreground corner reeds (framed wide so flight lanes stay clear)
+    const reeds = [];
+    for (let i = 0; i < 26; i++) {
+      const side = i % 2 ? 1 : -1;
+      const x = side * (6.2 + (i % 7) * 0.42);
+      const z = 4.0 + (i % 5) * 0.46;
+      const height = 0.85 + (i % 4) * 0.25;
+      const group = new THREE.Group();
+      group.position.set(x, 0, z);
+      const stalk = makeMesh(new THREE.CylinderGeometry(0.016, 0.036, height, 5), '#5f593f', {
+        pos: [0, height * 0.5, 0],
+      });
+      const plume = makeMesh(new THREE.CapsuleGeometry(0.052, 0.18, 2, 5), '#c98e68', {
+        pos: [0, height + 0.08, 0],
+      });
+      group.add(stalk, plume);
+      scene.add(group);
+      reeds.push({ group, baseZ: (i % 3 - 1) * 0.08 + side * -0.07, phase: i * 0.8 });
+    }
+
+    // Drifting sunlit pollen motes
+    const motes = [];
+    const moteGeo = new THREE.SphereGeometry(0.032, 6, 6);
+    const moteMat = new THREE.MeshBasicMaterial({ color: '#ffe5a3', transparent: true, opacity: 0.48 });
+    for (let i = 0; i < 22; i++) {
+      const m = new THREE.Mesh(moteGeo, moteMat);
+      const x = ((i * 1.73) % 13) - 6.5;
+      const y = 1.0 + ((i * 2.11) % 3.8);
+      const z = ((i * 1.37) % 4) - 1.5;
+      m.position.set(x, y, z);
+      scene.add(m);
+      motes.push({ mesh: m, baseX: x, baseY: y, phase: i * 0.9 });
+    }
+
+    // Articulated stylized birds (+Z forward, +/-X wings)
+    const birds = [];
+    const wingTrailPools = [];
+    const trailGeo = new THREE.SphereGeometry(0.032, 6, 6);
+
+    function createBird(index) {
+      const root = new THREE.Group();
+      const darkPlumage = index % 3 === 1 ? '#362b3d' : '#222839';
+      const bellyColor = '#f7ebd2';
+
+      // Sleek torso
+      const body = makeMesh(new THREE.IcosahedronGeometry(0.24, 1), darkPlumage, { roughness: 0.65 });
+      body.scale.set(0.68, 0.62, 1.55);
+      root.add(body);
+
+      const belly = makeMesh(new THREE.IcosahedronGeometry(0.21, 1), bellyColor, { roughness: 0.72 });
+      belly.scale.set(0.62, 0.45, 1.32);
+      belly.position.set(0, -0.06, 0.02);
+      root.add(belly);
+
+      // Head & neck
+      const head = makeMesh(new THREE.IcosahedronGeometry(0.125, 1), darkPlumage, {
+        roughness: 0.6, pos: [0, 0.09, 0.34],
+      });
+      head.scale.set(0.85, 0.88, 1.15);
+      root.add(head);
+
+      const beak = makeMesh(new THREE.ConeGeometry(0.052, 0.22, 5), '#eb9138', {
+        roughness: 0.45, pos: [0, 0.075, 0.51],
+      });
+      beak.rotation.x = Math.PI / 2;
+      root.add(beak);
+
+      // Swept tail fan
+      const tail = makeMesh(new THREE.ConeGeometry(0.14, 0.34, 4), darkPlumage, {
+        roughness: 0.72, pos: [0, 0.02, -0.44],
+      });
+      tail.rotation.x = -Math.PI / 2 + 0.14;
+      tail.scale.set(1.25, 1, 0.32);
+      root.add(tail);
+
+      // Articulated inner + outer swept wings
+      const wings = [-1, 1].map(side => {
+        const shoulder = new THREE.Group();
+        shoulder.position.set(side * 0.11, 0.04, 0.06);
+
+        const inner = makeMesh(new THREE.BoxGeometry(0.42, 0.045, 0.25), darkPlumage, {
+          roughness: 0.65, pos: [side * 0.21, 0, -0.02],
+        });
+        const outerPivot = new THREE.Group();
+        outerPivot.position.set(side * 0.41, 0, -0.03);
+
+        const outer = makeMesh(new THREE.ConeGeometry(0.12, 0.46, 4), side === 1 ? '#293044' : darkPlumage, {
+          roughness: 0.65, pos: [side * 0.2, 0, -0.05],
+        });
+        outer.rotation.z = side * Math.PI / 2;
+        outer.scale.set(0.32, 1, 1.05);
+        outerPivot.add(outer);
+
+        const trim = makeMesh(new THREE.BoxGeometry(0.38, 0.025, 0.06), '#f2dec0', {
+          roughness: 0.75, pos: [side * 0.2, -0.015, -0.11],
+        });
+
+        shoulder.add(inner, trim, outerPivot);
+        root.add(shoulder);
+        return { shoulder, outerPivot };
+      });
+
+      scene.add(root);
+
+      // Subtle air-wake trail motes per bird
+      const trail = [];
+      for (let t = 0; t < 4; t++) {
+        const mat = new THREE.MeshBasicMaterial({ color: '#ffe8b5', transparent: true, opacity: 0 });
+        const mote = new THREE.Mesh(trailGeo, mat);
+        scene.add(mote);
+        trail.push({ mesh: mote, mat, life: 0, maxLife: 0.42 });
+      }
+      wingTrailPools.push(trail);
+
+      return {
+        group: root,
+        wings,
+        pos: new THREE.Vector3(),
+        prevPos: new THREE.Vector3(),
+        vel: new THREE.Vector3(1, 0, 0),
+        bank: 0,
+        trailCursor: 0,
+        trailTimer: index * 0.07,
+      };
+    }
+
+    for (let i = 0; i < 9; i++) {
+      birds.push(createBird(i));
+    }
+
+    // HUD & Viewfinder DOM
+    const hud = document.createElement('div');
+    hud.className = 'sf-hud';
+    const levelPill = document.createElement('p');
+    levelPill.className = 'sf-pill';
+    const filmPill = document.createElement('p');
+    filmPill.className = 'sf-pill';
+    const filmLabel = document.createElement('span');
+    filmLabel.textContent = 'Film';
+    const filmStrip = document.createElement('span');
+    filmStrip.className = 'sf-film-strip';
+    filmPill.append(filmLabel, filmStrip);
+    hud.append(levelPill, filmPill);
+    stage.append(hud);
+
+    const layer = document.createElement('div');
+    layer.className = 'sf-layer';
+
+    const pipsLayer = document.createElement('div');
+    pipsLayer.className = 'sf-pips';
+    const pipNodes = Array.from({ length: 9 }, () => {
+      const p = document.createElement('div');
+      p.className = 'sf-pip';
+      p.hidden = true;
+      pipsLayer.append(p);
+      return p;
+    });
+
+    const finder = document.createElement('div');
+    finder.className = 'sf-finder';
+    finder.innerHTML = `
+      <span class="sf-corner tl"></span>
+      <span class="sf-corner tr"></span>
+      <span class="sf-corner bl"></span>
+      <span class="sf-corner br"></span>
+      <span class="sf-reticle"></span>
+    `;
+    const badge = document.createElement('span');
+    badge.className = 'sf-badge';
+    const promptChip = document.createElement('span');
+    promptChip.className = 'sf-prompt';
+    promptChip.hidden = true;
+    finder.append(badge, promptChip);
+
+    const printCard = document.createElement('div');
+    printCard.className = 'sf-print';
+    printCard.hidden = true;
+    const printCanvas = document.createElement('canvas');
+    printCanvas.width = 144;
+    printCanvas.height = 91;
+    const printCtx = printCanvas.getContext('2d');
+    const printMeta = document.createElement('div');
+    printMeta.className = 'sf-print-meta';
+    printCard.append(printCanvas, printMeta);
+
+    const curtain = document.createElement('div');
+    curtain.className = 'sf-curtain';
+    const flash = document.createElement('div');
+    flash.className = 'sf-flash';
+
+    layer.append(pipsLayer, finder, printCard, curtain, flash);
+    stage.append(layer);
+
+    // Synthesized camera audio
+    let audioCtx = null;
+    function getAudio() {
+      if (settings.muted) return null;
+      const Audio = window.AudioContext || window.webkitAudioContext;
+      if (!Audio) return null;
+      audioCtx ??= new Audio();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx.state === 'running' ? audioCtx : null;
+    }
+
+    function playLockSound() {
+      const ctx = getAudio();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(920, now);
+      osc.frequency.exponentialRampToValueAtTime(1240, now + 0.055);
+      gain.gain.setValueAtTime(0.045, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.08);
+    }
+
+    function playShutterSound(qualified) {
+      const ctx = getAudio();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+
+      // Two crisp mechanical shutter curtain clicks
+      for (const offset of [0, 0.042]) {
+        const bufSize = Math.floor(ctx.sampleRate * 0.025);
+        const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.28));
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = offset === 0 ? 2200 : 1650;
+        filter.Q.value = 1.4;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.24, now + offset);
+        g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.025);
+        src.connect(filter).connect(g).connect(ctx.destination);
+        src.start(now + offset);
+      }
+
+      if (qualified) {
+        // Warm ascending keeper chime
+        const notes = [523.25, 659.25, 783.99];
+        notes.forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const t = now + 0.06 + idx * 0.045;
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(freq, t);
+          gain.gain.setValueAtTime(0.07, t);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+          osc.connect(gain).connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.25);
+        });
+      } else {
+        // Quick film-advance ratchet clicks
+        for (let k = 0; k < 3; k++) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const t = now + 0.11 + k * 0.028;
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(360 + k * 55, t);
+          gain.gain.setValueAtTime(0.025, t);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.02);
+          osc.connect(gain).connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.022);
+        }
+      }
+    }
+
+    const projected = new THREE.Vector3();
+    const lookTarget = new THREE.Vector3();
+    const arcadeRoot = stage.closest('.arcade');
+
+    let state;
+
+    function start(levelIndex) {
+      const level = LEVELS[levelIndex];
+      state = {
+        index: levelIndex,
+        level,
+        time: level.startPhase * level.cycle,
+        ambientTime: 0,
+        film: level.film,
+        maxFilm: level.film,
+        shotsTaken: 0,
+        freezeTimer: 0,
+        flashTimer: 0,
+        shake: 0,
+        outcome: '',
+        outcomeMsg: '',
+        wasReady: false,
+        pendingCapture: null,
+        lastPrint: null,
+      };
+      // Reset bird trails
+      for (const pool of wingTrailPools) {
+        for (const m of pool) {
+          m.life = 0;
+          m.mat.opacity = 0;
+        }
+      }
+      printCard.hidden = true;
+      updateFilmHud();
+      updateBirds(0, true);
+    }
+
+    function updateFilmHud() {
+      levelPill.textContent = `Stage ${state.index + 1}/${LEVELS.length} · ${state.level.name}`;
+      filmStrip.replaceChildren();
+      for (let i = 0; i < state.maxFilm; i++) {
+        const pip = document.createElement('span');
+        pip.className = 'sf-film-pip';
+        pip.dataset.used = i >= state.film ? 'yes' : 'no';
+        filmStrip.append(pip);
+      }
+    }
+
+    function updateBirds(dt, snapInit = false) {
+      const { level, time } = state;
+      const phase = (time / level.cycle) % 1;
+      const nextPhase = ((time + 0.05) / level.cycle) % 1;
+
+      for (let i = 0; i < birds.length; i++) {
+        const b = birds[i];
+        const active = i < level.count;
+        b.group.visible = active;
+        if (!active) continue;
+
+        const [x, y, z] = level.trajectory(i, phase);
+        const [nx, ny, nz] = level.trajectory(i, nextPhase);
+
+        b.prevPos.copy(b.pos);
+        b.pos.set(x, y, z);
+        b.group.position.copy(b.pos);
+
+        if (snapInit) {
+          b.vel.set(nx - x, ny - y, nz - z).normalize();
+        } else if (dt > 0) {
+          b.vel.set(nx - x, ny - y, nz - z).normalize();
+        }
+
+        lookTarget.copy(b.pos).add(b.vel);
+        b.group.lookAt(lookTarget);
+
+        // Bank into lateral turn
+        const turnRate = (nx - x) * -0.42;
+        b.bank = lerp(b.bank, clamp(turnRate, -0.55, 0.55), snapInit ? 1 : Math.min(1, dt * 8));
+        b.group.rotateZ(b.bank);
+
+        // Articulated two-stage wingbeat
+        const flap = Math.sin(time * 11.5 + i * 0.92);
+        const outerLag = Math.sin(time * 11.5 + i * 0.92 - 0.55);
+        b.wings[0].shoulder.rotation.z = flap * 0.62;
+        b.wings[1].shoulder.rotation.z = -flap * 0.62;
+        b.wings[0].outerPivot.rotation.z = outerLag * 0.34;
+        b.wings[1].outerPivot.rotation.z = -outerLag * 0.34;
+
+        // Air-wake motes
+        if (!snapInit && dt > 0) {
+          b.trailTimer += dt;
+          if (b.trailTimer >= 0.11) {
+            b.trailTimer = 0;
+            const pool = wingTrailPools[i];
+            const mote = pool[b.trailCursor];
+            b.trailCursor = (b.trailCursor + 1) % pool.length;
+            mote.life = mote.maxLife;
+            mote.mesh.position.set(x - b.vel.x * 0.35, y - b.vel.y * 0.35, z - b.vel.z * 0.35);
+          }
+        }
+      }
+    }
+
+    function updateEnvironment(dt) {
+      const t = state.ambientTime;
+      for (const s of shimmers) {
+        s.mesh.position.x = s.baseX + Math.sin(t * 1.4 + s.phase) * 0.16;
+        s.mesh.scale.x = s.baseScale * (0.85 + 0.25 * Math.sin(t * 2.3 + s.phase));
+      }
+      for (const r of rippleRings) {
+        const cyc = (t * 0.45 + Math.abs(r.phase)) % 1;
+        r.mesh.scale.setScalar(0.8 + cyc * 1.65);
+        r.mat.opacity = (1 - cyc) * 0.32;
+      }
+      if (!settings.reducedMotion) {
+        for (const rd of reeds) {
+          rd.group.rotation.z = rd.baseZ + Math.sin(t * 1.9 + rd.phase) * 0.055;
+        }
+      }
+      for (const m of motes) {
+        m.mesh.position.x = m.baseX + Math.sin(t * 0.5 + m.phase) * 0.22;
+        m.mesh.position.y = m.baseY + Math.cos(t * 0.42 + m.phase) * 0.16;
+      }
+      for (const pool of wingTrailPools) {
+        for (const m of pool) {
+          if (m.life > 0) {
+            m.life = Math.max(0, m.life - dt);
+            const alpha = (m.life / m.maxLife) * 0.48;
+            m.mat.opacity = alpha;
+            m.mesh.scale.setScalar(0.5 + 0.7 * (m.life / m.maxLife));
+          } else {
+            m.mat.opacity = 0;
+          }
+        }
+      }
+    }
+
+    function frameCenter() {
+      const halfW = FRAME_W * 0.5 + 8;
+      const halfH = FRAME_H * 0.5 + 8;
+      return {
+        x: clamp(input.pointer.x, halfW, WIDTH - halfW),
+        y: clamp(input.pointer.y, halfH, HEIGHT - halfH),
+      };
+    }
+
+    function evaluateFrame(center) {
+      const inside = [];
+      let nearMiss = 0;
+      for (let i = 0; i < birds.length; i++) {
+        const b = birds[i];
+        if (!b.group.visible) continue;
+        projected.copy(b.pos).project(camera);
+        const sx = (projected.x * 0.5 + 0.5) * WIDTH;
+        const sy = (0.5 - projected.y * 0.5) * HEIGHT;
+        const dx = Math.abs(sx - center.x);
+        const dy = Math.abs(sy - center.y);
+        if (dx <= INNER_HALF_W && dy <= INNER_HALF_H) {
+          inside.push({ index: i, sx, sy });
+        } else if (dx <= FRAME_W * 0.68 && dy <= FRAME_H * 0.68) {
+          nearMiss++;
+        }
+      }
+      return { inside, nearMiss };
+    }
+
+    function update(dt) {
+      state.ambientTime += dt;
+      updateEnvironment(dt);
+
+      if (state.flashTimer > 0) {
+        state.flashTimer = Math.max(0, state.flashTimer - dt);
+      }
+      if (state.shake > 0) {
+        state.shake = Math.max(0, state.shake - dt * 1.4);
+      }
+
+      if (state.freezeTimer > 0) {
+        state.freezeTimer = Math.max(0, state.freezeTimer - dt);
+        if (state.freezeTimer === 0 && state.outcome) {
+          if (state.outcome === 'win') win(state.outcomeMsg);
+          else lose(state.outcomeMsg);
+        }
+        return;
+      }
+
+      state.time += dt;
+      updateBirds(dt);
+
+      const center = frameCenter();
+      const { inside, nearMiss } = evaluateFrame(center);
+      const isReady = inside.length >= state.level.goal;
+      if (isReady && !state.wasReady) {
+        playLockSound();
+      }
+      state.wasReady = isReady;
+
+      if (input.pointer.pressed) {
+        state.film--;
+        state.shotsTaken++;
+        state.flashTimer = 0.28;
+        state.freezeTimer = isReady ? 0.72 : 0.44;
+        if (!settings.reducedMotion) state.shake = 0.08;
+
+        state.pendingCapture = {
+          center,
+          count: inside.length,
+          goal: state.level.goal,
+          shotNum: state.shotsTaken,
+          keeper: isReady,
+        };
+
+        updateFilmHud();
+        playShutterSound(isReady);
+
+        if (isReady) {
+          state.outcome = 'win';
+          state.outcomeMsg = `Framed ${inside.length} birds in one shot (${state.film} film left).`;
+          hint(`Keeper! Framed ${inside.length}/${state.level.goal} birds.`);
+        } else if (state.film === 0) {
+          state.outcome = 'lose';
+          state.outcomeMsg = nearMiss > 0
+            ? `Out of film — last shot caught ${inside.length}/${state.level.goal} (${nearMiss} clipped the edge).`
+            : `Out of film — last shot caught ${inside.length}/${state.level.goal}. Wait for the flock to bunch off-center.`;
+          hint(state.outcomeMsg);
+        } else if (nearMiss > 0) {
+          hint(`Shot ${state.shotsTaken}: caught ${inside.length}/${state.level.goal} — ${nearMiss} clipped the border. Lead the group!`);
+        } else {
+          hint(`Shot ${state.shotsTaken}: caught ${inside.length}/${state.level.goal} — wait for the ribbons to cross.`);
+        }
+      }
+    }
+
+    function captureSnapshot({ center, count, goal, shotNum, keeper }) {
+      const cw = canvas.width;
+      const ch = canvas.height;
+      if (!cw || !ch) return;
+      const sx = ((center.x - FRAME_W * 0.5) / WIDTH) * cw;
+      const sy = ((center.y - FRAME_H * 0.5) / HEIGHT) * ch;
+      const sw = (FRAME_W / WIDTH) * cw;
+      const sh = (FRAME_H / HEIGHT) * ch;
+      printCtx.clearRect(0, 0, printCanvas.width, printCanvas.height);
+      printCtx.drawImage(canvas, sx, sy, sw, sh, 0, 0, printCanvas.width, printCanvas.height);
+      printCard.hidden = false;
+      printCard.dataset.keeper = keeper ? 'yes' : 'no';
+      printMeta.textContent = keeper
+        ? `#${shotNum} · ${count}/${goal} ★ KEEPER`
+        : `#${shotNum} · ${count}/${goal} birds`;
+    }
+
+    function render() {
+      const s = state;
+      if (!s) return;
+
+      // Subtle camera shutter shake during click freeze
+      if (s.shake > 0 && !settings.reducedMotion) {
+        camera.position.set(
+          camBase.x + (Math.random() - 0.5) * s.shake,
+          camBase.y + (Math.random() - 0.5) * s.shake,
+          camBase.z
+        );
+      } else {
+        camera.position.copy(camBase);
+      }
+      camera.lookAt(camTarget);
+
+      renderer.render(scene, camera);
+
+      // Grab WebGL buffer immediately after render on click frame
+      if (s.pendingCapture) {
+        captureSnapshot(s.pendingCapture);
+        s.pendingCapture = null;
+      }
+
+      if (arcadeRoot && arcadeRoot.dataset.screen !== 'play') return;
+
+      const center = frameCenter();
+      const { inside } = evaluateFrame(center);
+      const isReady = inside.length >= s.level.goal;
+
+      finder.style.left = `${(center.x / WIDTH) * 100}%`;
+      finder.style.top = `${(center.y / HEIGHT) * 100}%`;
+      finder.dataset.ready = isReady ? 'yes' : 'no';
+      finder.dataset.snap = s.freezeTimer > 0.25 && !settings.reducedMotion ? 'yes' : 'no';
+
+      const badgeText = isReady
+        ? `${inside.length}/${s.level.goal} ★`
+        : `${inside.length}/${s.level.goal}`;
+      if (badge.textContent !== badgeText) badge.textContent = badgeText;
+
+      // Tutorial micro-prompt attached cleanly to the viewfinder on Level 1
+      if (s.index === 0 && s.shotsTaken === 0 && !s.outcome) {
+        promptChip.hidden = false;
+        promptChip.textContent = isReady ? 'Click now to shoot!' : 'Aim over 2+ birds';
+      } else {
+        promptChip.hidden = true;
+      }
+
+      // Highlight birds currently inside the viewfinder box
+      for (let i = 0; i < pipNodes.length; i++) {
+        const pip = pipNodes[i];
+        if (i < inside.length) {
+          pip.hidden = false;
+          pip.style.left = `${(inside[i].sx / WIDTH) * 100}%`;
+          pip.style.top = `${(inside[i].sy / HEIGHT) * 100}%`;
+          pip.dataset.ready = isReady ? 'yes' : 'no';
+        } else {
+          pip.hidden = true;
+        }
+      }
+
+      // Shutter curtain & flash
+      const flashRatio = s.flashTimer / 0.28;
+      flash.style.opacity = settings.reducedMotion
+        ? String(flashRatio * 0.14)
+        : String(flashRatio * 0.65);
+      curtain.style.opacity = !settings.reducedMotion && s.flashTimer > 0.22 ? '0.55' : '0';
+    }
+
+    function resize(width, height) {
+      if (!(width > 0 && height > 0)) return;
+      const aspect = width / height;
+      const baseFov = 34;
+      camera.aspect = aspect;
+      if (aspect < 16 / 9) {
+        const halfTan = Math.tan((baseFov * Math.PI) / 360) * ((16 / 9) / aspect);
+        camera.fov = Math.min(68, (2 * Math.atan(halfTan) * 180) / Math.PI);
+      } else {
+        camera.fov = baseFov;
+      }
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height, false);
+    }
+
+    return { start, update, render, resize };
+  },
+});
+</script>
+</body>
+</html>

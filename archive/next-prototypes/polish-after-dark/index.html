@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Polish After Dark</title>
+</head>
+<body>
+<script type="module">
+  import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+  import { mountGame } from '../../base/arcade-kit.js';
+
+  const shifts=[
+    {name:'Training Shift',hint:'Drive the buffer to the amber scuff. Follow it with a pass through the green exit.',start:[3,8],exit:[3,9],stains:[[6,8]],track:[[12,1,1,5],[10,4,5,1]],ghost:[12,3],walls:[[1,3,5,1],[8,2,1,4]],speed:3.4},
+    {name:'The Seam',hint:'The creature travels on shine. Approach the last scuff from below and leave through the dusty side.',start:[2,9],exit:[14,9],stains:[[4,7],[9,5]],track:[[11,1,1,5],[10,5,5,1]],ghost:[11,3],walls:[[1,3,5,1],[6,3,1,3],[12,7,1,2]],speed:4.4},
+    {name:'Main Lobby',hint:'Clean all three scuffs. A connected strip is a shortcut for the creature, too.',start:[2,9],exit:[13,9],stains:[[3,6],[8,4],[11,7]],track:[[9,2,1,5],[10,6,3,1]],ghost:[9,3],walls:[[1,2,5,1],[5,5,2,1],[12,3,2,1]],speed:4.6},
+    {name:'The Screening',hint:'Use the dusty aisles between the seats when the creature reaches your strip.',start:[3,9],exit:[14,9],stains:[[3,5],[7,7],[11,3]],track:[[12,2,1,6],[11,4,4,1]],ghost:[12,4],walls:[[1,3,4,1],[6,3,4,1],[1,6,4,1],[6,6,4,1],[2,8,2,1]],speed:4.8},
+    {name:'Two Doors',hint:'Pick your escape before crossing the bright corridor.',start:[2,9],exit:[13,8],stains:[[4,6],[8,5],[11,8],[13,4]],track:[[8,1,1,4],[10,4,1,5],[8,4,6,1]],ghost:[8,2],walls:[[2,3,4,1],[3,7,4,1],[12,5,1,2],[6,2,1,5]],speed:5.05},
+    {name:'Last Showing',hint:'Sweep in short passes. A clean lap connects every scuff to the same threat.',start:[2,9],exit:[14,9],stains:[[3,5],[6,8],[8,3],[11,6],[13,7]],track:[[9,1,1,8],[10,6,4,1]],ghost:[9,3],walls:[[2,3,4,1],[3,6,4,1],[11,3,3,1],[12,8,1,2]],speed:5.3},
+  ];
+  const COLS=16,ROWS=11,COUNT=COLS*ROWS;
+  const X0=(COLS-1)/2, Z0=(ROWS-1)/2;
+  const color=v=>new THREE.Color(v);
+  const seeded=i=>{const v=Math.sin(i*127.1+41.2)*43758.5453;return v-Math.floor(v);};
+
+  mountGame({
+    id:'polish-after-dark',
+    title:'Polish After Dark',
+    tagline:'Clock out before the thing on the shiny floor catches you.',
+    controls:'Arrow keys drive · clean the amber scuffs · reach the green exit',
+    accent:'#e6ae68',
+    levels:shifts.map(({name,hint})=>({name,hint})),
+    mode:'3d',
+    setup({canvas,stage,input,win,lose,hint,sfx,settings}) {
+      const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+      renderer.setClearColor(0x0d0c13);
+      renderer.toneMapping=THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure=1.12;
+      renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.6));
+      const scene=new THREE.Scene();
+      scene.fog=new THREE.Fog(0x140e17,19,40);
+      const camera=new THREE.OrthographicCamera(-11,11,8,-8,.1,80);
+      camera.position.set(0,20,13.3);
+      camera.lookAt(0,0,.25);
+      scene.add(new THREE.HemisphereLight(0xffddad,0x3a2847,2.15));
+      const direction=new THREE.DirectionalLight(0xffddaf,2.7);
+      direction.position.set(4,10,1);
+      scene.add(direction);
+      const accentLight=new THREE.DirectionalLight(0x8594e4,1.35);
+      accentLight.position.set(-5,7,-10);
+      scene.add(accentLight);
+
+      function mat(hex,roughness=.7,metalness=0,emissive=0) {
+        return new THREE.MeshStandardMaterial({color:hex,roughness,metalness,emissive,emissiveIntensity:1});
+      }
+      const mats={
+        trim:mat(0x311925),brass:mat(0xae6845,.32,.58),seat:mat(0x62273b),seatSide:mat(0x482232),
+        metal:mat(0x193441,.25,.65),turquoise:mat(0x4bd5c5,.4,.25),glass:mat(0xe4d6a0,.23,.25,0x4e3820),
+        creature:mat(0x0e0e16,.82),eye:mat(0xffd1a0,.4,0,0xff6f32),
+      };
+      const boxGeometry=new THREE.BoxGeometry(1,1,1);
+      const bodyGeometry=new THREE.SphereGeometry(1,16,12);
+      const cylinderGeometry=new THREE.CylinderGeometry(1,1,1,24);
+      const scratchGeometry=new THREE.CircleGeometry(1,18);
+      const scuffTexture=makeScuffTexture();
+      const floorMaterial=new THREE.MeshStandardMaterial({roughness:.79,metalness:.08});
+      const cleanMaterial=new THREE.MeshStandardMaterial({roughness:.22,metalness:.23});
+      const exitMaterial=new THREE.MeshStandardMaterial({color:0x814839,emissive:0x3e1810,roughness:.42});
+      const floor=new THREE.InstancedMesh(boxGeometry,floorMaterial,COUNT);
+      const gloss=new THREE.InstancedMesh(boxGeometry,cleanMaterial,COUNT);
+      floor.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      gloss.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      floor.frustumCulled=false;
+      gloss.frustumCulled=false;
+      scene.add(floor,gloss);
+      const furniture=new THREE.Group(),marks=new THREE.Group();
+      scene.add(furniture,marks);
+      const tmp=new THREE.Object3D();
+      const activeCameraSize=new THREE.Vector2();
+      const clean=new Uint8Array(COUNT),blocked=new Uint8Array(COUNT);
+      const distances=new Int16Array(COUNT);
+      const queue=new Int16Array(COUNT);
+      let shift,buffer,ghost,scuffs,remaining,clearCount,done,frameTime,pathClock,lastGoal;
+      let currentHint='';
+
+      function add(parent,geometry,material,x,y,z,sx,sy,sz) {
+        const mesh=new THREE.Mesh(geometry,material);
+        mesh.position.set(x,y,z);mesh.scale.set(sx,sy,sz);parent.add(mesh);return mesh;
+      }
+
+      function makeScuffTexture() {
+        const image=document.createElement('canvas');
+        image.width=image.height=96;
+        const context=image.getContext('2d');
+        context.translate(48,48);
+        for(let i=0;i<27;i++) {
+          const angle=i*2.397, radius=32*seeded(i+5);
+          context.beginPath();
+          context.fillStyle=i%3===0?'rgba(245,185,91,.62)':'rgba(123,75,43,.55)';
+          context.ellipse(Math.cos(angle)*radius,Math.sin(angle)*radius,5+seeded(i+8)*13,1+seeded(i+11)*3,
+            angle,0,2*Math.PI);
+          context.fill();
+        }
+        const texture=new THREE.CanvasTexture(image);
+        texture.colorSpace=THREE.SRGBColorSpace;
+        return texture;
+      }
+
+      const bufferMesh=new THREE.Group();
+      add(bufferMesh,cylinderGeometry,mats.metal,0,.16,.14,.43,.20,.43);
+      add(bufferMesh,cylinderGeometry,mats.brass,0,.27,.14,.36,.12,.36);
+      add(bufferMesh,boxGeometry,mats.turquoise,0,.40,-.07,.49,.28,.51);
+      add(bufferMesh,boxGeometry,mats.glass,0,.42,.19,.30,.14,.08);
+      const handle=add(bufferMesh,cylinderGeometry,mats.brass,0,.61,-.30,.045,.65,.045);
+      handle.rotation.x=-.67;
+      add(bufferMesh,boxGeometry,mats.turquoise,0,.84,-.49,.41,.055,.075);
+      scene.add(bufferMesh);
+
+      const monster=new THREE.Group();
+      const monsterChest=add(monster,bodyGeometry,mats.creature,0,.54,-.27,.35,.37,.67);
+      add(monster,bodyGeometry,mats.creature,0,.66,.15,.30,.31,.34);
+      add(monster,bodyGeometry,mats.creature,0,.55,.37,.23,.17,.28);
+      add(monster,bodyGeometry,mats.eye,-.123,.70,.395,.043,.036,.035);
+      add(monster,bodyGeometry,mats.eye,.123,.70,.395,.043,.036,.035);
+      const legs=[];
+      for(const [side,z] of [[-1,-.49],[1,-.49],[-1,.06],[1,.06]]) {
+        const joint=new THREE.Group();joint.position.set(side*.26,.52,z);monster.add(joint);
+        const leg=add(joint,cylinderGeometry,mats.creature,side*.11,-.20,0,.053,.51,.053);
+        leg.rotation.z=side*.44;
+        const lower=add(joint,cylinderGeometry,mats.creature,side*.23,-.38,.13,.036,.32,.036);
+        lower.rotation.x=-.87;legs.push(joint);
+      }
+      const monsterRing=new THREE.Mesh(new THREE.RingGeometry(.45,.57,24),new THREE.MeshBasicMaterial({
+        color:0xe46452,transparent:true,opacity:0,side:THREE.DoubleSide,depthWrite:false}));
+      monsterRing.rotation.x=-Math.PI/2;monsterRing.position.y=.05;monster.add(monsterRing);
+      scene.add(monster);
+
+      const exitMesh=new THREE.Group();
+      add(exitMesh,boxGeometry,exitMaterial,0,.043,0,.94,.07,.90);
+      add(exitMesh,boxGeometry,mats.brass,0,.38,-.41,.91,.66,.06);
+      const exitPanel=add(exitMesh,boxGeometry,exitMaterial,0,.66,-.37,.75,.29,.08);
+      const exitLabel=new THREE.Sprite(new THREE.SpriteMaterial({map:makeLabel('EXIT'),depthTest:false}));
+      exitLabel.position.set(0,.84,-.30);exitLabel.scale.set(1.08,.37,1);
+      exitMesh.add(exitLabel);scene.add(exitMesh);
+
+      const hud=document.createElement('div');
+      hud.style.cssText='position:absolute;left:18px;top:18px;padding:9px 13px;pointer-events:none;border:1px solid #f3bd7758;border-radius:8px;background:#150e17da;color:#ffdeaf;font:700 12px system-ui;letter-spacing:.14em;text-transform:uppercase';
+      stage.append(hud);
+
+      function makeLabel(text) {
+        const image=document.createElement('canvas');image.width=192;image.height=64;
+        const context=image.getContext('2d');
+        context.fillStyle='#171821';context.fillRect(7,9,178,46);
+        context.strokeStyle='#e5bf82';context.lineWidth=4;context.strokeRect(7,9,178,46);
+        context.fillStyle='#ffe8bd';context.font='bold 32px system-ui';
+        context.textAlign='center';context.textBaseline='middle';context.fillText(text,96,33);
+        const texture=new THREE.CanvasTexture(image);texture.colorSpace=THREE.SRGBColorSpace;return texture;
+      }
+
+      function tileIndex(x,z) {
+        return x>=0&&z>=0&&x<COLS&&z<ROWS ? z*COLS+x : -1;
+      }
+
+      function location(x,z) {return tileIndex(Math.round(x),Math.round(z));}
+
+      function setTile(mesh,i,y,scale) {
+        tmp.position.set(i%COLS-X0,y,Math.floor(i/COLS)-Z0);
+        tmp.scale.set(scale,.10,scale);
+        tmp.updateMatrix();
+        mesh.setMatrixAt(i,tmp.matrix);
+        mesh.instanceMatrix.needsUpdate=true;
+      }
+
+      function polish(i) {
+        if(i<0||blocked[i]||clean[i])return;
+        clean[i]=1;setTile(gloss,i,-.029,.965);
+      }
+
+      function setHint(text) {
+        if(text===currentHint)return;
+        currentHint=text;hint(text);
+      }
+
+      function addWalls() {
+        for(const [x,z,w,d] of shift.walls) {
+          const wx=x+(w-1)*.5-X0,wz=z+(d-1)*.5-Z0;
+          add(furniture,boxGeometry,mats.seatSide,wx,.21,wz,w-.13,.40,d-.15);
+          add(furniture,boxGeometry,mats.seat,wx,.55,wz-.27,w-.14,.58,d<2?.20:d-.65);
+          add(furniture,boxGeometry,mats.brass,wx,.86,wz-.27,w-.12,.044,d<2?.24:d-.61);
+          for(let a=x;a<x+w;a++)for(let b=z;b<z+d;b++)blocked[tileIndex(a,b)]=1;
+        }
+        for(const side of [-1,1]) {
+          add(furniture,boxGeometry,mats.trim,side*(X0+.88),.17,0,.65,.34,ROWS+.85);
+          add(furniture,boxGeometry,mats.brass,side*(X0+.63),.36,0,.055,.045,ROWS+.82);
+          for(let z=-4;z<=4;z+=2) add(furniture,boxGeometry,mats.glass,side*(X0+.72),.38,z,.24,.072,.18);
+        }
+        add(furniture,boxGeometry,mats.trim,0,.19,-Z0-.81,COLS+1,.38,.60);
+        add(furniture,boxGeometry,mats.brass,0,.40,-Z0-.78,COLS+1,.05,.10);
+      }
+
+      function start(index) {
+        shift=shifts[index];
+        clean.fill(0);blocked.fill(0);
+        for(const child of [...marks.children]) {
+          marks.remove(child);
+          child.material.dispose();
+        }
+        furniture.clear();
+        addWalls();
+        for(let i=0;i<COUNT;i++) {
+          setTile(floor,i,-.098,.98);
+          setTile(gloss,i,-10,.965);
+          floor.setColorAt(i,color(0x4e353d).multiplyScalar(.81+seeded(i)*.37));
+          gloss.setColorAt(i,color(0xdcb697).multiplyScalar(.88+seeded(i+19)*.24));
+        }
+        floor.instanceColor.needsUpdate=true;
+        gloss.instanceColor.needsUpdate=true;
+        for(const [x,z,w,d] of shift.track)
+          for(let a=x;a<x+w;a++)for(let b=z;b<z+d;b++)polish(tileIndex(a,b));
+        scuffs=shift.stains.map(([x,z])=>{
+          const material=new THREE.MeshBasicMaterial({map:scuffTexture,color:0xffce80,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1});
+          const visual=add(marks,scratchGeometry,material,x-X0,.031,z-Z0,.48,.48,.48);
+          visual.rotation.x=-Math.PI/2;
+          const ring=new THREE.Mesh(new THREE.RingGeometry(.35,.41,22),new THREE.MeshBasicMaterial({
+            color:0xffb44e,transparent:true,opacity:.72,side:THREE.DoubleSide,depthWrite:false}));
+          ring.rotation.x=-Math.PI/2;ring.position.set(x-X0,.044,z-Z0);marks.add(ring);
+          return {x,z,visual,ring,removed:false};
+        });
+        remaining=scuffs.length;
+        clearCount=remaining;
+        buffer={x:shift.start[0],z:shift.start[1],vx:0,vz:0,angle:Math.PI/2};
+        ghost={x:shift.ghost[0],z:shift.ghost[1],angle:0,target:null,current:null,active:false,wind:0,moved:0};
+        polish(location(ghost.x,ghost.z));
+        polish(location(buffer.x,buffer.z));
+        pathClock=0;lastGoal=-1;frameTime=0;done=false;currentHint='';
+        exitMesh.position.set(shift.exit[0]-X0,0,shift.exit[1]-Z0);
+        exitMaterial.color.setHex(0x814839);exitMaterial.emissive.setHex(0x3e1810);
+        hud.textContent='Scuffs left · '+remaining;
+        setHint(shift.hint);
+      }
+
+      function passable(x,z) {const index=location(x,z);return index>=0 && !blocked[index];}
+
+      function calculatePath(goal) {
+        distances.fill(-1);
+        if(goal<0||!clean[goal])return;
+        queue[0]=goal;distances[goal]=0;
+        let read=0,write=1;
+        while(read<write) {
+          const cell=queue[read++],x=cell%COLS,z=Math.floor(cell/COLS);
+          for(const next of [tileIndex(x-1,z),tileIndex(x+1,z),tileIndex(x,z-1),tileIndex(x,z+1)]) {
+            if(next<0||!clean[next]||distances[next]>=0)continue;
+            distances[next]=distances[cell]+1;queue[write++]=next;
+          }
+        }
+      }
+
+      function selectTarget(cell) {
+        const x=cell%COLS,z=Math.floor(cell/COLS);
+        return [tileIndex(x-1,z),tileIndex(x+1,z),tileIndex(x,z-1),tileIndex(x,z+1)]
+          .find(next=>next>=0 && distances[next]>=0 && distances[next]<distances[cell]);
+      }
+
+      function moveMonster(dt,goal) {
+        pathClock-=dt;
+        if(pathClock<=0||goal!==lastGoal) {
+          calculatePath(goal);
+          lastGoal=goal;pathClock=.14;
+        }
+        const current=ghost.current??location(ghost.x,ghost.z);
+        const reachable=current>=0&&distances[current]>=0;
+        if(reachable&&!ghost.active){
+          ghost.wind=.47;ghost.active=true;
+          setHint('It found your clean strip. Turn into the dust!');
+          sfx('hit');
+        } else if(!reachable) {
+          ghost.active=false;ghost.target=null;ghost.current=null;
+        }
+        if(ghost.wind>0) {ghost.wind=Math.max(0,ghost.wind-dt);return;}
+        if(!reachable)return;
+        if(ghost.target==null) {
+          ghost.current=current;
+          ghost.target=current===goal?goal:selectTarget(current);
+        }
+        if(ghost.target==null)return;
+        const tx=ghost.target%COLS,tz=Math.floor(ghost.target/COLS);
+        const dx=tx-ghost.x,dz=tz-ghost.z,distance=Math.hypot(dx,dz);
+        if(distance>.012) {
+          const stride=Math.min(distance,shift.speed*dt);
+          ghost.x+=dx/distance*stride;ghost.z+=dz/distance*stride;
+          ghost.angle=Math.atan2(dx,dz);ghost.moved+=stride;
+        } else {
+          ghost.x=tx;ghost.z=tz;ghost.current=ghost.target;ghost.target=null;
+        }
+      }
+
+      function update(dt) {
+        if(done)return;
+        frameTime+=dt;
+        let dx=Number(input.down('ArrowRight'))-Number(input.down('ArrowLeft'));
+        let dz=Number(input.down('ArrowDown'))-Number(input.down('ArrowUp'));
+        const length=Math.hypot(dx,dz);
+        if(length>1){dx/=length;dz/=length;}
+        buffer.vx+=(dx*4-buffer.vx)*Math.min(1,dt*10);
+        buffer.vz+=(dz*4-buffer.vz)*Math.min(1,dt*10);
+        const tx=buffer.x+buffer.vx*dt,tz=buffer.z+buffer.vz*dt;
+        const margin=.16;
+        if(passable(tx+Math.sign(buffer.vx)*margin,buffer.z))buffer.x=tx;
+        else buffer.vx=0;
+        if(passable(buffer.x,tz+Math.sign(buffer.vz)*margin))buffer.z=tz;
+        else buffer.vz=0;
+        if(length>0) {
+          const targetAngle=Math.atan2(dx,dz);
+          const turn=Math.atan2(Math.sin(targetAngle-buffer.angle),Math.cos(targetAngle-buffer.angle));
+          buffer.angle+=turn*Math.min(1,dt*15);
+        }
+        const cell=location(buffer.x,buffer.z);
+        polish(cell);
+        for(const s of scuffs) {
+          if(s.removed||Math.hypot(s.x-buffer.x,s.z-buffer.z)>.61)continue;
+          polish(location(s.x,s.z));
+          s.removed=true;s.visual.visible=false;s.ring.visible=false;
+          remaining--;
+          sfx('score');
+          hud.textContent=remaining ? 'Scuffs left · '+remaining : 'Shift clean · head to the exit';
+          if(!remaining) {
+            exitMaterial.color.setHex(0x65a884);exitMaterial.emissive.setHex(0x25755b);
+            setHint('All clean. Reach the green exit.');
+          }
+        }
+        moveMonster(dt,cell);
+        if(ghost.active && ghost.wind<=0 && Math.hypot(ghost.x-buffer.x,ghost.z-buffer.z)<.64) {
+          done=true;sfx('fail');
+          lose('It followed your polished floor. Break away from the stripe sooner.');
+          return;
+        }
+        if(remaining===0 && Math.hypot(shift.exit[0]-buffer.x,shift.exit[1]-buffer.z)<.59) {
+          done=true;sfx('score');win(clearCount+' scuffs cleaned. You made it out.');
+        }
+      }
+
+      function render() {
+        bufferMesh.position.set(buffer.x-X0,0,buffer.z-Z0);
+        bufferMesh.rotation.y=buffer.angle;
+        monster.position.set(ghost.x-X0,0,ghost.z-Z0);monster.rotation.y=ghost.angle;
+        monsterChest.position.y=.54+(settings.reducedMotion?0:Math.sin(ghost.moved*9)*.038);
+        legs.forEach((leg,i)=>{leg.rotation.x=settings.reducedMotion?0:Math.sin(ghost.moved*8+(i%2)*Math.PI)*.32;});
+        monsterRing.material.opacity=ghost.wind>0 ? .8 : 0;
+        for(const scuff of scuffs) if(!scuff.removed)scuff.ring.material.opacity=settings.reducedMotion?.78:.67+.24*Math.sin(frameTime*4+scuff.x);
+        exitPanel.visible=true;
+        renderer.render(scene,camera);
+      }
+
+      function resize(width,height) {
+        if(width<=0||height<=0)return;
+        if(activeCameraSize.x===width&&activeCameraSize.y===height)return;
+        activeCameraSize.set(width,height);
+        const aspect=width/height, halfHeight=Math.max(6.85,9.25/aspect);
+        camera.left=-halfHeight*aspect;camera.right=halfHeight*aspect;
+        camera.top=halfHeight;camera.bottom=-halfHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(width,height,false);
+      }
+
+      start(0);
+      return {start,update,render,resize};
+    },
+  });
+</script>
+</body>
+</html>

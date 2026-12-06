@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scrap Spit</title>
+</head>
+<body>
+<script type="module">
+import { mountGame } from '../../base/arcade-kit.js';
+
+const W = 960;
+const H = 540;
+const bounds = { x: 49, y: 111, right: 911, bottom: 479 };
+const capacity = 8;
+const scrapColors = ['#e8ae5a', '#7ed4bb', '#c8d5d1', '#d9794c'];
+const levels = [
+  {
+    name: 'The straight shot', hint: 'Hold ↑ to scoop the scrap in front of you.',
+    spawn: [126, 295, 0], seconds: 0, feed: [[158, 295], [195, 295], [232, 295], [269, 295], [306, 295], [343, 295]],
+    drums: [[596, 295], [725, 295]],
+  },
+  {
+    name: 'Heavy bend', hint: 'Start your turn before the hopper is full.',
+    spawn: [142, 417, -Math.PI / 2], seconds: 36,
+    feed: [[142, 377], [142, 339], [153, 299], [180, 267], [221, 248], [265, 238], [308, 233], [351, 230]],
+    drums: [[631, 232, 3.5], [760, 232]],
+    walls: [[343, 341, 324, 52]],
+  },
+  {
+    name: 'Split delivery', hint: 'Clear both rows. A fast, light shot can break a plain drum.',
+    spawn: [125, 296, 0], seconds: 42,
+    feed: [[167, 280], [208, 257], [251, 230], [298, 211], [171, 312], [215, 337], [258, 362], [300, 380]],
+    drums: [[656, 211], [781, 211], [726, 377, 2.5]],
+    walls: [[496, 270, 215, 39]],
+  },
+  {
+    name: 'Cross traffic', hint: 'Fire into the drums’ path while they’re still coming toward it.',
+    spawn: [126, 287, 0], seconds: 41,
+    feed: [[168, 285], [210, 287], [252, 286], [294, 288], [337, 290], [380, 289]],
+    drums: [[610, 291, 2.1, 76, 1.8, 0], [751, 291, 2.1, 98, 1.45, 1.5], [841, 295, 1.45, 56, 2.1, 0.5]],
+  },
+  {
+    name: 'The slot', hint: 'Square up with the gap. The concrete stops your shot.',
+    spawn: [121, 322, 0], seconds: 39,
+    feed: [[162, 317], [202, 313], [240, 306], [280, 296], [320, 285], [359, 279], [400, 277]],
+    drums: [[688, 279, 3.5], [807, 279]],
+    walls: [[475, 111, 40, 121], [475, 326, 40, 153]],
+  },
+  {
+    name: 'Last load', hint: 'Clear both lanes. The striped drums need a moving shot.',
+    spawn: [128, 409, -0.15], seconds: 53,
+    feed: [[167, 401], [209, 387], [252, 369], [289, 346], [206, 210], [250, 202], [295, 194], [339, 190]],
+    drums: [[649, 190, 3.25], [787, 194], [695, 365, 3.1, 27, 1.65, 0.25], [835, 385]],
+    walls: [[390, 258, 233, 49], [730, 275, 102, 33]],
+  },
+];
+
+mountGame({
+  id: 'scrap-spit',
+  title: 'Scrap Spit',
+  tagline: 'Scoop the yard. Empty the hopper. Leave the drums flat.',
+  controls: '↑ accelerate · ↓ brake / reverse · ← → steer · Space spit',
+  accent: '#f5ac51',
+  levels,
+  mode: '2d',
+  setup({ ctx, input, win, lose, hint, sfx, settings }) {
+    const backdrop = document.createElement('canvas');
+    backdrop.width = W;
+    backdrop.height = H;
+    const floor = backdrop.getContext('2d');
+    let state;
+
+    function rectangle(x, y, width, height, radius, fill) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, width, height, radius);
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+
+    function line(x1, y1, x2, y2, color, width = 1) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+
+    function ellipse(x, y, rx, ry, color) {
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+
+    function drawBackdrop() {
+      const sky = floor.createLinearGradient(0, 0, 0, H);
+      sky.addColorStop(0, '#272628');
+      sky.addColorStop(1, '#17171b');
+      floor.fillStyle = sky;
+      floor.fillRect(0, 0, W, H);
+      floor.fillStyle = '#0e0f13';
+      floor.fillRect(39, 103, 882, 385);
+      floor.fillStyle = '#363336';
+      floor.fillRect(bounds.x, bounds.y, bounds.right - bounds.x, bounds.bottom - bounds.y);
+      floor.save();
+      floor.beginPath();
+      floor.rect(bounds.x, bounds.y, bounds.right - bounds.x, bounds.bottom - bounds.y);
+      floor.clip();
+      for (let y = 131; y < bounds.bottom; y += 35) {
+        for (let x = 66; x < bounds.right; x += 35) {
+          floor.fillStyle = ((x + y) % 3 === 0) ? '#4f4747' : '#423e40';
+          floor.fillRect(x, y, 1.5, 1.5);
+        }
+      }
+      for (const [x, y] of [[96, 130], [873, 118], [462, 470]]) {
+        const glow = floor.createRadialGradient(x, y, 6, x, y, 150);
+        glow.addColorStop(0, '#ff9b493f');
+        glow.addColorStop(1, '#ff9b4900');
+        floor.fillStyle = glow;
+        floor.fillRect(x - 150, y - 150, 300, 300);
+      }
+      floor.restore();
+      floor.fillStyle = '#786048';
+      floor.fillRect(49, 108, 862, 3);
+      floor.fillRect(49, 479, 862, 3);
+      for (let x = 62; x < 905; x += 72) {
+        floor.fillStyle = '#68523e';
+        floor.fillRect(x, 100, 12, 3);
+        floor.fillRect(x, 485, 12, 3);
+      }
+      floor.fillStyle = '#d19052';
+      floor.fillRect(49, 101, 113, 3);
+      floor.fillRect(798, 485, 113, 3);
+    }
+
+    drawBackdrop();
+
+    function start(index) {
+      const level = levels[index];
+      const [x, y, angle] = level.spawn;
+      state = {
+        index, level, age: 0, timer: level.seconds, car: { x, y, angle, speed: 0, load: 0, kick: 0 },
+        scrap: [], drums: level.drums.map(([dx, dy, hardness = 1.45, travel = 0, rate = 0, phase = 0]) =>
+          ({ x: dx, y: dy, home: dy, hardness, travel, rate, phase, flash: 0, broken: false })),
+        shots: [], particles: [], tracks: [], trackTime: 0, reload: 0, shake: 0,
+        tutorialStep: 0, clearTime: null, result: false, fired: 0, chain: 0,
+      };
+      refill();
+      hint(level.hint);
+    }
+
+    function refill() {
+      state.scrap = state.level.feed.map(([x, y], index) => ({
+        x, y: y + ((index % 3) - 1) * 5, color: scrapColors[index % scrapColors.length], angle: index * 2.42,
+      }));
+      state.reload = 2.5;
+    }
+
+    function emit(x, y, color, count, spread, heading = 0, arc = Math.PI * 2) {
+      for (let i = 0; i < count; i++) {
+        const angle = heading + (Math.random() - 0.5) * arc;
+        const speed = spread * (0.32 + Math.random() * 0.68);
+        const life = 0.23 + Math.random() * 0.42;
+        state.particles.push({
+          x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, color,
+          life, max: life, angle, size: 1.3 + Math.random() * 3.5,
+        });
+      }
+    }
+
+    function blocked(x, y, radius) {
+      if (x < bounds.x + radius || x > bounds.right - radius ||
+          y < bounds.y + radius || y > bounds.bottom - radius) return true;
+      return (state.level.walls || []).some(([wx, wy, width, height]) => {
+        const cx = Math.max(wx, Math.min(x, wx + width));
+        const cy = Math.max(wy, Math.min(y, wy + height));
+        return (x - cx) ** 2 + (y - cy) ** 2 < radius ** 2;
+      });
+    }
+
+    function drive(dt) {
+      const { car } = state;
+      const throttle = Number(input.down('ArrowUp')) - Number(input.down('ArrowDown'));
+      const turn = Number(input.down('ArrowRight')) - Number(input.down('ArrowLeft'));
+      const max = 258 - car.load * 6;
+      const goal = throttle > 0 ? max : throttle < 0 ? -90 : 0;
+      const acceleration = throttle === 0 ? 195 : throttle < 0 ? 675 : 455;
+      const travel = (car.speed < -10 ? -1 : 1) * (0.58 + Math.min(1, Math.abs(car.speed) / 128) * 0.42);
+      car.angle += turn * travel * (3.2 / (1 + car.load * 0.12)) * dt;
+      car.speed += Math.sign(goal - car.speed) * Math.min(Math.abs(goal - car.speed), acceleration * dt);
+      const dx = Math.cos(car.angle) * car.speed * dt;
+      const dy = Math.sin(car.angle) * car.speed * dt;
+      let impact = false;
+      if (dx && !blocked(car.x + dx, car.y, 22)) car.x += dx;
+      else if (Math.abs(dx) > 0.5) impact = true;
+      if (dy && !blocked(car.x, car.y + dy, 22)) car.y += dy;
+      else if (Math.abs(dy) > 0.5) impact = true;
+      if (impact && Math.abs(car.speed) > 50) {
+        emit(car.x, car.y, '#e3a15e', 6, 98, car.angle + Math.PI, 1.8);
+        car.speed *= 0.37;
+        sfx('hit');
+      }
+      car.kick = Math.max(0, car.kick - dt * 45);
+      state.trackTime -= dt;
+      if (state.trackTime <= 0 && Math.abs(car.speed) > 75) {
+        state.trackTime = 0.035;
+        for (const side of [-11, 11]) {
+          state.tracks.push({
+            x: car.x - Math.cos(car.angle) * 13 - Math.sin(car.angle) * side,
+            y: car.y - Math.sin(car.angle) * 13 + Math.cos(car.angle) * side, age: 0,
+          });
+        }
+      }
+    }
+
+    function collect() {
+      const { car } = state;
+      const cos = Math.cos(car.angle);
+      const sin = Math.sin(car.angle);
+      let count = 0;
+      state.scrap = state.scrap.filter(piece => {
+        if (car.load >= capacity) return true;
+        const dx = piece.x - car.x;
+        const dy = piece.y - car.y;
+        const forward = dx * cos + dy * sin;
+        const side = dy * cos - dx * sin;
+        if (forward < 8 || forward > 41 || Math.abs(side) > 23) return true;
+        car.load++;
+        count++;
+        emit(piece.x, piece.y, piece.color, 5, 94, car.angle + Math.PI, 1.6);
+        return false;
+      });
+      if (count) sfx('click');
+      if (state.index === 0 && state.tutorialStep === 0 && car.load >= 3) {
+        state.tutorialStep = 1;
+        hint('Press Space while rolling to fire the whole load.');
+      }
+    }
+
+    function fire() {
+      const { car } = state;
+      if (!input.pressed('Space')) return;
+      if (!car.load) {
+        hint('Scoop spare metal with the front blade first.');
+        return;
+      }
+      const speed = Math.max(0, car.speed);
+      const power = car.load * (0.43 + speed * 0.004);
+      const size = 5 + Math.sqrt(car.load) * 4;
+      const noseX = car.x + Math.cos(car.angle) * 30;
+      const noseY = car.y + Math.sin(car.angle) * 30;
+      state.shots.push({ x: noseX, y: noseY, angle: car.angle, size, power, speed: 481 + speed * 0.85, hits: 0, t: 0 });
+      state.fired++;
+      state.tutorialStep = 2;
+      car.load = 0;
+      car.kick = 8;
+      car.speed *= 0.82;
+      state.shake = 4;
+      emit(noseX, noseY, '#e9c277', 14, 245, car.angle, 0.65);
+      sfx('hit');
+    }
+
+    function advanceShots(dt) {
+      state.shots = state.shots.filter(shot => {
+        const steps = Math.max(1, Math.ceil(shot.speed * dt / 8));
+        const dx = Math.cos(shot.angle) * shot.speed * dt / steps;
+        const dy = Math.sin(shot.angle) * shot.speed * dt / steps;
+        for (let i = 0; i < steps; i++) {
+          shot.x += dx;
+          shot.y += dy;
+          if (blocked(shot.x, shot.y, shot.size * 0.47)) {
+            emit(shot.x, shot.y, '#a4a69e', 13, 160);
+            return false;
+          }
+          for (const drum of state.drums) {
+            if (drum.broken || Math.hypot(drum.x - shot.x, drum.y - shot.y) > 20 + shot.size * 0.6) continue;
+            if (shot.power < drum.hardness) {
+              drum.flash = 0.22;
+              emit(shot.x, shot.y, '#ffac7c', 12, 180, shot.angle + Math.PI, 1.8);
+              hint('That shot was light. Scoop more and fire while moving forward.');
+              sfx('hit');
+              return false;
+            }
+            drum.broken = true;
+            shot.hits++;
+            state.chain = Math.max(state.chain, shot.hits);
+            shot.power -= drum.hardness * 0.93;
+            state.shake = 7;
+            emit(drum.x, drum.y, drum.hardness >= 3 ? '#ffc27a' : '#ec8555', 27, 282, shot.angle, 3.9);
+            emit(drum.x, drum.y, '#fff0c1', 12, 215);
+            sfx('score');
+            if (shot.power < 0.45) return false;
+          }
+        }
+        shot.t += dt;
+        return shot.t < 2.5;
+      });
+    }
+
+    function update(dt) {
+      dt = Math.min(dt, 0.04);
+      if (!state || state.result) return;
+      state.age += dt;
+      for (const p of state.particles) {
+        p.life -= dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vx *= Math.pow(0.12, dt);
+        p.vy *= Math.pow(0.18, dt);
+        p.angle += dt * 5;
+      }
+      state.particles = state.particles.filter(p => p.life > 0);
+      for (const track of state.tracks) track.age += dt;
+      state.tracks = state.tracks.filter(track => track.age < 0.92);
+      state.shake = Math.max(0, state.shake - dt * 29);
+      if (state.clearTime !== null) {
+        state.clearTime -= dt;
+        if (state.clearTime <= 0) {
+          state.result = true;
+          win(state.chain >= 2 ? state.chain + ' drums in one shot. Yard clear.' : 'Yard clear. Metal recovered.');
+        }
+        return;
+      }
+      drive(dt);
+      collect();
+      fire();
+      for (const drum of state.drums) {
+        drum.y = drum.home + Math.sin(state.age * drum.rate + drum.phase) * drum.travel;
+        drum.flash = Math.max(0, drum.flash - dt);
+      }
+      advanceShots(dt);
+      if (state.drums.every(drum => drum.broken)) {
+        state.clearTime = 0.57;
+        hint('Yard clear');
+        return;
+      }
+      if (state.car.load === 0 && state.shots.length === 0 && state.reload <= 0) {
+        const message = state.fired > 0 ? 'Fresh scrap along the start lane.' : state.level.hint;
+        refill();
+        hint(message);
+      } else {
+        state.reload -= dt;
+      }
+      if (state.level.seconds) {
+        state.timer = Math.max(0, state.timer - dt);
+        if (state.timer === 0) {
+          state.result = true;
+          sfx('fail');
+          lose('Shift over. Try a faster line through the yard.');
+        }
+      }
+    }
+
+    function drawWall([x, y, width, height]) {
+      rectangle(x + 5, y + 8, width, height, 5, '#141316');
+      rectangle(x, y, width, height, 5, '#685b55');
+      rectangle(x + 3, y + 3, width - 6, height - 6, 2, '#484146');
+      line(x + 3, y + 3, x + width - 4, y + 3, '#b47753', 2);
+      for (let next = x + 9; next < x + width - 4; next += 16) {
+        line(next - 3, y + 12, next + 3, y + 6, '#d0945c', 2);
+      }
+    }
+
+    function drawDrum(drum) {
+      const { x, y } = drum;
+      if (drum.broken) {
+        ellipse(x + 2, y + 4, 21, 8, '#202024');
+        line(x - 11, y + 4, x - 2, y - 1, '#875444', 4);
+        line(x + 4, y - 2, x + 14, y + 5, '#79564c', 5);
+        return;
+      }
+      if (drum.travel) {
+        line(x, drum.home - drum.travel - 10, x, drum.home + drum.travel + 10, '#776257', 2);
+        ellipse(x, drum.home - drum.travel - 11, 3, 3, '#99714e');
+        ellipse(x, drum.home + drum.travel + 11, 3, 3, '#99714e');
+      }
+      const heavy = drum.hardness >= 3;
+      ellipse(x + 4, y + 13, 23, 16, '#17171b');
+      rectangle(x - 19, y - 6, 38, 19, 7, heavy ? '#704934' : '#8a4736');
+      ellipse(x, y - 6, 20, 13, drum.flash ? '#fce7a9' : heavy ? '#d18b45' : '#e77955');
+      ellipse(x, y - 6, 13, 8, '#352b2c');
+      ellipse(x - 4, y - 8, 6, 2, '#54413c');
+      if (heavy) {
+        for (let i = -11; i < 15; i += 8) line(x + i, y + 13, x + i + 5, y + 6, '#edbc65', 2);
+      } else {
+        line(x - 15, y + 9, x + 15, y + 9, '#b96d50', 2);
+      }
+    }
+
+    function chip(x, y, angle, size, color) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(-size, -size * 0.55);
+      ctx.lineTo(size * 0.62, -size * 0.72);
+      ctx.lineTo(size, size * 0.22);
+      ctx.lineTo(size * 0.04, size * 0.68);
+      ctx.lineTo(-size * 0.81, size * 0.57);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawCar(car) {
+      ctx.save();
+      ctx.translate(car.x, car.y);
+      ctx.rotate(car.angle);
+      ctx.translate(-car.kick, 0);
+      ellipse(1, 4, 28, 20, '#141316b0');
+      for (const side of [-1, 1]) {
+        rectangle(-17, side * 13 - 4, 28, 9, 4, '#1b1b21');
+        for (let i = -14; i <= 8; i += 5) line(i, side * 13 - 3, i, side * 13 + 4, '#514547', 1.5);
+      }
+      rectangle(-18, -11, 34, 22, 5, '#ad643c');
+      rectangle(-14, -10, 29, 18, 4, '#d38f54');
+      rectangle(-15, -8, 12, 15, 3, '#2a2c32');
+      rectangle(-13, -7, 7, 13, 2, '#83b5b1');
+      line(-11, -5, -9, 3, '#bfe5d0', 1.5);
+      rectangle(1, -8, 17, 17, 3, '#58413a');
+      for (let i = 0; i < car.load; i++) {
+        chip(3 + ((i * 5) % 13), -6 + ((i * 7) % 13), i * 1.9, 4.7, scrapColors[i % scrapColors.length]);
+      }
+      line(16, -16, 23, -20, '#845644', 4);
+      line(16, 16, 23, 20, '#845644', 4);
+      line(22, -19, 22, 19, '#ece0c1', 4);
+      line(25, -16, 25, 16, '#fdaf62', 2);
+      ellipse(12, -11, 3, 2.4, '#fff0ba');
+      ellipse(12, 11, 3, 2.4, '#fff0ba');
+      ctx.restore();
+    }
+
+    function drawHud() {
+      const alive = state.drums.filter(drum => !drum.broken).length;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      ctx.font = '700 11px system-ui';
+      ctx.fillStyle = '#dca775';
+      ctx.fillText('YARD 0' + (state.index + 1), 51, 28);
+      ctx.font = '800 24px system-ui';
+      ctx.fillStyle = '#fff2e0';
+      ctx.fillText(state.level.name.toUpperCase(), 49, 57);
+      ctx.font = '700 11px system-ui';
+      ctx.fillStyle = '#c1ad93';
+      ctx.fillText('HOPPER', 429, 31);
+      for (let i = 0; i < capacity; i++) {
+        rectangle(429 + i * 17, 47, 12, 12, 2, i < state.car.load ? '#f0aa5f' : '#4d474c');
+      }
+      ctx.fillStyle = '#c1ad93';
+      ctx.fillText('DRUMS LEFT', 665, 31);
+      ctx.fillText(state.level.seconds ? 'SHIFT' : 'PRACTICE', 836, 31);
+      ctx.fillStyle = '#fff2e0';
+      ctx.font = '800 24px system-ui';
+      ctx.fillText(String(alive).padStart(2, '0'), 664, 56);
+      const seconds = Math.ceil(state.timer);
+      const clock = state.level.seconds ? '0:' + String(seconds).padStart(2, '0') : '—';
+      ctx.fillStyle = state.level.seconds && seconds < 7 ? '#fd825c' : '#fff2e0';
+      ctx.fillText(clock, 835, 56);
+      if (state.chain >= 2) {
+        ctx.font = '800 13px system-ui';
+        ctx.fillStyle = '#ffd291';
+        ctx.fillText('BEST SHOT  ×' + state.chain, 51, 506);
+      }
+    }
+
+    function render() {
+      if (!state) return;
+      ctx.drawImage(backdrop, 0, 0);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(bounds.x, bounds.y, bounds.right - bounds.x, bounds.bottom - bounds.y);
+      ctx.clip();
+      if (!settings.reducedMotion && state.shake > 0) {
+        ctx.translate(Math.sin(state.age * 104) * state.shake, Math.cos(state.age * 135) * state.shake * 0.55);
+      }
+      if (state.index === 0 && state.tutorialStep < 2) {
+        ctx.setLineDash([6, 9]);
+        line(128, 295, 766, 295, '#b88d5d63', 1.5);
+        ctx.setLineDash([]);
+      }
+      for (const track of state.tracks) ellipse(track.x, track.y, 2.4, 2.4, '#1c181c' + Math.round(65 * (1 - track.age / 0.92)).toString(16).padStart(2, '0'));
+      for (const wall of state.level.walls || []) drawWall(wall);
+      for (const scrap of state.scrap) {
+        ellipse(scrap.x + 1, scrap.y + 3, 9, 4, '#17171bb0');
+        chip(scrap.x, scrap.y, scrap.angle, 8, scrap.color);
+      }
+      for (const drum of state.drums) drawDrum(drum);
+      for (const shot of state.shots) {
+        const trail = 28 + shot.size;
+        line(shot.x, shot.y, shot.x - Math.cos(shot.angle) * trail, shot.y - Math.sin(shot.angle) * trail, '#ffc57f75', shot.size * 0.54);
+        ellipse(shot.x, shot.y, shot.size, shot.size * 0.72, '#f5b96f');
+        for (let i = 0; i < 4; i++) chip(shot.x + (i - 1.5) * 4, shot.y + ((i % 2) * 2 - 1) * 4, i + shot.t * 12, shot.size * 0.4, scrapColors[i]);
+      }
+      drawCar(state.car);
+      if (state.clearTime !== null) {
+        const glow = ctx.createRadialGradient(843, 141, 6, 843, 141, 110);
+        glow.addColorStop(0, '#ffd5866b');
+        glow.addColorStop(1, '#ffd58600');
+        ctx.fillStyle = glow;
+        ctx.fillRect(723, 111, 188, 140);
+        line(821, 154, 837, 120, '#ffc879', 5);
+        line(837, 120, 859, 145, '#ffc879', 5);
+        line(859, 145, 879, 119, '#ffc879', 5);
+      }
+      for (const p of state.particles) {
+        ctx.globalAlpha = p.life / p.max;
+        chip(p.x, p.y, p.angle, p.size, p.color);
+      }
+      ctx.restore();
+      drawHud();
+    }
+
+    return { start, update, render };
+  },
+});
+</script>
+</body>
+</html>

@@ -3,243 +3,1751 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
   <title>Whipwake</title>
 </head>
 <body>
 <script type="module">
-  import { mountGame } from '../../base/arcade-kit.js';
+import { mountGame } from '../../base/arcade-kit.js';
 
-  const courses = [
-    {name:'First Cast', hint:'At the amber marker, steer Left and let the blue weight swing into the ring.', rings:[[415,-102,32]], need:1, speed:115},
-    {name:'One Sweep', hint:'Turn early and keep the weight moving. Break one of the two rings to clear.', rings:[[650,-103,27],[780,-105,30]], need:1, speed:128},
-    {name:'Switch Banks', hint:'Turn toward each target early. Let the trailing weight follow the swing.', rings:[[635,-110,25],[1130,110,26],[1600,-106,26]], need:2, speed:138},
-    {name:'Glass Jetty', hint:'Keep the boat inside the pilings. Let the weight reach outward.', rings:[[620,-110,24],[1010,-106,25],[1450,110,26],[1850,112,23]], need:2, speed:149, bend:19},
-    {name:'Long S', hint:'Brake on the approach if you need a little more room to set up.', rings:[[660,113,25],[1130,-112,23],[1620,110,25],[2100,-115,23]], need:3, speed:156, bend:24},
-    {name:'Last Light', hint:'Read the next ring before the rope goes slack. Clear four to finish.', rings:[[620,-112,24],[990,113,24],[1400,-110,22],[1820,-113,24],[2210,114,25],[2630,110,25]], need:4, speed:169, bend:29},
-  ];
+const WIDTH = 960;
+const HEIGHT = 540;
+const FIXED_DT = 1 / 120;
+const ROPE_LEN = 112;
+const HITCH_DIST = 21;
+const BOAT_RADIUS = 13;
+const BUOY_RADIUS = 16;
+const PASS_MARGIN = 118;
+const BEST_KEY = 'qashan.arcade:whipwake:best';
 
-  mountGame({
-    id:'whipwake',
-    title:'Whipwake',
-    tagline:'A taut rope, a heavy buoy, and a harbor full of glass.',
-    controls:'← / → steer · ↑ accelerate · ↓ brake',
-    accent:'#62f2dc',
-    levels:courses.map(({name,hint})=>({name,hint})),
-    mode:'2d',
-    setup({ctx,input,win,lose,hint,sfx,settings}) {
-      const W=960,H=540,CX=480,BOAT_Y=335,ROPE=108;
-      const TAU=Math.PI*2;
-      let level,rings,boat,bob,fx,wake,time,score,finish,bumpCooldown,trailTimer,hintText,done;
+function loadBestTimes() {
+  try {
+    return JSON.parse(localStorage.getItem(BEST_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
 
-      function start(index) {
-        level=courses[index];
-        rings=level.rings.map(([s,x,r])=>({s,x,r,broken:false,passed:false}));
-        boat={x:0,s:0,vx:0,vs:level.speed,angle:0,spin:0};
-        bob={x:0,s:-ROPE};
-        fx=[]; wake=[]; time=0; score=0; bumpCooldown=0; trailTimer=0; done=false;
-        hintText='';
-        finish=rings.at(-1).s+230;
-        setHint(level.hint);
+function saveBestTime(levelIdx, seconds) {
+  const best = loadBestTimes();
+  const key = String(levelIdx);
+  if (best[key] == null || seconds < best[key]) {
+    best[key] = Number(seconds.toFixed(2));
+    try {
+      localStorage.setItem(BEST_KEY, JSON.stringify(best));
+    } catch {}
+    return true;
+  }
+  return false;
+}
+
+// Catmull-Rom spline builder for smooth marina canals
+function buildCourse(def) {
+  const ctrl = def.waypoints;
+  const samples = [];
+  const stepsPerSeg = 26;
+
+  const getPt = (i) => ctrl[Math.max(0, Math.min(ctrl.length - 1, i))];
+  const catmull = (p0, p1, p2, p3, t) => {
+    const t2 = t * t;
+    const t3 = t2 * t;
+    return 0.5 * (
+      (2 * p1) +
+      (-p0 + p2) * t +
+      (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+      (-p0 + 3 * p1 - 3 * p2 + p3) * t3
+    );
+  };
+
+  for (let i = 0; i < ctrl.length - 1; i++) {
+    const p0 = getPt(i - 1);
+    const p1 = getPt(i);
+    const p2 = getPt(i + 1);
+    const p3 = getPt(i + 2);
+    const limit = i === ctrl.length - 2 ? stepsPerSeg : stepsPerSeg - 1;
+    for (let s = 0; s <= limit; s++) {
+      const t = s / stepsPerSeg;
+      samples.push({
+        x: catmull(p0.x, p1.x, p2.x, p3.x, t),
+        y: catmull(p0.y, p1.y, p2.y, p3.y, t),
+        lw: catmull(p0.lw, p1.lw, p2.lw, p3.lw, t),
+        rw: catmull(p0.rw, p1.rw, p2.rw, p3.rw, t),
+        outL: catmull(p0.outL, p1.outL, p2.outL, p3.outL, t),
+        outR: catmull(p0.outR, p1.outR, p2.outR, p3.outR, t),
+        s: 0,
+        tx: 0,
+        ty: -1,
+        nx: 1,
+        ny: 0,
+      });
+    }
+  }
+
+  let totalS = 0;
+  for (let i = 0; i < samples.length; i++) {
+    if (i > 0) {
+      totalS += Math.hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y);
+    }
+    samples[i].s = totalS;
+    const prev = samples[Math.max(0, i - 1)];
+    const next = samples[Math.min(samples.length - 1, i + 1)];
+    const dx = next.x - prev.x;
+    const dy = next.y - prev.y;
+    const len = Math.hypot(dx, dy) || 1;
+    samples[i].tx = dx / len;
+    samples[i].ty = dy / len;
+    // Right-hand normal relative to forward tangent (tx, ty): (-ty, tx)
+    samples[i].nx = -samples[i].ty;
+    samples[i].ny = samples[i].tx;
+  }
+
+  function sampleAtS(sQuery) {
+    const clamped = Math.max(0, Math.min(totalS, sQuery));
+    let lo = 0, hi = samples.length - 1;
+    while (lo < hi - 1) {
+      const mid = (lo + hi) >> 1;
+      if (samples[mid].s <= clamped) lo = mid;
+      else hi = mid;
+    }
+    const a = samples[lo];
+    const b = samples[hi];
+    const span = b.s - a.s || 1;
+    const t = (clamped - a.s) / span;
+    const tx = a.tx + (b.tx - a.tx) * t;
+    const ty = a.ty + (b.ty - a.ty) * t;
+    const tLen = Math.hypot(tx, ty) || 1;
+    const utx = tx / tLen;
+    const uty = ty / tLen;
+    return {
+      x: a.x + (b.x - a.x) * t,
+      y: a.y + (b.y - a.y) * t,
+      lw: a.lw + (b.lw - a.lw) * t,
+      rw: a.rw + (b.rw - a.rw) * t,
+      outL: a.outL + (b.outL - a.outL) * t,
+      outR: a.outR + (b.outR - a.outR) * t,
+      s: clamped,
+      tx: utx,
+      ty: uty,
+      nx: -uty,
+      ny: utx,
+    };
+  }
+
+  function projectPoint(px, py, hintIdx = -1) {
+    let bestIdx = 0;
+    let bestD2 = Infinity;
+    const start = hintIdx >= 0 ? Math.max(0, hintIdx - 28) : 0;
+    const end = hintIdx >= 0 ? Math.min(samples.length - 1, hintIdx + 36) : samples.length - 1;
+    for (let i = start; i <= end; i++) {
+      const dx = px - samples[i].x;
+      const dy = py - samples[i].y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestIdx = i;
       }
+    }
+    const i0 = Math.max(0, bestIdx - 1);
+    const i1 = Math.min(samples.length - 1, bestIdx + 1);
+    const a = samples[i0];
+    const b = samples[i1];
+    const abx = b.x - a.x;
+    const aby = b.y - a.y;
+    const ab2 = abx * abx + aby * aby || 1;
+    const t = Math.max(0, Math.min(1, ((px - a.x) * abx + (py - a.y) * aby) / ab2));
+    const cx = a.x + abx * t;
+    const cy = a.y + aby * t;
+    const tx = a.tx + (b.tx - a.tx) * t;
+    const ty = a.ty + (b.ty - a.ty) * t;
+    const tLen = Math.hypot(tx, ty) || 1;
+    const utx = tx / tLen;
+    const uty = ty / tLen;
+    const nx = -uty;
+    const ny = utx;
+    const lat = (px - cx) * nx + (py - cy) * ny; // negative = left, positive = right
+    return {
+      idx: bestIdx,
+      s: a.s + (b.s - a.s) * t,
+      lat,
+      cx,
+      cy,
+      tx: utx,
+      ty: uty,
+      nx,
+      ny,
+      lw: a.lw + (b.lw - a.lw) * t,
+      rw: a.rw + (b.rw - a.rw) * t,
+      outL: a.outL + (b.outL - a.outL) * t,
+      outR: a.outR + (b.outR - a.outR) * t,
+    };
+  }
 
-      function setHint(text) {
-        if (text === hintText) return;
-        hintText=text;
-        hint(text);
+  const rings = def.rings.map((r, idx) => {
+    const pt = sampleAtS(r.s);
+    const lat = r.side * r.offset;
+    const rx = pt.x + pt.nx * lat;
+    const ry = pt.y + pt.ny * lat;
+    const edgePtX = pt.x + pt.nx * (r.side < 0 ? -pt.lw : pt.rw);
+    const edgePtY = pt.y + pt.ny * (r.side < 0 ? -pt.lw : pt.rw);
+    return {
+      index: idx,
+      s: r.s,
+      side: r.side,
+      offset: r.offset,
+      radius: r.radius ?? 26,
+      x: rx,
+      y: ry,
+      edgeX: edgePtX,
+      edgeY: edgePtY,
+      tx: pt.tx,
+      ty: pt.ty,
+      nx: pt.nx,
+      ny: pt.ny,
+      hit: false,
+      missed: false,
+      hitAnim: 0,
+    };
+  });
+
+  const jetties = (def.jetties || []).map((j) => {
+    const pt = sampleAtS(j.s);
+    const bankLat = j.side < 0 ? -pt.outL : pt.outR;
+    const tipLat = j.side < 0 ? -pt.lw + j.reach : pt.rw - j.reach;
+    const midLat = (bankLat + tipLat) * 0.5;
+    const halfLen = Math.abs(tipLat - bankLat) * 0.5;
+    const halfThick = (j.width ?? 42) * 0.5;
+    return {
+      s: j.s,
+      side: j.side,
+      cx: pt.x + pt.nx * midLat,
+      cy: pt.y + pt.ny * midLat,
+      tx: pt.tx,
+      ty: pt.ty,
+      nx: pt.nx,
+      ny: pt.ny,
+      halfThick,
+      halfLen,
+      tipX: pt.x + pt.nx * tipLat,
+      tipY: pt.y + pt.ny * tipLat,
+    };
+  });
+
+  const dockLights = [];
+  for (let s = 80; s < totalS - 60; s += 165) {
+    const pt = sampleAtS(s);
+    dockLights.push({
+      x: pt.x - pt.nx * (pt.outL + 16),
+      y: pt.y - pt.ny * (pt.outL + 16),
+      color: s % 330 < 165 ? '#38bdf8' : '#f59e0b',
+    });
+    dockLights.push({
+      x: pt.x + pt.nx * (pt.outR + 16),
+      y: pt.y + pt.ny * (pt.outR + 16),
+      color: s % 330 < 165 ? '#f59e0b' : '#38bdf8',
+    });
+  }
+
+  const finishS = def.finishS ?? (totalS - 110);
+  const finishPt = sampleAtS(finishS);
+
+  return {
+    ...def,
+    samples,
+    totalS,
+    finishS,
+    finishPt,
+    rings,
+    jetties,
+    dockLights,
+    sampleAtS,
+    projectPoint,
+  };
+}
+
+// Six authored courses matching the Whipwake design brief
+const LEVEL_DEFS = [
+  {
+    name: 'Wide Bend',
+    hint: 'Up accelerates · Left/Right steers · Swing the buoy through the ring',
+    prompt: { s: 270, lat: -155, text: 'STEER LEFT — WHIP BUOY WIDE' },
+    startS: 105,
+    finishS: 740,
+    tutorialArc: true,
+    waypoints: [
+      { x: 0, y: 80, lw: 68, rw: 68, outL: 108, outR: 152 },
+      { x: 0, y: -70, lw: 68, rw: 68, outL: 108, outR: 158 },
+      { x: -55, y: -210, lw: 68, rw: 68, outL: 108, outR: 164 },
+      { x: -195, y: -320, lw: 68, rw: 68, outL: 108, outR: 164 },
+      { x: -355, y: -405, lw: 68, rw: 68, outL: 108, outR: 152 },
+      { x: -505, y: -480, lw: 68, rw: 68, outL: 108, outR: 138 },
+    ],
+    rings: [
+      { s: 485, side: 1, offset: 92, radius: 40 },
+    ],
+    jetties: [],
+  },
+  {
+    name: 'Twin Outside',
+    hint: 'Enter wide · Carve left early to smash both rings in one swing',
+    prompt: { s: 255, lat: -150, text: 'ONE EARLY TURN — SMASH BOTH' },
+    startS: 105,
+    finishS: 800,
+    waypoints: [
+      { x: 0, y: 80, lw: 66, rw: 66, outL: 106, outR: 158 },
+      { x: 0, y: -70, lw: 66, rw: 66, outL: 106, outR: 162 },
+      { x: -60, y: -215, lw: 66, rw: 66, outL: 106, outR: 168 },
+      { x: -205, y: -325, lw: 66, rw: 66, outL: 106, outR: 168 },
+      { x: -375, y: -410, lw: 66, rw: 66, outL: 106, outR: 162 },
+      { x: -540, y: -485, lw: 66, rw: 66, outL: 106, outR: 140 },
+    ],
+    rings: [
+      { s: 470, side: 1, offset: 92, radius: 29 },
+      { s: 605, side: 1, offset: 96, radius: 29 },
+    ],
+    jetties: [],
+  },
+  {
+    name: 'Switchback',
+    hint: 'Load the rope on the left bend, then reverse right to whip across',
+    startS: 105,
+    finishS: 1440,
+    waypoints: [
+      { x: 0, y: 80, lw: 64, rw: 64, outL: 150, outR: 150 },
+      { x: 0, y: -60, lw: 64, rw: 64, outL: 152, outR: 158 },
+      { x: -75, y: -205, lw: 64, rw: 64, outL: 144, outR: 164 },
+      { x: -195, y: -340, lw: 64, rw: 64, outL: 160, outR: 160 },
+      { x: -165, y: -500, lw: 64, rw: 64, outL: 166, outR: 144 },
+      { x: -35, y: -640, lw: 64, rw: 64, outL: 160, outR: 160 },
+      { x: 45, y: -800, lw: 64, rw: 64, outL: 142, outR: 162 },
+      { x: -65, y: -950, lw: 64, rw: 64, outL: 148, outR: 162 },
+      { x: -225, y: -1075, lw: 64, rw: 64, outL: 142, outR: 162 },
+      { x: -405, y: -1180, lw: 64, rw: 64, outL: 138, outR: 158 },
+      { x: -575, y: -1275, lw: 64, rw: 64, outL: 134, outR: 134 },
+    ],
+    rings: [
+      { s: 435, side: 1, offset: 90, radius: 28 },
+      { s: 735, side: -1, offset: 88, radius: 28 },
+      { s: 1245, side: 1, offset: 88, radius: 28 },
+    ],
+    jetties: [],
+  },
+  {
+    name: 'Jetty Pinch',
+    hint: 'A concrete jetty crowds the inside — swing wide around the nose',
+    startS: 105,
+    finishS: 1060,
+    waypoints: [
+      { x: 0, y: 80, lw: 68, rw: 68, outL: 148, outR: 156 },
+      { x: 0, y: -70, lw: 68, rw: 68, outL: 134, outR: 164 },
+      { x: -65, y: -215, lw: 70, rw: 70, outL: 126, outR: 170 },
+      { x: -215, y: -335, lw: 72, rw: 72, outL: 126, outR: 172 },
+      { x: -345, y: -475, lw: 68, rw: 68, outL: 156, outR: 162 },
+      { x: -300, y: -660, lw: 66, rw: 66, outL: 162, outR: 144 },
+      { x: -200, y: -840, lw: 66, rw: 66, outL: 158, outR: 144 },
+      { x: -120, y: -1000, lw: 66, rw: 66, outL: 134, outR: 134 },
+    ],
+    rings: [
+      { s: 430, side: 1, offset: 94, radius: 28 },
+      { s: 565, side: 1, offset: 96, radius: 28 },
+      { s: 855, side: -1, offset: 92, radius: 28 },
+    ],
+    jetties: [
+      { s: 410, side: -1, reach: 38, width: 44 },
+    ],
+  },
+  {
+    name: 'Harbor S-Bend',
+    hint: 'Use Down to set tight entries · Hold Up out of apexes for twin whips',
+    startS: 105,
+    finishS: 1290,
+    waypoints: [
+      { x: 0, y: 80, lw: 64, rw: 64, outL: 148, outR: 160 },
+      { x: 0, y: -60, lw: 64, rw: 64, outL: 134, outR: 164 },
+      { x: -80, y: -205, lw: 64, rw: 64, outL: 134, outR: 168 },
+      { x: -235, y: -320, lw: 64, rw: 64, outL: 144, outR: 168 },
+      { x: -365, y: -455, lw: 64, rw: 64, outL: 160, outR: 160 },
+      { x: -350, y: -635, lw: 64, rw: 64, outL: 168, outR: 140 },
+      { x: -200, y: -790, lw: 64, rw: 64, outL: 168, outR: 140 },
+      { x: -35, y: -935, lw: 64, rw: 64, outL: 160, outR: 144 },
+      { x: 75, y: -1100, lw: 64, rw: 64, outL: 152, outR: 144 },
+      { x: 115, y: -1260, lw: 64, rw: 64, outL: 134, outR: 134 },
+    ],
+    rings: [
+      { s: 430, side: 1, offset: 90, radius: 27 },
+      { s: 565, side: 1, offset: 92, radius: 27 },
+      { s: 940, side: -1, offset: 90, radius: 27 },
+      { s: 1070, side: -1, offset: 92, radius: 27 },
+    ],
+    jetties: [],
+  },
+  {
+    name: 'Marina Gauntlet',
+    hint: 'Tight channel, twin jetties, five glass rings — chain every reversal',
+    startS: 105,
+    finishS: 1620,
+    waypoints: [
+      { x: 0, y: 80, lw: 60, rw: 60, outL: 142, outR: 158 },
+      { x: 0, y: -60, lw: 60, rw: 60, outL: 130, outR: 164 },
+      { x: -80, y: -205, lw: 62, rw: 62, outL: 130, outR: 166 },
+      { x: -225, y: -330, lw: 60, rw: 60, outL: 158, outR: 158 },
+      { x: -230, y: -505, lw: 60, rw: 60, outL: 166, outR: 134 },
+      { x: -95, y: -660, lw: 60, rw: 60, outL: 166, outR: 134 },
+      { x: 45, y: -810, lw: 60, rw: 60, outL: 156, outR: 132 },
+      { x: 65, y: -990, lw: 62, rw: 62, outL: 138, outR: 166 },
+      { x: -75, y: -1135, lw: 60, rw: 60, outL: 138, outR: 166 },
+      { x: -255, y: -1255, lw: 60, rw: 60, outL: 138, outR: 166 },
+      { x: -455, y: -1355, lw: 60, rw: 60, outL: 138, outR: 162 },
+      { x: -640, y: -1440, lw: 60, rw: 60, outL: 134, outR: 134 },
+    ],
+    rings: [
+      { s: 420, side: 1, offset: 88, radius: 26 },
+      { s: 705, side: -1, offset: 88, radius: 26 },
+      { s: 840, side: -1, offset: 88, radius: 26 },
+      { s: 1320, side: 1, offset: 86, radius: 26 },
+      { s: 1450, side: 1, offset: 88, radius: 26 },
+    ],
+    jetties: [
+      { s: 335, side: -1, reach: 30, width: 38 },
+      { s: 1020, side: 1, reach: 30, width: 38 },
+    ],
+  },
+];
+
+mountGame({
+  id: 'whipwake',
+  title: 'Whipwake',
+  tagline: 'Carve the neon canal and whip your tethered buoy through outboard glass rings.',
+  controls: 'Up: accelerate · Down: brake · Left / Right: steer · R: restart · Esc: pause',
+  accent: '#38bdf8',
+  mode: '2d',
+  levels: LEVEL_DEFS.map(({ name, hint }) => ({ name, hint })),
+  setup({ ctx, input, settings, hint, sfx, win, lose }) {
+    let audioCtx = null;
+    let audioUnlocked = false;
+    let currentLevelIdx = 0;
+    let course = null;
+    let boat = null;
+    let buoy = null;
+    let runTime = 0;
+    let accumulator = 0;
+    let wakePoints = [];
+    let buoyTrail = [];
+    let particles = [];
+    let shockwaves = [];
+    let callouts = [];
+    let cam = { x: 0, y: 0, shake: 0 };
+    let hitStop = 0;
+    let scrapeSfxCooldown = 0;
+    let snapSfxCooldown = 0;
+    let wasTaut = false;
+    let maxBoatS = 0;
+    let ringsHit = 0;
+    let scrapeCount = 0;
+    let failing = null; // { timer, reason, x, y, ringIdx }
+    let reverseTimer = 0;
+
+    function ensureAudio() {
+      if (settings.muted) return null;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
       }
+      return audioCtx;
+    }
 
-      function routeCenter(s) {
-        return (level.bend || 0)*Math.sin(s*.009);
+    function unlockAudioOnGesture() {
+      if (audioUnlocked) return;
+      audioUnlocked = true;
+      ensureAudio();
+    }
+    window.addEventListener('keydown', unlockAudioOnGesture, { passive: true });
+    window.addEventListener('pointerdown', unlockAudioOnGesture, { passive: true });
+
+    function playRingSmash(combo) {
+      if (settings.muted) return;
+      const ac = ensureAudio();
+      if (!ac || ac.state !== 'running') return;
+      const now = ac.currentTime;
+      const baseFreq = 540 * Math.pow(1.09, Math.min(combo, 6));
+
+      // Crystal chime pair
+      [1, 1.498, 2.24].forEach((mult, idx) => {
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.type = idx === 0 ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(baseFreq * mult, now);
+        osc.frequency.exponentialRampToValueAtTime(baseFreq * mult * 1.06, now + 0.22);
+        gain.gain.setValueAtTime(idx === 0 ? 0.14 : 0.07, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24 - idx * 0.04);
+        osc.connect(gain).connect(ac.destination);
+        osc.start(now);
+        osc.stop(now + 0.25);
+      });
+
+      // Sharp glass spray noise burst
+      const len = Math.floor(ac.sampleRate * 0.14);
+      const buf = ac.createBuffer(1, len, ac.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.28));
       }
+      const src = ac.createBufferSource();
+      src.buffer = buf;
+      const filter = ac.createBiquadFilter();
+      filter.type = 'highpass';
+      filter.frequency.setValueAtTime(2400, now);
+      const nGain = ac.createGain();
+      nGain.gain.setValueAtTime(0.16, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      src.connect(filter).connect(nGain).connect(ac.destination);
+      src.start(now);
+    }
 
-      function shatter(target) {
-        target.broken=true;
-        score++;
-        sfx('score');
-        const pieces=settings.reducedMotion ? 9 : 24;
-        for(let i=0;i<pieces;i++) {
-          const a=TAU*i/pieces;
-          const v=58+Math.random()*104;
-          fx.push({x:routeCenter(target.s)+target.x,s:target.s,vx:Math.cos(a)*v,vs:Math.sin(a)*v,
-            ttl:.48+Math.random()*.27,spin:a});
-        }
-        setHint(score >= level.need ? 'Quota met. Steer through the striped finish gate.' : 'Glass broken. Get ready for the next ring.');
+    function playWhipSnap(intensity) {
+      if (settings.muted) return;
+      const ac = ensureAudio();
+      if (!ac || ac.state !== 'running') return;
+      const now = ac.currentTime;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(190 + intensity * 140, now);
+      osc.frequency.exponentialRampToValueAtTime(75, now + 0.09);
+      gain.gain.setValueAtTime(0.055 * intensity, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+      osc.connect(gain).connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.1);
+    }
+
+    function playScrape() {
+      if (settings.muted || scrapeSfxCooldown > 0) return;
+      scrapeSfxCooldown = 0.15;
+      const ac = ensureAudio();
+      if (!ac || ac.state !== 'running') return;
+      const now = ac.currentTime;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(115, now);
+      osc.frequency.linearRampToValueAtTime(78, now + 0.09);
+      gain.gain.setValueAtTime(0.06, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      osc.connect(gain).connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.11);
+    }
+
+    function playFinishChord() {
+      if (settings.muted) return;
+      const ac = ensureAudio();
+      if (!ac || ac.state !== 'running') return;
+      const now = ac.currentTime;
+      [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.type = 'triangle';
+        const t0 = now + i * 0.045;
+        osc.frequency.setValueAtTime(freq, t0);
+        gain.gain.setValueAtTime(0.09, t0);
+        gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.34);
+        osc.connect(gain).connect(ac.destination);
+        osc.start(t0);
+        osc.stop(t0 + 0.36);
+      });
+    }
+
+    function spawnGlassBurst(x, y, vx, vy, color) {
+      const baseAngle = Math.atan2(vy, vx);
+      const speed = Math.hypot(vx, vy);
+      for (let i = 0; i < 24; i++) {
+        const spread = (Math.random() - 0.5) * 1.9;
+        const ang = baseAngle + spread;
+        const pSpeed = 90 + speed * (0.35 + Math.random() * 0.65);
+        particles.push({
+          kind: 'shard',
+          x,
+          y,
+          vx: Math.cos(ang) * pSpeed,
+          vy: Math.sin(ang) * pSpeed,
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 18,
+          size: 4 + Math.random() * 7,
+          life: 0.42 + Math.random() * 0.32,
+          maxLife: 0.74,
+          color: i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#a5f3fc' : color,
+        });
       }
+      shockwaves.push({
+        x, y, r: 12, maxR: 76, life: 0.34, maxLife: 0.34, color,
+      });
+    }
 
-      function update(dt) {
-        if(done)return;
-        time+=dt;
-        bumpCooldown=Math.max(0,bumpCooldown-dt);
-        const steer=Number(input.down('ArrowRight'))-Number(input.down('ArrowLeft'));
-        const desiredSpeed=level.speed+(input.down('ArrowUp')?74:0)-(input.down('ArrowDown')?57:0);
-        boat.vs+=(desiredSpeed-boat.vs)*Math.min(1,dt*2.9);
-        const oldVx=boat.vx;
-        boat.vx+=(steer*186-boat.vx)*Math.min(1,dt*(steer?5.1:3.45));
-        boat.s+=boat.vs*dt;
-        const center=routeCenter(boat.s);
-        boat.x+=boat.vx*dt;
-        const off=boat.x-center;
-        if(Math.abs(off)>68) {
-          if(bumpCooldown===0 && Math.abs(boat.vx)>110) {
-            boat.vs*=.82;
-            bumpCooldown=.45;
-            sfx('hit');
+    function spawnSpark(x, y, vx, vy, color = '#fbbf24', count = 3) {
+      for (let i = 0; i < count; i++) {
+        const ang = Math.atan2(vy, vx) + (Math.random() - 0.5) * 1.6;
+        const sp = 55 + Math.random() * 145;
+        particles.push({
+          kind: 'spark',
+          x,
+          y,
+          vx: Math.cos(ang) * sp,
+          vy: Math.sin(ang) * sp,
+          size: 2 + Math.random() * 2.5,
+          life: 0.2 + Math.random() * 0.18,
+          maxLife: 0.38,
+          color,
+        });
+      }
+    }
+
+    function addCallout(x, y, text, color = '#f8fafc') {
+      callouts.push({ x, y, text, color, life: 0.9, maxLife: 0.9 });
+    }
+
+    function triggerFailure(reason, fx, fy, ringIdx = -1) {
+      if (failing) return;
+      failing = { timer: 0.46, reason, x: fx, y: fy, ringIdx };
+      sfx('fail');
+      if (!settings.reducedMotion) cam.shake = Math.max(cam.shake, 10);
+    }
+
+    function start(levelIndex) {
+      currentLevelIdx = levelIndex;
+      course = buildCourse(LEVEL_DEFS[levelIndex]);
+      const sp = course.sampleAtS(course.startS);
+      const startAngle = Math.atan2(sp.ty, sp.tx);
+
+      boat = {
+        x: sp.x,
+        y: sp.y,
+        vx: sp.tx * 155,
+        vy: sp.ty * 155,
+        angle: startAngle,
+        angVel: 0,
+        hull: 100,
+        scrapeFlash: 0,
+        throttleGlow: 0.3,
+        projIdx: 0,
+        s: course.startS,
+      };
+      const hx = boat.x - Math.cos(startAngle) * HITCH_DIST;
+      const hy = boat.y - Math.sin(startAngle) * HITCH_DIST;
+      buoy = {
+        x: hx - Math.cos(startAngle) * ROPE_LEN,
+        y: hy - Math.sin(startAngle) * ROPE_LEN,
+        vx: sp.tx * 155,
+        vy: sp.ty * 155,
+        tension: 0.08,
+        taut: true,
+        projIdx: 0,
+        s: Math.max(0, course.startS - HITCH_DIST - ROPE_LEN),
+      };
+
+      runTime = 0;
+      accumulator = 0;
+      wakePoints = [];
+      buoyTrail = [];
+      particles = [];
+      shockwaves = [];
+      callouts = [];
+      hitStop = 0;
+      scrapeSfxCooldown = 0;
+      snapSfxCooldown = 0;
+      wasTaut = true;
+      maxBoatS = course.startS;
+      ringsHit = 0;
+      scrapeCount = 0;
+      failing = null;
+      reverseTimer = 0;
+
+      // Center camera slightly ahead of boat so bend + first target are visible at start
+      cam = {
+        x: boat.x + sp.tx * 115,
+        y: boat.y + sp.ty * 115,
+        shake: 0,
+      };
+      hint(LEVEL_DEFS[levelIndex].hint);
+    }
+
+    function resolveJettyCollision(body, radius, isBoat) {
+      for (const j of course.jetties) {
+        const dx = body.x - j.cx;
+        const dy = body.y - j.cy;
+        const localS = dx * j.tx + dy * j.ty;
+        const localN = dx * j.nx + dy * j.ny;
+        const clampedS = Math.max(-j.halfThick, Math.min(j.halfThick, localS));
+        const clampedN = Math.max(-j.halfLen, Math.min(j.halfLen, localN));
+        const diffS = localS - clampedS;
+        const diffN = localN - clampedN;
+        const dist = Math.hypot(diffS, diffN);
+        if (dist < radius) {
+          let pushS = 0, pushN = 0;
+          if (dist > 0.0001) {
+            pushS = (diffS / dist) * (radius - dist);
+            pushN = (diffN / dist) * (radius - dist);
+          } else {
+            pushN = (localN >= 0 ? 1 : -1) * radius;
           }
-          boat.x=center+Math.sign(off)*68;
-          boat.vx*=.83;
-        }
-        const accel=(boat.vx-oldVx)/Math.max(.001,dt);
-        boat.spin+=(-4.8*Math.sin(boat.angle)-1.58*boat.spin
-          -1.13*accel/ROPE*Math.cos(boat.angle))*dt;
-        boat.angle+=boat.spin*dt;
-        if(Math.abs(boat.angle)>1.42) {
-          boat.angle=Math.sign(boat.angle)*1.42;
-          boat.spin*=.45;
-        }
-        bob={x:boat.x+ROPE*Math.sin(boat.angle),s:boat.s-ROPE*Math.cos(boat.angle)};
-
-        for(const target of rings) {
-          if(target.passed||target.broken)continue;
-          if(Math.hypot(bob.x-(routeCenter(target.s)+target.x),bob.s-target.s)<target.r+11) shatter(target);
-          else if(boat.s-target.s>ROPE+target.r+13) {
-            target.passed=true;
-            if(score<level.need)setHint('Missed that arc. Start your turn a little earlier on the next pass.');
-          }
-        }
-
-        trailTimer+=dt;
-        if(trailTimer>.028) {
-          trailTimer=0;
-          wake.push({x:boat.x,s:boat.s-15,ttl:1.0});
-        }
-        for(const point of wake) point.ttl-=dt;
-        wake=wake.filter(point=>point.ttl>0);
-        for(const shard of fx) {
-          shard.x+=shard.vx*dt;
-          shard.s+=shard.vs*dt;
-          shard.ttl-=dt;
-        }
-        fx=fx.filter(shard=>shard.ttl>0);
-
-        if(boat.s>=finish) {
-          done=true;
-          const summary=score+' of '+rings.length+' rings shattered';
-          if(score>=level.need) win(summary);
-          else lose(summary+' · need '+level.need+' to clear');
-        }
-      }
-
-      function sx(x) {return CX+x;}
-      function sy(s) {return BOAT_Y+boat.s-s;}
-
-      function stroke(color,width) {ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();}
-
-      function water() {
-        const gradient=ctx.createLinearGradient(0,0,W,H);
-        gradient.addColorStop(0,'#071125');
-        gradient.addColorStop(.5,'#102946');
-        gradient.addColorStop(1,'#081e2e');
-        ctx.fillStyle=gradient; ctx.fillRect(0,0,W,H);
-        const top=boat.s+BOAT_Y+50;
-        const bottom=boat.s+BOAT_Y-H-60;
-        for(const side of [-1,1]) {
-          ctx.beginPath();
-          ctx.moveTo(side<0?0:W,-20);
-          for(let s=top;s>=bottom;s-=14)ctx.lineTo(sx(routeCenter(s)+side*218),sy(s));
-          ctx.lineTo(side<0?0:W,H+20);ctx.closePath();
-          ctx.fillStyle='#0b1523';ctx.fill();
-          ctx.beginPath();
-          for(let s=top;s>=bottom;s-=10)ctx.lineTo(sx(routeCenter(s)+side*218),sy(s));
-          stroke('#2b5364',4);
-          for(let s=Math.floor(bottom/88)*88;s<top;s+=88) {
-            const x=sx(routeCenter(s)+side*221),y=sy(s);
-            ctx.fillStyle='#253244';ctx.fillRect(x-10,y-6,20,12);
-            ctx.fillStyle='#ffd182'; ctx.fillRect(x-3,y-8,6,4);
-          }
-          ctx.setLineDash([10,14]);ctx.beginPath();
-          for(let s=top;s>=bottom;s-=10)ctx.lineTo(sx(routeCenter(s)+side*74),sy(s));
-          stroke('#5ba5ae68',2);ctx.setLineDash([]);
-        }
-        for(let row=Math.floor(bottom/31); row<top/31; row++) {
-          const s=row*31;
-          for(let col=-5;col<=5;col++) {
-            const x=col*38+Math.sin(row*12.7+col*4.5)*16;
-            const y=sy(s)+Math.sin(time*3+col+row)*3;
-            ctx.strokeStyle=(row+col)%5===0 ? '#63cecf49' : '#40718f48';
-            ctx.lineWidth=1;
-            ctx.beginPath();ctx.moveTo(sx(x),y);ctx.lineTo(sx(x+13+(row+120)%8),y+1);ctx.stroke();
-          }
-        }
-        const fy=sy(finish);
-        if(fy>-20&&fy<H+20) {
-          for(let col=0;col<12;col++) {
-            ctx.fillStyle=col%2?'#173548':'#bddde1';
-            ctx.fillRect(sx(routeCenter(finish)-72+12*col),fy-6,12,12);
-          }
-        }
-      }
-
-      function render() {
-        water();
-        const guide=rings.find(target=>!target.broken&&!target.passed);
-        if(guide&&time<16) {
-          const marker=guide.s-100;
-          const yy=sy(marker),xx=sx(routeCenter(marker));
-          if(yy>16&&yy<H+14) {
-            ctx.fillStyle='#ffd182';
-            ctx.beginPath();ctx.moveTo(xx-8,yy);ctx.lineTo(xx,yy-12);ctx.lineTo(xx+8,yy);ctx.closePath();ctx.fill();
-            if(level===courses[0]) {
-              ctx.font='600 12px system-ui';ctx.textAlign='center';
-              ctx.fillText('STEER LEFT',xx+106,yy);
+          const wx = pushS * j.tx + pushN * j.nx;
+          const wy = pushS * j.ty + pushN * j.ny;
+          body.x += wx;
+          body.y += wy;
+          const len = Math.hypot(wx, wy) || 1;
+          const nx = wx / len;
+          const ny = wy / len;
+          const vn = body.vx * nx + body.vy * ny;
+          if (vn < 0) {
+            body.vx -= (1 + (isBoat ? 0.35 : 0.65)) * vn * nx;
+            body.vy -= (1 + (isBoat ? 0.35 : 0.65)) * vn * ny;
+            if (isBoat) {
+              const impact = Math.abs(vn);
+              body.hull -= Math.max(24, impact * 0.28);
+              body.scrapeFlash = 0.25;
+              scrapeCount++;
+              sfx('hit');
+              spawnSpark(body.x - nx * radius, body.y - ny * radius, body.vx, body.vy, '#fb923c', 7);
+              if (!settings.reducedMotion) cam.shake = Math.max(cam.shake, 7);
+              if (body.hull <= 0) {
+                body.hull = 0;
+                triggerFailure('Crashed into the harbor jetty — swing wide around the nose', body.x, body.y);
+              }
+            } else {
+              spawnSpark(body.x - nx * radius, body.y - ny * radius, body.vx, body.vy, '#f472b6', 4);
             }
           }
         }
-        for(const target of rings) {
-          if(target.broken)continue;
-          const x=sx(routeCenter(target.s)+target.x),y=sy(target.s);
-          if(y< -35||y>H+35)continue;
-          ctx.save();ctx.globalAlpha=target.passed?.2:1;
-          ctx.shadowColor='#ff87bd';ctx.shadowBlur=target.passed?0:19;
-          ctx.fillStyle='#271735';ctx.beginPath();ctx.arc(x,y,target.r,0,TAU);ctx.fill();
-          ctx.beginPath();ctx.arc(x,y,target.r,0,TAU);stroke('#ff82ba',5);
-          ctx.shadowBlur=0;
-          ctx.beginPath();ctx.arc(x,y,target.r-5,0,TAU);stroke('#ffd8eb',1.5);
-          ctx.beginPath();ctx.moveTo(x-6,y);ctx.lineTo(x+6,y);ctx.moveTo(x,y-6);ctx.lineTo(x,y+6);stroke('#f897b599',1.5);
-          ctx.restore();
+      }
+    }
+
+    function stepFixed(dt) {
+      if (failing) {
+        failing.timer -= dt;
+        if (failing.timer <= 0) {
+          lose(failing.reason);
         }
-        for(const point of wake) {
-          const spread=11+(1-point.ttl)*32,y=sy(point.s);
-          ctx.strokeStyle='rgba(137,215,236,'+point.ttl*.52+')';ctx.lineWidth=2;
-          ctx.beginPath();ctx.moveTo(sx(point.x-spread),y+5);ctx.lineTo(sx(point.x-7),y);
-          ctx.moveTo(sx(point.x+7),y);ctx.lineTo(sx(point.x+spread),y+5);ctx.stroke();
-        }
-        for(const shard of fx) {
-          ctx.save();ctx.translate(sx(shard.x),sy(shard.s));ctx.rotate(shard.spin+time*5);ctx.globalAlpha=Math.min(1,shard.ttl*2.7);
-          ctx.fillStyle='#ffd0ec';ctx.beginPath();ctx.moveTo(-3,-6);ctx.lineTo(4,-1);ctx.lineTo(-1,5);ctx.closePath();ctx.fill();ctx.restore();
-        }
-        const bx=sx(boat.x),wx=sx(bob.x),wy=sy(bob.s);
-        ctx.beginPath();ctx.moveTo(bx,BOAT_Y+13);ctx.lineTo(wx,wy);stroke('#99fff1',2.7);
-        ctx.save();ctx.shadowColor='#39eee1';ctx.shadowBlur=17;
-        ctx.fillStyle='#30a9bd';ctx.beginPath();ctx.arc(wx,wy,13,0,TAU);ctx.fill();
-        ctx.shadowBlur=0;ctx.beginPath();ctx.arc(wx,wy,11,0,TAU);stroke('#b6fff4',2.6);
-        ctx.beginPath();ctx.moveTo(wx-7,wy);ctx.lineTo(wx+7,wy);stroke('#edfffb',2);ctx.restore();
-        ctx.save();ctx.translate(bx,BOAT_Y);ctx.rotate(boat.vx/430);
-        ctx.fillStyle='#55f4d8';ctx.beginPath();ctx.moveTo(0,-23);ctx.lineTo(12,-7);ctx.lineTo(11,16);
-        ctx.lineTo(-11,16);ctx.lineTo(-12,-7);ctx.closePath();ctx.fill();
-        ctx.fillStyle='#153c53';ctx.fillRect(-7,-4,14,10);
-        ctx.fillStyle='#efeabf';ctx.fillRect(-9,12,18,3);ctx.restore();
-        ctx.textAlign='left';ctx.font='800 24px system-ui';ctx.fillStyle='#ecfff9';
-        ctx.fillText(score+' / '+level.need,34,54);
-        ctx.font='600 12px system-ui';ctx.fillStyle='#88c5ce';
-        ctx.fillText('RINGS TO CLEAR',35,73);
-        ctx.fillStyle='#243c50';ctx.fillRect(34,89,116,4);
-        ctx.fillStyle='#68edda';ctx.fillRect(34,89,116*Math.min(1,boat.s/finish),4);
+        return;
       }
 
-      start(0);
-      return {start,update,render};
-    },
-  });
+      runTime += dt;
+      const up = input.down('ArrowUp');
+      const down = input.down('ArrowDown');
+      const left = input.down('ArrowLeft');
+      const right = input.down('ArrowRight');
+
+      const targetSpeed = up ? 285 : down ? 110 : 168;
+      boat.throttleGlow += ((up ? 1 : down ? 0.12 : 0.42) - boat.throttleGlow) * Math.min(1, 10 * dt);
+      const steer = (right ? 1 : 0) - (left ? 1 : 0);
+
+      const cos = Math.cos(boat.angle);
+      const sin = Math.sin(boat.angle);
+      let vFwd = boat.vx * cos + boat.vy * sin;
+      let vLat = -boat.vx * sin + boat.vy * cos;
+
+      const accel = up ? 380 : down ? 460 : 210;
+      if (vFwd < targetSpeed) vFwd = Math.min(targetSpeed, vFwd + accel * dt);
+      else vFwd = Math.max(targetSpeed, vFwd - accel * dt);
+
+      const speedNorm = Math.max(0, Math.min(1, (vFwd - 110) / (285 - 110)));
+      const maxTurn = 3.65 - speedNorm * 0.5;
+      const targetAngVel = steer * maxTurn;
+      boat.angVel += (targetAngVel - boat.angVel) * Math.min(1, 17 * dt);
+      boat.angle += boat.angVel * dt;
+
+      // Water keel damping gives controlled drift carve
+      vLat *= Math.exp(-5.4 * dt);
+
+      const nCos = Math.cos(boat.angle);
+      const nSin = Math.sin(boat.angle);
+      boat.vx = vFwd * nCos - vLat * nSin;
+      boat.vy = vFwd * nSin + vLat * nCos;
+      boat.x += boat.vx * dt;
+      boat.y += boat.vy * dt;
+
+      // Stern hitch position and instantaneous velocity
+      const hx = boat.x - nCos * HITCH_DIST;
+      const hy = boat.y - nSin * HITCH_DIST;
+      const hvx = boat.vx + nSin * HITCH_DIST * boat.angVel;
+      const hvy = boat.vy - nCos * HITCH_DIST * boat.angVel;
+
+      // Buoy hydrodynamic drag (low enough to let momentum swing wide on turns)
+      const buoyDrag = Math.exp(-0.55 * dt);
+      buoy.vx *= buoyDrag;
+      buoy.vy *= buoyDrag;
+      buoy.x += buoy.vx * dt;
+      buoy.y += buoy.vy * dt;
+
+      // Rigid tether length constraint + tension readout
+      const dx = buoy.x - hx;
+      const dy = buoy.y - hy;
+      const dist = Math.hypot(dx, dy) || 1;
+      let tension = 0;
+      const taut = dist >= ROPE_LEN - 0.8;
+      if (dist >= ROPE_LEN) {
+        const nx = dx / dist;
+        const ny = dy / dist;
+        buoy.x = hx + nx * ROPE_LEN;
+        buoy.y = hy + ny * ROPE_LEN;
+        const rvx = buoy.vx - hvx;
+        const rvy = buoy.vy - hvy;
+        const radialVel = rvx * nx + rvy * ny;
+        if (radialVel > 0) {
+          buoy.vx -= radialVel * nx;
+          buoy.vy -= radialVel * ny;
+          tension = Math.max(tension, Math.min(1, radialVel / 145));
+        }
+        const tx = -ny;
+        const ty = nx;
+        const tangVel = Math.abs(rvx * tx + rvy * ty);
+        tension = Math.max(tension, Math.min(1, Math.pow(tangVel / 225, 1.35)));
+      }
+      if (!wasTaut && taut && tension > 0.28 && snapSfxCooldown <= 0) {
+        snapSfxCooldown = 0.24;
+        playWhipSnap(tension);
+      }
+      wasTaut = taut;
+      buoy.taut = taut;
+      buoy.tension += (tension - buoy.tension) * Math.min(1, 18 * dt);
+
+      if (buoy.tension > 0.72 && Math.random() < 0.35) {
+        spawnSpark(
+          (hx + buoy.x) * 0.5,
+          (hy + buoy.y) * 0.5,
+          -buoy.vx * 0.2,
+          -buoy.vy * 0.2,
+          '#fef08a',
+          1
+        );
+      }
+
+      // Project boat and buoy onto canal centerline
+      const bProj = course.projectPoint(boat.x, boat.y, boat.projIdx);
+      boat.projIdx = bProj.idx;
+      boat.s = bProj.s;
+      maxBoatS = Math.max(maxBoatS, bProj.s);
+
+      const wProj = course.projectPoint(buoy.x, buoy.y, buoy.projIdx);
+      buoy.projIdx = wProj.idx;
+      buoy.s = wProj.s;
+
+      // Prevent turning completely backwards to farm rings
+      const fwdDot = nCos * bProj.tx + nSin * bProj.ty;
+      if (fwdDot < -0.35) {
+        reverseTimer += dt;
+        if (reverseTimer > 0.75) {
+          triggerFailure('Stay heading forward down the canal — each ring gets one pass', boat.x, boat.y);
+          return;
+        }
+      } else {
+        reverseTimer = Math.max(0, reverseTimer - dt * 2);
+      }
+
+      // Check boat safe-channel boundary (shoal scrape) and outer concrete harbor walls
+      const leftSafe = -bProj.lw + BOAT_RADIUS;
+      const rightSafe = bProj.rw - BOAT_RADIUS;
+      const leftWall = -bProj.outL + BOAT_RADIUS;
+      const rightWall = bProj.outR - BOAT_RADIUS;
+
+      if (bProj.lat < leftSafe || bProj.lat > rightSafe) {
+        const wasFreshScrape = boat.scrapeFlash <= 0;
+        boat.scrapeFlash = 0.14;
+        boat.vx *= Math.exp(-2.8 * dt);
+        boat.vy *= Math.exp(-2.8 * dt);
+        boat.hull -= 38 * dt;
+        if (wasFreshScrape) scrapeCount++;
+        playScrape();
+        if (Math.random() < 0.45) {
+          const sideSign = bProj.lat < leftSafe ? -1 : 1;
+          spawnSpark(
+            boat.x + bProj.nx * sideSign * BOAT_RADIUS,
+            boat.y + bProj.ny * sideSign * BOAT_RADIUS,
+            boat.vx * 0.3,
+            boat.vy * 0.3,
+            '#fb923c',
+            2
+          );
+        }
+        // Soft nudge back toward safe channel so scraping feels physical
+        const pushBack = bProj.lat < leftSafe ? (leftSafe - bProj.lat) : (rightSafe - bProj.lat);
+        boat.vx += bProj.nx * pushBack * 8 * dt;
+        boat.vy += bProj.ny * pushBack * 8 * dt;
+
+        // Hard concrete outer wall clamp + heavy damage
+        if (bProj.lat < leftWall || bProj.lat > rightWall) {
+          const clampedLat = bProj.lat < leftWall ? leftWall : rightWall;
+          boat.x = bProj.cx + bProj.nx * clampedLat;
+          boat.y = bProj.cy + bProj.ny * clampedLat;
+          const vIntoWall = boat.vx * bProj.nx + boat.vy * bProj.ny;
+          if ((bProj.lat < leftWall && vIntoWall < 0) || (bProj.lat > rightWall && vIntoWall > 0)) {
+            boat.vx -= 1.35 * vIntoWall * bProj.nx;
+            boat.vy -= 1.35 * vIntoWall * bProj.ny;
+            if (Math.abs(vIntoWall) > 85) {
+              boat.hull -= 26;
+              sfx('hit');
+              if (!settings.reducedMotion) cam.shake = Math.max(cam.shake, 7);
+            }
+          }
+        }
+
+        if (boat.hull <= 0) {
+          boat.hull = 0;
+          triggerFailure('Scraped out on the shoal — keep the boat in the channel and whip the buoy out', boat.x, boat.y);
+          return;
+        }
+      }
+
+      // Buoy bounces gently off outer concrete harbor walls (keeps buoy in-bounds)
+      const wLeftWall = -wProj.outL + BUOY_RADIUS;
+      const wRightWall = wProj.outR - BUOY_RADIUS;
+      if (wProj.lat < wLeftWall || wProj.lat > wRightWall) {
+        const clampedLat = wProj.lat < wLeftWall ? wLeftWall : wRightWall;
+        buoy.x = wProj.cx + wProj.nx * clampedLat;
+        buoy.y = wProj.cy + wProj.ny * clampedLat;
+        const vn = buoy.vx * wProj.nx + buoy.vy * wProj.ny;
+        if ((wProj.lat < wLeftWall && vn < 0) || (wProj.lat > wRightWall && vn > 0)) {
+          buoy.vx -= 1.55 * vn * wProj.nx;
+          buoy.vy -= 1.55 * vn * wProj.ny;
+        }
+      }
+
+      // Concrete jetty collisions
+      resolveJettyCollision(boat, BOAT_RADIUS, true);
+      if (failing) return;
+      resolveJettyCollision(buoy, BUOY_RADIUS, false);
+
+      // Ring hits (ONLY the buoy can smash rings!)
+      for (const ring of course.rings) {
+        if (ring.hit || ring.missed) continue;
+        const dBuoy = Math.hypot(buoy.x - ring.x, buoy.y - ring.y);
+        if (dBuoy <= ring.radius + BUOY_RADIUS * 0.85) {
+          ring.hit = true;
+          ring.hitAnim = 1;
+          ringsHit++;
+          playRingSmash(ringsHit - 1);
+          spawnGlassBurst(ring.x, ring.y, buoy.vx, buoy.vy, '#22d3ee');
+          addCallout(ring.x, ring.y - 18, `${ringsHit}/${course.rings.length}`, '#67e8f9');
+          if (!settings.reducedMotion) {
+            hitStop = 0.028;
+            cam.shake = Math.max(cam.shake, 5.5);
+          }
+          continue;
+        }
+
+        // One-pass check: once boat & buoy are both cleanly past the ring gate, miss!
+        if (maxBoatS > ring.s + PASS_MARGIN && wProj.s > ring.s + 62) {
+          ring.missed = true;
+          triggerFailure(
+            `Missed Ring ${ring.index + 1} — lead the turn earlier from the opposite side`,
+            ring.x,
+            ring.y,
+            ring.index
+          );
+          return;
+        }
+      }
+
+      // Finish line check
+      if (bProj.s >= course.finishS) {
+        const unhit = course.rings.find((r) => !r.hit);
+        if (unhit) {
+          unhit.missed = true;
+          triggerFailure(
+            `Crossed finish without Ring ${unhit.index + 1} — every ring gets one pass`,
+            unhit.x,
+            unhit.y,
+            unhit.index
+          );
+          return;
+        }
+        playFinishChord();
+        const isNewBest = saveBestTime(currentLevelIdx, runTime);
+        const bestMap = loadBestTimes();
+        const bestStr = bestMap[String(currentLevelIdx)]?.toFixed(2) ?? runTime.toFixed(2);
+        const cleanNote = scrapeCount === 0 ? ' · Clean channel run!' : '';
+        win(`Cleared in ${runTime.toFixed(2)}s${isNewBest ? ' (New best!)' : ` · Best ${bestStr}s`}${cleanNote}`);
+        return;
+      }
+
+      // Trails (wake & buoy water ribbon)
+      if (Math.floor((runTime + dt) * 60) !== Math.floor(runTime * 60)) {
+        const sternX = boat.x - nCos * 18;
+        const sternY = boat.y - nSin * 18;
+        wakePoints.push({
+          x: sternX,
+          y: sternY,
+          nx: -nSin,
+          ny: nCos,
+          width: 7 + speedNorm * 8,
+          life: 0.72,
+          maxLife: 0.72,
+        });
+        if (wakePoints.length > 70) wakePoints.shift();
+
+        buoyTrail.push({
+          x: buoy.x,
+          y: buoy.y,
+          life: 0.45,
+          maxLife: 0.45,
+          hot: buoy.tension > 0.45,
+        });
+        if (buoyTrail.length > 42) buoyTrail.shift();
+      }
+    }
+
+    function update(dt) {
+      if (!course) return;
+      scrapeSfxCooldown = Math.max(0, scrapeSfxCooldown - dt);
+      snapSfxCooldown = Math.max(0, snapSfxCooldown - dt);
+      if (boat.scrapeFlash > 0) boat.scrapeFlash = Math.max(0, boat.scrapeFlash - dt);
+
+      if (hitStop > 0) {
+        hitStop = Math.max(0, hitStop - dt);
+      } else {
+        accumulator += Math.min(dt, 0.05);
+        while (accumulator >= FIXED_DT) {
+          stepFixed(FIXED_DT);
+          accumulator -= FIXED_DT;
+          if (failing && failing.timer <= 0) break;
+        }
+      }
+
+      // Visual particle/trail decay
+      for (let i = wakePoints.length - 1; i >= 0; i--) {
+        wakePoints[i].life -= dt;
+        wakePoints[i].width += 24 * dt;
+        if (wakePoints[i].life <= 0) wakePoints.splice(i, 1);
+      }
+      for (let i = buoyTrail.length - 1; i >= 0; i--) {
+        buoyTrail[i].life -= dt;
+        if (buoyTrail[i].life <= 0) buoyTrail.splice(i, 1);
+      }
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.life -= dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vx *= Math.exp(-3.4 * dt);
+        p.vy *= Math.exp(-3.4 * dt);
+        if (p.rot !== undefined) p.rot += p.vrot * dt;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+      for (let i = shockwaves.length - 1; i >= 0; i--) {
+        const sw = shockwaves[i];
+        sw.life -= dt;
+        if (sw.life <= 0) shockwaves.splice(i, 1);
+      }
+      for (let i = callouts.length - 1; i >= 0; i--) {
+        callouts[i].life -= dt;
+        callouts[i].y -= 26 * dt;
+        if (callouts[i].life <= 0) callouts.splice(i, 1);
+      }
+      for (const r of course.rings) {
+        if (r.hitAnim > 0) r.hitAnim = Math.max(0, r.hitAnim - dt * 2.5);
+      }
+
+      // Smooth camera tracking boat + velocity lead, biased gently toward buoy so both stay framed
+      const leadScale = 0.34;
+      const midX = boat.x * 0.8 + buoy.x * 0.2;
+      const midY = boat.y * 0.8 + buoy.y * 0.2;
+      const targetCamX = failing ? (boat.x * 0.45 + failing.x * 0.55) : (midX + boat.vx * leadScale);
+      const targetCamY = failing ? (boat.y * 0.45 + failing.y * 0.55) : (midY + boat.vy * leadScale);
+      const follow = 1 - Math.exp(-7.5 * dt);
+      cam.x += (targetCamX - cam.x) * follow;
+      cam.y += (targetCamY - cam.y) * follow;
+      cam.shake = Math.max(0, cam.shake - 28 * dt);
+    }
+
+    function drawCanal() {
+      const s = course.samples;
+      // Outer concrete marina pier deck fill around canal
+      ctx.fillStyle = '#0d1526';
+      ctx.fillRect(cam.x - WIDTH, cam.y - HEIGHT, WIDTH * 2, HEIGHT * 2);
+
+      // Subtle dock deck grid lines
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.045)';
+      ctx.lineWidth = 1;
+      const gStep = 64;
+      const gx0 = Math.floor((cam.x - WIDTH * 0.65) / gStep) * gStep;
+      const gy0 = Math.floor((cam.y - HEIGHT * 0.65) / gStep) * gStep;
+      ctx.beginPath();
+      for (let x = gx0; x < cam.x + WIDTH * 0.65; x += gStep) {
+        ctx.moveTo(x, cam.y - HEIGHT * 0.65);
+        ctx.lineTo(x, cam.y + HEIGHT * 0.65);
+      }
+      for (let y = gy0; y < cam.y + HEIGHT * 0.65; y += gStep) {
+        ctx.moveTo(cam.x - WIDTH * 0.65, y);
+        ctx.lineTo(cam.x + WIDTH * 0.65, y);
+      }
+      ctx.stroke();
+
+      // Full water basin polygon (outer wall to outer wall)
+      ctx.beginPath();
+      for (let i = 0; i < s.length; i++) {
+        const pt = s[i];
+        const x = pt.x - pt.nx * pt.outL;
+        const y = pt.y - pt.ny * pt.outL;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      for (let i = s.length - 1; i >= 0; i--) {
+        const pt = s[i];
+        ctx.lineTo(pt.x + pt.nx * pt.outR, pt.y + pt.ny * pt.outR);
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#061022';
+      ctx.fill();
+
+      // Outboard shallow shoal tint (between safe boat lane and outer concrete wall)
+      ctx.save();
+      ctx.clip();
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.075)';
+      ctx.fillRect(cam.x - WIDTH, cam.y - HEIGHT, WIDTH * 2, HEIGHT * 2);
+
+      // Deep navigable boat lane fill
+      ctx.beginPath();
+      for (let i = 0; i < s.length; i++) {
+        const pt = s[i];
+        const x = pt.x - pt.nx * pt.lw;
+        const y = pt.y - pt.ny * pt.lw;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      for (let i = s.length - 1; i >= 0; i--) {
+        const pt = s[i];
+        ctx.lineTo(pt.x + pt.nx * pt.rw, pt.y + pt.ny * pt.rw);
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#071730';
+      ctx.fill();
+
+      // Subtle animated water shimmer dashes inside deep channel
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+      ctx.lineWidth = 1.5;
+      for (let k = 0; k < s.length - 2; k += 5) {
+        const pt = s[k];
+        const wave = Math.sin(runTime * 2.2 + k * 0.7) * 14;
+        ctx.beginPath();
+        ctx.moveTo(pt.x + pt.nx * wave - pt.tx * 8, pt.y + pt.ny * wave - pt.ty * 8);
+        ctx.lineTo(pt.x + pt.nx * wave + pt.tx * 8, pt.y + pt.ny * wave + pt.ty * 8);
+        ctx.stroke();
+      }
+
+      // Centerline faint racing dashes
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([12, 18]);
+      ctx.beginPath();
+      for (let i = 0; i < s.length; i++) {
+        if (i === 0) ctx.moveTo(s[i].x, s[i].y);
+        else ctx.lineTo(s[i].x, s[i].y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Glowing safe-lane booms (dashed amber/cyan buoys separating boat lane from outboard zone)
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.5)';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([9, 13]);
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        for (let i = 0; i < s.length; i++) {
+          const pt = s[i];
+          const w = side < 0 ? -pt.lw : pt.rw;
+          const x = pt.x + pt.nx * w;
+          const y = pt.y + pt.ny * w;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // Small floating channel marker floats along safe lane edge
+      for (let ds = 70; ds < course.totalS - 50; ds += 95) {
+        const pt = course.sampleAtS(ds);
+        for (const side of [-1, 1]) {
+          const w = side < 0 ? -pt.lw : pt.rw;
+          const bx = pt.x + pt.nx * w;
+          const by = pt.y + pt.ny * w;
+          ctx.fillStyle = '#fbbf24';
+          ctx.beginPath();
+          ctx.arc(bx, by, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Outer concrete seawall neon border
+      ctx.strokeStyle = '#1e3a5f';
+      ctx.lineWidth = 5;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        for (let i = 0; i < s.length; i++) {
+          const pt = s[i];
+          const w = side < 0 ? -pt.outL : pt.outR;
+          const x = pt.x + pt.nx * w;
+          const y = pt.y + pt.ny * w;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+
+      // Warm & cool marina dock lamps casting light pools on the piers
+      for (const lamp of course.dockLights) {
+        const grad = ctx.createRadialGradient(lamp.x, lamp.y, 1, lamp.x, lamp.y, 34);
+        grad.addColorStop(0, lamp.color === '#38bdf8' ? 'rgba(56,189,248,0.28)' : 'rgba(245,158,11,0.26)');
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(lamp.x, lamp.y, 34, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = lamp.color;
+        ctx.beginPath();
+        ctx.arc(lamp.x, lamp.y, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Concrete jetties (solid harbor obstacles)
+      for (const j of course.jetties) {
+        ctx.save();
+        ctx.translate(j.cx, j.cy);
+        ctx.rotate(Math.atan2(j.ty, j.tx));
+        ctx.fillStyle = '#162033';
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.roundRect(-j.halfThick, -j.halfLen, j.halfThick * 2, j.halfLen * 2, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        // Hazard diagonal chevrons
+        ctx.save();
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.25)';
+        ctx.lineWidth = 6;
+        for (let d = -80; d <= 80; d += 18) {
+          ctx.beginPath();
+          ctx.moveTo(d, -j.halfLen);
+          ctx.lineTo(d + 24, j.halfLen);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Glowing tip beacon
+        const tipLocalY = j.side < 0 ? j.halfLen - 6 : -j.halfLen + 6;
+        ctx.fillStyle = '#fb923c';
+        ctx.beginPath();
+        ctx.arc(0, tipLocalY, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Finish line arch
+      const f = course.finishPt;
+      ctx.save();
+      ctx.translate(f.x, f.y);
+      ctx.rotate(Math.atan2(f.ty, f.tx));
+      const spanL = -f.lw - 10;
+      const spanR = f.rw + 10;
+      const cols = 10;
+      const cell = (spanR - spanL) / cols;
+      for (let c = 0; c < cols; c++) {
+        ctx.fillStyle = c % 2 === 0 ? '#f8fafc' : '#0ea5e9';
+        ctx.fillRect(-6, spanL + c * cell, 6, cell);
+        ctx.fillStyle = c % 2 === 0 ? '#0ea5e9' : '#f8fafc';
+        ctx.fillRect(0, spanL + c * cell, 6, cell);
+      }
+      // Neon finish pylons
+      for (const py of [spanL - 6, spanR + 6]) {
+        ctx.fillStyle = '#38bdf8';
+        ctx.shadowColor = '#38bdf8';
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.arc(0, py, 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.shadowBlur = 0;
+      ctx.save();
+      ctx.rotate(Math.PI / 2);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.font = '800 11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('FINISH', 0, -14);
+      ctx.restore();
+      ctx.restore();
+    }
+
+    function drawTutorialPrompt() {
+      if (course.tutorialArc) {
+        // Draw gentle dotted whip arc showing buoy trajectory around Wide Bend
+        ctx.save();
+        ctx.strokeStyle = 'rgba(103, 232, 249, 0.34)';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([7, 8]);
+        ctx.beginPath();
+        for (let s = 220; s <= 530; s += 16) {
+          const pt = course.sampleAtS(s);
+          const frac = Math.sin(((s - 220) / 310) * Math.PI);
+          const ox = pt.x + pt.nx * (26 + frac * 68);
+          const oy = pt.y + pt.ny * (26 + frac * 68);
+          if (s === 220) ctx.moveTo(ox, oy);
+          else ctx.lineTo(ox, oy);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      if (course.prompt) {
+        const pt = course.sampleAtS(course.prompt.s);
+        const lat = course.prompt.lat ?? -14;
+        ctx.save();
+        ctx.font = '700 13px system-ui, sans-serif';
+        const w = ctx.measureText(course.prompt.text).width + 22;
+        const px = pt.x + pt.nx * lat;
+        const py = pt.y + pt.ny * lat;
+        ctx.fillStyle = 'rgba(10, 18, 34, 0.85)';
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(px - w / 2, py - 14, w, 26, 7);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(course.prompt.text, px, py - 1);
+        ctx.restore();
+      }
+    }
+
+    function drawRings() {
+      const pulse = 0.5 + 0.5 * Math.sin(runTime * 5.2);
+      for (const ring of course.rings) {
+        // Sightline connecting ring to safe channel edge (shows pass line clearly)
+        ctx.save();
+        ctx.strokeStyle = ring.hit
+          ? 'rgba(52, 211, 153, 0.25)'
+          : ring.missed
+            ? 'rgba(248, 113, 113, 0.65)'
+            : 'rgba(34, 211, 238, 0.24)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 6]);
+        ctx.beginPath();
+        ctx.moveTo(ring.edgeX, ring.edgeY);
+        ctx.lineTo(ring.x, ring.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (ring.hit) {
+          // Broken empty neon ring frame
+          ctx.strokeStyle = 'rgba(103, 232, 249, 0.32)';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(ring.x, ring.y, ring.radius, 0.2, Math.PI * 1.45);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(ring.x, ring.y, ring.radius, Math.PI * 1.7, Math.PI * 2.05);
+          ctx.stroke();
+          ctx.restore();
+          continue;
+        }
+
+        const rimColor = ring.missed ? '#f87171' : '#22d3ee';
+        const glassColor = ring.missed ? 'rgba(248, 113, 113, 0.25)' : 'rgba(103, 232, 249, 0.22)';
+
+        // Outer neon aura
+        ctx.shadowColor = rimColor;
+        ctx.shadowBlur = ring.missed ? 18 : 14 + pulse * 8;
+
+        // Translucent glass pane
+        ctx.fillStyle = glassColor;
+        ctx.beginPath();
+        ctx.arc(ring.x, ring.y, ring.radius - 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Diagonal crystalline specular reflection inside glass
+        ctx.shadowBlur = 0;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(ring.x, ring.y, ring.radius - 4, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(ring.x - ring.radius * 0.6, ring.y + ring.radius * 0.45);
+        ctx.lineTo(ring.x + ring.radius * 0.45, ring.y - ring.radius * 0.6);
+        ctx.stroke();
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(ring.x - ring.radius * 0.25, ring.y + ring.radius * 0.65);
+        ctx.lineTo(ring.x + ring.radius * 0.65, ring.y - ring.radius * 0.25);
+        ctx.stroke();
+        ctx.restore();
+
+        // Chunky glowing ring rim
+        ctx.strokeStyle = rimColor;
+        ctx.shadowColor = rimColor;
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = 5.5;
+        ctx.beginPath();
+        ctx.arc(ring.x, ring.y, ring.radius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Bright inner highlight rim
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = ring.missed ? '#fecaca' : '#ecfeff';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(ring.x, ring.y, ring.radius - 2, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Ring sequence number badge
+        ctx.fillStyle = ring.missed ? '#fecaca' : '#f8fafc';
+        ctx.font = '800 12px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(ring.missed ? '✕' : String(ring.index + 1), ring.x, ring.y);
+
+        ctx.restore();
+      }
+    }
+
+    function drawTrailsRopeAndActors() {
+      // White boat V-wake ribbons
+      if (wakePoints.length > 1) {
+        for (const side of [-1, 1]) {
+          ctx.beginPath();
+          for (let i = 0; i < wakePoints.length; i++) {
+            const w = wakePoints[i];
+            const px = w.x + w.nx * w.width * side;
+            const py = w.y + w.ny * w.width * side;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.strokeStyle = 'rgba(224, 242, 254, 0.55)';
+          ctx.lineWidth = 3;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+        }
+        // Soft central foam
+        ctx.beginPath();
+        for (let i = 0; i < wakePoints.length; i++) {
+          const w = wakePoints[i];
+          if (i === 0) ctx.moveTo(w.x, w.y);
+          else ctx.lineTo(w.x, w.y);
+        }
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.25)';
+        ctx.lineWidth = 8;
+        ctx.stroke();
+      }
+
+      // Buoy water ribbon
+      if (buoyTrail.length > 1) {
+        for (let i = 1; i < buoyTrail.length; i++) {
+          const a = buoyTrail[i - 1];
+          const b = buoyTrail[i];
+          const alpha = (b.life / b.maxLife) * 0.52;
+          ctx.strokeStyle = b.hot
+            ? `rgba(253, 224, 71, ${alpha.toFixed(2)})`
+            : `rgba(244, 114, 182, ${alpha.toFixed(2)})`;
+          ctx.lineWidth = b.hot ? 5 : 3.2;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+      }
+
+      // Tether rope from stern hitch to buoy
+      const cos = Math.cos(boat.angle);
+      const sin = Math.sin(boat.angle);
+      const hx = boat.x - cos * HITCH_DIST;
+      const hy = boat.y - sin * HITCH_DIST;
+      const dx = buoy.x - hx;
+      const dy = buoy.y - hy;
+      const dist = Math.hypot(dx, dy) || 1;
+      const slack = Math.max(0, ROPE_LEN - dist);
+
+      ctx.save();
+      const t = buoy.tension;
+      const ropeColor = t > 0.65 ? '#fef08a' : t > 0.3 ? '#67e8f9' : '#38bdf8';
+      ctx.shadowColor = ropeColor;
+      ctx.shadowBlur = 6 + t * 14;
+      ctx.strokeStyle = ropeColor;
+      ctx.lineWidth = 2.4 + t * 2.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(hx, hy);
+      if (slack > 2.5) {
+        const mx = (hx + buoy.x) * 0.5 - (dy / dist) * Math.min(18, slack * 0.55);
+        const my = (hy + buoy.y) * 0.5 + (dx / dist) * Math.min(18, slack * 0.55);
+        ctx.quadraticCurveTo(mx, my, buoy.x, buoy.y);
+      } else {
+        ctx.lineTo(buoy.x, buoy.y);
+      }
+      ctx.stroke();
+
+      // Bright inner tension filament
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1 + t * 1.1;
+      ctx.stroke();
+      ctx.restore();
+
+      // Buoy (distinct chunky heavy bumper body!)
+      ctx.save();
+      ctx.translate(buoy.x, buoy.y);
+      // Outer dynamic whip halo when loaded
+      if (buoy.tension > 0.25) {
+        ctx.strokeStyle = `rgba(253, 224, 71, ${(buoy.tension * 0.7).toFixed(2)})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, BUOY_RADIUS + 4 + buoy.tension * 4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.shadowColor = '#fb7185';
+      ctx.shadowBlur = 14 + buoy.tension * 10;
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath();
+      ctx.arc(0, 0, BUOY_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      // Metallic bumper collar + bright core
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, BUOY_RADIUS - 3.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#fff1f2';
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Speedboat (distinct sleek pointed racing hull + headlamp beam)
+      ctx.save();
+      ctx.translate(boat.x, boat.y);
+      ctx.rotate(boat.angle);
+
+      // Bow headlight cone on water
+      const beam = ctx.createLinearGradient(16, 0, 125, 0);
+      beam.addColorStop(0, 'rgba(224, 242, 254, 0.28)');
+      beam.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = beam;
+      ctx.beginPath();
+      ctx.moveTo(16, -4);
+      ctx.lineTo(128, -32);
+      ctx.lineTo(128, 32);
+      ctx.lineTo(16, 4);
+      ctx.closePath();
+      ctx.fill();
+
+      // Twin stern jet exhaust flames
+      const flameLen = 8 + boat.throttleGlow * 14;
+      for (const ey of [-5.5, 5.5]) {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.85)';
+        ctx.beginPath();
+        ctx.moveTo(-19, ey - 2.6);
+        ctx.lineTo(-19 - flameLen, ey);
+        ctx.lineTo(-19, ey + 2.6);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Hull silhouette
+      const hullColor = boat.scrapeFlash > 0 ? '#fb923c' : '#f8fafc';
+      ctx.shadowColor = boat.scrapeFlash > 0 ? '#f97316' : '#38bdf8';
+      ctx.shadowBlur = 12;
+      ctx.fillStyle = hullColor;
+      ctx.beginPath();
+      ctx.moveTo(22, 0);
+      ctx.quadraticCurveTo(10, -11, -18, -10.5);
+      ctx.lineTo(-20, 0);
+      ctx.lineTo(-18, 10.5);
+      ctx.quadraticCurveTo(10, 11, 22, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      // Dark cockpit & cyan trim stripe
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.moveTo(11, 0);
+      ctx.quadraticCurveTo(2, -6, -9, -5.5);
+      ctx.lineTo(-11, 0);
+      ctx.lineTo(-9, 5.5);
+      ctx.quadraticCurveTo(2, 6, 11, 0);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(19, 0);
+      ctx.lineTo(-16, 0);
+      ctx.stroke();
+
+      // Stern hitch pin
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(-HITCH_DIST, 0, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function drawEffects() {
+      for (const sw of shockwaves) {
+        const p = 1 - sw.life / sw.maxLife;
+        const r = sw.r + (sw.maxR - sw.r) * p;
+        ctx.strokeStyle = sw.color;
+        ctx.globalAlpha = Math.max(0, 1 - p);
+        ctx.lineWidth = 3.5 * (1 - p);
+        ctx.beginPath();
+        ctx.arc(sw.x, sw.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      for (const p of particles) {
+        const alpha = Math.max(0, p.life / p.maxLife);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(p.x, p.y);
+        ctx.fillStyle = p.color;
+        if (p.kind === 'shard') {
+          ctx.rotate(p.rot);
+          ctx.beginPath();
+          ctx.moveTo(-p.size * 0.6, -p.size * 0.35);
+          ctx.lineTo(p.size * 0.75, 0);
+          ctx.lineTo(-p.size * 0.25, p.size * 0.45);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.arc(0, 0, p.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      for (const c of callouts) {
+        const alpha = Math.max(0, c.life / c.maxLife);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = '800 15px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#082f49';
+        ctx.fillText(c.text, c.x + 1, c.y + 1);
+        ctx.fillStyle = c.color;
+        ctx.fillText(c.text, c.x, c.y);
+        ctx.restore();
+      }
+
+      if (failing) {
+        ctx.save();
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 3;
+        const r = 24 + (0.46 - failing.timer) * 44;
+        ctx.beginPath();
+        ctx.arc(failing.x, failing.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    function drawTelemetry() {
+      const bestMap = loadBestTimes();
+      const best = bestMap[String(currentLevelIdx)];
+
+      ctx.save();
+      ctx.font = '700 12px system-ui, sans-serif';
+      const label = `${currentLevelIdx + 1}/6 · ${course.name}`;
+      const labelW = ctx.measureText(label).width;
+      const pillW = Math.max(185, labelW + 28 + course.rings.length * 18);
+
+      // Compact bottom-left status strip (keeps center phone-crop 100% clear)
+      ctx.fillStyle = 'rgba(10, 17, 32, 0.86)';
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(14, HEIGHT - 44, pillW, 30, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#e0f2fe';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, 24, HEIGHT - 29);
+
+      // Ring pips
+      let rx = 24 + labelW + 16;
+      for (const r of course.rings) {
+        ctx.beginPath();
+        ctx.arc(rx, HEIGHT - 29, 6, 0, Math.PI * 2);
+        if (r.hit) {
+          ctx.fillStyle = '#22d3ee';
+          ctx.fill();
+        } else if (r.missed) {
+          ctx.fillStyle = '#ef4444';
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = '#67e8f9';
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+        }
+        rx += 18;
+      }
+
+      // Bottom-right timer & hull integrity
+      ctx.fillStyle = 'rgba(10, 17, 32, 0.86)';
+      ctx.strokeStyle = boat.hull < 40 ? 'rgba(248, 113, 113, 0.65)' : 'rgba(56, 189, 248, 0.35)';
+      ctx.beginPath();
+      ctx.roundRect(WIDTH - 244, HEIGHT - 44, 230, 30, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '700 12px ui-monospace, monospace';
+      const bestTxt = best != null ? ` / ${best.toFixed(2)}s` : '';
+      ctx.fillText(`${runTime.toFixed(2)}s${bestTxt}`, WIDTH - 232, HEIGHT - 29);
+
+      // Hull bar
+      const hullFrac = Math.max(0, boat.hull / 100);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(WIDTH - 86, HEIGHT - 34, 62, 10);
+      ctx.fillStyle = hullFrac > 0.5 ? '#38bdf8' : hullFrac > 0.25 ? '#f59e0b' : '#ef4444';
+      ctx.fillRect(WIDTH - 86, HEIGHT - 34, 62 * hullFrac, 10);
+      ctx.restore();
+    }
+
+    function render() {
+      if (!course) return;
+      ctx.fillStyle = '#060d1c';
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+      const shakeX = !settings.reducedMotion && cam.shake > 0 ? (Math.random() - 0.5) * cam.shake : 0;
+      const shakeY = !settings.reducedMotion && cam.shake > 0 ? (Math.random() - 0.5) * cam.shake : 0;
+
+      ctx.save();
+      ctx.translate(WIDTH * 0.5 - cam.x + shakeX, HEIGHT * 0.5 - cam.y + shakeY);
+      drawCanal();
+      drawTutorialPrompt();
+      drawRings();
+      drawTrailsRopeAndActors();
+      drawEffects();
+      ctx.restore();
+
+      drawTelemetry();
+    }
+
+    return { start, update, render };
+  },
+});
 </script>
 </body>
 </html>

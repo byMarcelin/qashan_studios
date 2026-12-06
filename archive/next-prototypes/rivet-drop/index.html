@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rivet Drop</title>
+</head>
+<body>
+<script type="module">
+import { mountGame } from '../../base/arcade-kit.js';
+
+const WIDTH = 960;
+const HEIGHT = 540;
+const LEFT = 120;
+const RIGHT = 840;
+const RADIUS = 15;
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const ramp = (x1, y1, x2, y2) => ({x1, y1, x2, y2});
+const slag = (x, y, w, h) => ({x, y, w, h});
+
+const courses = [
+  {
+    name: 'First impact', hint: 'Tap ↓ above the ramp. The slope kicks you sideways.',
+    start: 440, floor: 680, tray: [125, 835],
+    ramps: [ramp(230, 248, 560, 305), ramp(660, 500, 830, 477)],
+    slag: [slag(602, 260, 78, 142)],
+  },
+  {
+    name: 'Crossing lanes', hint: 'Steer between rebounds. Land inside the bright catch tray.',
+    start: 550, floor: 820, tray: [270, 760],
+    ramps: [ramp(430, 246, 770, 185), ramp(170, 480, 440, 526), ramp(530, 660, 790, 620)],
+    slag: [slag(315, 222, 70, 116), slag(510, 500, 70, 115)],
+  },
+  {
+    name: 'The recovery shelf', hint: 'Miss the fast line? The lower shelf gives you another shot.',
+    start: 340, floor: 980, tray: [205, 690],
+    ramps: [ramp(160, 238, 445, 290), ramp(575, 466, 800, 410), ramp(154, 600, 359, 633), ramp(480, 794, 730, 746)],
+    slag: [slag(497, 245, 56, 154), slag(378, 565, 84, 119)],
+  },
+  {
+    name: 'Reverse angle', hint: 'Read the slope before tucking. A good line starts early.',
+    start: 620, floor: 1080, tray: [159, 585],
+    ramps: [ramp(415, 276, 745, 208), ramp(175, 451, 387, 504), ramp(527, 687, 793, 621), ramp(194, 841, 414, 890)],
+    slag: [slag(290, 232, 72, 139), slag(445, 478, 60, 124), slag(447, 664, 60, 137)],
+  },
+  {
+    name: 'Heavy fall', hint: 'Give yourself room to steer before the short ramps.',
+    start: 488, floor: 1250, tray: [342, 689],
+    ramps: [ramp(375, 320, 592, 364), ramp(625, 592, 797, 554), ramp(250, 766, 407, 808), ramp(570, 999, 759, 961)],
+    slag: [slag(619, 322, 64, 146), slag(480, 560, 85, 123), slag(434, 801, 70, 178)],
+  },
+  {
+    name: 'Foundry run', hint: 'Link the anvils into one run, then straighten into the tray.',
+    start: 440, floor: 1430, tray: [260, 702],
+    ramps: [ramp(267, 228, 550, 283), ramp(606, 441, 813, 398), ramp(199, 594, 410, 637),
+      ramp(577, 835, 780, 793), ramp(209, 1015, 431, 1060), ramp(565, 1213, 759, 1173)],
+    slag: [slag(580, 246, 62, 126), slag(465, 410, 65, 126), slag(458, 600, 72, 119), slag(428, 813, 74, 120)],
+  },
+];
+
+mountGame({
+  id: 'rivet-drop',
+  title: 'Rivet Drop',
+  tagline: 'Fall hard. Bounce clean.',
+  controls: '← → steer · ↓ tuck',
+  accent: '#ffc074',
+  levels: courses.map(({name, hint}) => ({name, hint})),
+  setup({ctx, input, win, lose, hint, sfx, settings}) {
+    let course;
+    let player;
+    let particles;
+    let trail;
+    let camera;
+    let elapsed;
+    let hits;
+    let tucked;
+    let impacts;
+    let trailClock;
+    let ended;
+    let shake;
+
+    function start(index) {
+      course = {...courses[index], slag: courses[index].slag.map(piece => ({...piece, broken: false}))};
+      player = {x: course.start, y: 42, vx: 0, vy: 0, angle: 0};
+      particles = [];
+      trail = [];
+      camera = 0;
+      elapsed = 0;
+      hits = 0;
+      tucked = false;
+      impacts = 0;
+      trailClock = 0;
+      ended = false;
+      shake = 0;
+    }
+
+    function spray(x, y, color, count, direction = 0) {
+      for (let i = 0; i < count; i++) {
+        const life = 0.22 + Math.random() * 0.42;
+        particles.push({
+          x, y, color, life, startLife: life,
+          vx: direction + (Math.random() - 0.5) * 500,
+          vy: -40 - Math.random() * 310,
+          size: 2 + Math.random() * 5,
+        });
+      }
+    }
+
+    function bounce(oldX, oldY) {
+      if (player.vy <= 0) return;
+      for (const rail of course.ramps) {
+        const slope = (rail.y2 - rail.y1) / (rail.x2 - rail.x1);
+        const oldSide = oldY + RADIUS - (rail.y1 + (oldX - rail.x1) * slope);
+        const newSide = player.y + RADIUS - (rail.y1 + (player.x - rail.x1) * slope);
+        if (oldSide > 0 || newSide < 0 || newSide === oldSide) continue;
+        const ratio = -oldSide / (newSide - oldSide);
+        const contactX = oldX + (player.x - oldX) * ratio;
+        if (contactX < rail.x1 - 5 || contactX > rail.x2 + 5) continue;
+        const power = player.vy;
+        const direction = Math.sign(slope);
+        player.y = rail.y1 + (contactX - rail.x1) * slope - RADIUS - 2;
+        player.x = contactX;
+        player.vx = direction * (tucked ? Math.min(670, 190 + power * 0.63) : 95 + power * 0.24);
+        player.vy = -(tucked ? 158 + power * 0.12 : 96 + power * 0.08);
+        const hard = tucked;
+        tucked = false;
+        impacts++;
+        shake = hard ? 0.14 : 0.06;
+        spray(contactX, player.y + RADIUS, '#ffba5d', hard ? 26 : 11, direction * 170);
+        sfx(hard ? 'hit' : 'click');
+        if (impacts === 1) hint(hard ? 'Now steer into the next landing.' : 'A soft bounce works. Tap ↓ next time for more speed.');
+        break;
+      }
+    }
+
+    function step(dt) {
+      const direction = Number(input.down('ArrowRight')) - Number(input.down('ArrowLeft'));
+      if (direction) {
+        player.vx += direction * (tucked ? 180 : 970) * dt;
+        player.vx = clamp(player.vx, -690, 690);
+      } else {
+        player.vx *= Math.exp(-dt * (tucked ? 0.13 : 0.7));
+      }
+      player.vy = Math.min(tucked ? 1060 : 594, player.vy + (tucked ? 1650 : 780) * dt);
+      const oldX = player.x;
+      const oldY = player.y;
+      player.x += player.vx * dt;
+      player.y += player.vy * dt;
+      player.angle += player.vx * dt * 0.025;
+      if (player.x < LEFT + RADIUS || player.x > RIGHT - RADIUS) {
+        player.x = clamp(player.x, LEFT + RADIUS, RIGHT - RADIUS);
+        player.vx *= -0.4;
+      }
+      bounce(oldX, oldY);
+
+      for (const piece of course.slag) {
+        if (piece.broken || player.x + RADIUS < piece.x || player.x - RADIUS > piece.x + piece.w ||
+            player.y + RADIUS < piece.y || player.y - RADIUS > piece.y + piece.h) continue;
+        if (Math.abs(player.vx) > 295 || (tucked && player.vy > 450)) {
+          piece.broken = true;
+          hits++;
+          shake = 0.12;
+          spray(player.x, player.y, '#ffad4e', 38, player.vx * 0.32);
+          sfx('score');
+          hint('Clean break. Aim for the catch tray.');
+        } else if (oldX <= piece.x || oldX >= piece.x + piece.w) {
+          player.x = oldX <= piece.x ? piece.x - RADIUS - 1 : piece.x + piece.w + RADIUS + 1;
+          player.vx *= -0.35;
+        } else {
+          player.x = oldX < piece.x + piece.w / 2 ? piece.x - RADIUS - 1 : piece.x + piece.w + RADIUS + 1;
+          player.vx = 0;
+        }
+      }
+
+      if (player.y + RADIUS >= course.floor) {
+        ended = true;
+        if (player.x >= course.tray[0] && player.x <= course.tray[1]) {
+          win(hits ? 'Tray caught · ' + hits + ' slag cleared' : 'Tray caught. Try the faster line.');
+        } else {
+          lose('You missed the tray. Move toward its lit edge earlier.');
+        }
+      }
+    }
+
+    function update(dt) {
+      if (!course || ended) return;
+      elapsed += dt;
+      if (input.pressed('ArrowDown') && !tucked) {
+        tucked = true;
+        player.vy = Math.max(player.vy, 260);
+        sfx('click');
+      }
+      const steps = Math.max(1, Math.ceil(dt / 0.009));
+      for (let i = 0; i < steps && !ended; i++) step(dt / steps);
+      const target = clamp(player.y - 182 + Math.max(player.vy, 0) * 0.13, 0, course.floor - HEIGHT + 126);
+      camera += (target - camera) * Math.min(1, dt * 8);
+      shake = Math.max(0, shake - dt);
+      trailClock += dt;
+      if (trailClock >= 0.027) {
+        trail.unshift({x: player.x, y: player.y, hot: tucked || Math.abs(player.vx) > 300});
+        if (trail.length > 13) trail.pop();
+        trailClock = 0;
+      }
+      for (const spark of particles) {
+        spark.x += spark.vx * dt;
+        spark.y += spark.vy * dt;
+        spark.vy += 730 * dt;
+        spark.life -= dt;
+      }
+      particles = particles.filter(spark => spark.life > 0);
+    }
+
+    function drawRamp(rail) {
+      const {x1, y1, x2, y2} = rail;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x2 - 11, y2 + 30);
+      ctx.lineTo(x1 + 14, y1 + 30);
+      ctx.closePath();
+      ctx.fillStyle = '#4b3c3b';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.strokeStyle = '#ffe2b3';
+      ctx.lineWidth = 6;
+      ctx.stroke();
+      ctx.translate(x1 + (x2 - x1) * 0.5, y1 + (y2 - y1) * 0.5 + 18);
+      ctx.rotate(Math.atan2(y2 - y1, x2 - x1));
+      ctx.fillStyle = '#e1a35e';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 13px system-ui';
+      ctx.fillText(y2 > y1 ? '›  ›  ›' : '‹  ‹  ‹', 0, 4);
+    }
+
+    function drawSlag(piece) {
+      if (piece.broken) return;
+      const fill = ctx.createLinearGradient(piece.x, piece.y, piece.x + piece.w, piece.y + piece.h);
+      fill.addColorStop(0, '#ffbb5c');
+      fill.addColorStop(0.37, '#bd5e35');
+      fill.addColorStop(1, '#67302d');
+      ctx.fillStyle = fill;
+      ctx.fillRect(piece.x, piece.y, piece.w, piece.h);
+      ctx.strokeStyle = 'rgba(255,224,150,.63)';
+      ctx.lineWidth = 1.5;
+      for (let y = 0; y < piece.h; y += 28) {
+        ctx.beginPath();
+        ctx.moveTo(piece.x, piece.y + y + 5);
+        ctx.lineTo(piece.x + piece.w * 0.42, piece.y + y + 19);
+        ctx.lineTo(piece.x + piece.w * 0.73, piece.y + y + 8);
+        ctx.lineTo(piece.x + piece.w, piece.y + y + 19);
+        ctx.stroke();
+      }
+    }
+
+    function render() {
+      if (!course) return;
+      const background = ctx.createRadialGradient(480, 306, 30, 480, 306, 540);
+      background.addColorStop(0, '#342328');
+      background.addColorStop(1, '#100f19');
+      ctx.fillStyle = background;
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      ctx.save();
+      const offset = settings.reducedMotion ? 0 : Math.sin(elapsed * 162) * shake * 44;
+      ctx.translate(0, -camera + offset);
+      const near = Math.floor(camera / 76) * 76;
+      for (let y = near - 76; y < near + HEIGHT + 152; y += 76) {
+        ctx.fillStyle = '#35252b';
+        ctx.fillRect(0, y, LEFT - 6, 11);
+        ctx.fillRect(RIGHT + 6, y, WIDTH - RIGHT, 11);
+        ctx.fillStyle = '#794137';
+        ctx.fillRect(LEFT - 24, y + 15, 13, 3);
+        ctx.fillRect(RIGHT + 11, y + 15, 13, 3);
+      }
+      ctx.fillStyle = '#53393c';
+      ctx.fillRect(LEFT - 7, near - 76, 7, HEIGHT + 228);
+      ctx.fillRect(RIGHT, near - 76, 7, HEIGHT + 228);
+      for (const rail of course.ramps) {
+        ctx.save();
+        drawRamp(rail);
+        ctx.restore();
+      }
+      for (const piece of course.slag) drawSlag(piece);
+
+      const [left, right] = course.tray;
+      ctx.fillStyle = '#4c2429';
+      ctx.fillRect(LEFT, course.floor, RIGHT - LEFT, 116);
+      ctx.fillStyle = '#547b68';
+      ctx.fillRect(left, course.floor, right - left, 20);
+      ctx.fillStyle = '#c8f1bc';
+      ctx.fillRect(left, course.floor - 4, right - left, 5);
+      ctx.fillStyle = '#172619';
+      ctx.font = 'bold 12px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('CATCH TRAY', (left + right) / 2, course.floor + 14);
+
+      for (let i = trail.length - 1; i >= 0; i--) {
+        const point = trail[i];
+        ctx.globalAlpha = (1 - i / trail.length) * (point.hot ? 0.34 : 0.11);
+        ctx.fillStyle = point.hot ? '#ffe6a0' : '#f5ab77';
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, Math.max(2, 13 - i * 0.82), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      for (const spark of particles) {
+        ctx.globalAlpha = spark.life / spark.startLife;
+        ctx.fillStyle = spark.color;
+        ctx.fillRect(spark.x, spark.y, spark.size, spark.size * 0.58);
+      }
+      ctx.globalAlpha = 1;
+      ctx.translate(player.x, player.y);
+      ctx.rotate(player.angle);
+      const shell = ctx.createLinearGradient(-18, -16, 14, 17);
+      shell.addColorStop(0, '#fff0b1');
+      shell.addColorStop(.45, tucked ? '#ff9b51' : '#e6ae76');
+      shell.addColorStop(1, '#a54c38');
+      ctx.fillStyle = shell;
+      ctx.strokeStyle = '#ffebb9';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-RADIUS, tucked ? -12 : -16, 30, tucked ? 24 : 32, tucked ? 6 : 9);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#5f3336';
+      ctx.fillRect(-7, -3, 14, 5);
+      ctx.restore();
+
+      ctx.fillStyle = 'rgba(20, 15, 21, .82)';
+      ctx.fillRect(22, 18, 160, 42);
+      ctx.fillStyle = '#ffc074';
+      ctx.textAlign = 'left';
+      ctx.font = 'bold 15px system-ui';
+      ctx.fillText(hits + ' SLAG  /  ' + elapsed.toFixed(1) + 's', 35, 45);
+    }
+
+    return {start, update, render};
+  },
+});
+</script>
+</body>
+</html>

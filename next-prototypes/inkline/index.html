@@ -1,0 +1,1302 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Inkline</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #17110e;
+    }
+  </style>
+</head>
+<body>
+<script type="module">
+import { mountGame } from '../../base/arcade-kit.js';
+
+const W = 960;
+const H = 540;
+const BELT_Y = 104;
+const BELT_H = 324;
+const BELT_BOTTOM = BELT_Y + BELT_H;
+const BELT_CENTER_Y = BELT_Y + BELT_H / 2;
+
+const MIN_R = 10;
+const MAX_R = 92;
+const GROW_RATE = 66;
+const PRESS_COOLDOWN = 0.17;
+const STORAGE_RECORDS_KEY = 'qashan.arcade:inkline:records';
+
+const PALETTE = {
+  benchTop: '#241a15',
+  benchBottom: '#18110d',
+  beltBase: '#2d2622',
+  beltDark: '#231d1a',
+  beltTrack: '#382f2a',
+  brass: '#c99b52',
+  brassDark: '#7c5928',
+  brassLight: '#ecd093',
+  inkRed: '#ce3b27',
+  inkRedDark: '#8f2214',
+  inkBlue: '#214b78',
+  inkTeal: '#1f5e4d',
+  inkCharcoal: '#241c18',
+  creamText: '#f6ebd8',
+  mutedText: '#bba890',
+};
+
+const PARCEL_STYLES = {
+  kraft: { fill: '#d6ae78', shade: '#bd925b', edge: '#8a6236', tape: '#c5995e', dot: '#3a291e' },
+  vellum: { fill: '#f0e2c9', shade: '#dcc8a8', edge: '#a68d6c', tape: '#d96e52', dot: '#2e2621' },
+  manila: { fill: '#e5bf74', shade: '#cca253', edge: '#8d692c', tape: '#b88b41', dot: '#362717' },
+  news: { fill: '#dfd2be', shade: '#c7b8a0', edge: '#837664', tape: '#365878', dot: '#23272b' },
+};
+
+const LEVELS = [
+  {
+    name: 'First Proof',
+    hint: 'Hold mouse over the dotted seal to grow the ink ring, follow the parcel, and release to match.',
+    beltSpeed: 46,
+    need: 2,
+    tutorial: true,
+    parcels: [
+      { x: 190, y: BELT_CENTER_Y, w: 176, h: 132, style: 'kraft', ink: PALETTE.inkRed, seals: [{ ox: 0, oy: 0, r: 38, motif: 'sunburst' }] },
+      { x: -125, y: BELT_CENTER_Y, w: 176, h: 132, style: 'kraft', ink: PALETTE.inkRed, seals: [{ ox: 0, oy: 0, r: 38, motif: 'sunburst' }] },
+      { x: -440, y: BELT_CENTER_Y, w: 176, h: 132, style: 'kraft', ink: PALETTE.inkRed, seals: [{ ox: 0, oy: 0, r: 38, motif: 'sunburst' }] },
+    ],
+  },
+  {
+    name: 'Twin Gauges',
+    hint: 'Match small seals with a quick hold and large seals with a steady track.',
+    beltSpeed: 64,
+    need: 3,
+    parcels: [
+      { x: 145, y: BELT_CENTER_Y - 36, w: 148, h: 112, style: 'vellum', ink: PALETTE.inkRed, seals: [{ ox: 0, oy: 0, r: 24, motif: 'star' }] },
+      { x: -95, y: BELT_CENTER_Y + 34, w: 196, h: 150, style: 'kraft', ink: PALETTE.inkBlue, seals: [{ ox: 0, oy: 0, r: 56, motif: 'cog' }] },
+      { x: -345, y: BELT_CENTER_Y - 30, w: 144, h: 112, style: 'manila', ink: PALETTE.inkTeal, seals: [{ ox: 0, oy: 0, r: 25, motif: 'crest' }] },
+      { x: -600, y: BELT_CENTER_Y + 24, w: 202, h: 154, style: 'news', ink: PALETTE.inkRed, seals: [{ ox: 0, oy: 0, r: 58, motif: 'sunburst' }] },
+    ],
+  },
+  {
+    name: 'Double Folio',
+    hint: 'Each folio carries two different seals. Stamp the first, lift, and catch the second.',
+    beltSpeed: 72,
+    need: 5,
+    parcels: [
+      {
+        x: 165, y: BELT_CENTER_Y - 12, w: 234, h: 148, style: 'vellum', ink: PALETTE.inkRed,
+        seals: [
+          { ox: 54, oy: -12, r: 23, motif: 'star' },
+          { ox: -50, oy: 12, r: 40, motif: 'sunburst' },
+        ],
+      },
+      {
+        x: -165, y: BELT_CENTER_Y + 18, w: 248, h: 164, style: 'kraft', ink: PALETTE.inkBlue,
+        seals: [
+          { ox: 54, oy: 6, r: 50, motif: 'cog' },
+          { ox: -58, oy: -18, r: 24, motif: 'crest' },
+        ],
+      },
+      {
+        x: -500, y: BELT_CENTER_Y - 8, w: 246, h: 162, style: 'manila', ink: PALETTE.inkTeal,
+        seals: [
+          { ox: 58, oy: -16, r: 25, motif: 'star' },
+          { ox: -48, oy: 12, r: 54, motif: 'sunburst' },
+        ],
+      },
+    ],
+  },
+  {
+    name: 'Express Belt',
+    hint: 'Fast conveyor! Start charging slightly ahead and glide with the parcel.',
+    beltSpeed: 108,
+    need: 4,
+    parcels: [
+      { x: 130, y: BELT_CENTER_Y - 58, w: 146, h: 110, style: 'news', ink: PALETTE.inkRed, seals: [{ ox: 0, oy: 0, r: 24, motif: 'star' }] },
+      { x: -130, y: BELT_CENTER_Y + 52, w: 176, h: 134, style: 'kraft', ink: PALETTE.inkBlue, seals: [{ ox: 0, oy: 0, r: 42, motif: 'cog' }] },
+      { x: -410, y: BELT_CENTER_Y - 22, w: 204, h: 154, style: 'vellum', ink: PALETTE.inkRed, seals: [{ ox: 0, oy: 0, r: 58, motif: 'sunburst' }] },
+      { x: -690, y: BELT_CENTER_Y + 58, w: 152, h: 114, style: 'manila', ink: PALETTE.inkTeal, seals: [{ ox: 0, oy: 0, r: 28, motif: 'crest' }] },
+      { x: -960, y: BELT_CENTER_Y - 40, w: 184, h: 142, style: 'kraft', ink: PALETTE.inkRed, seals: [{ ox: 0, oy: 0, r: 48, motif: 'sunburst' }] },
+    ],
+  },
+  {
+    name: 'Staggered Run',
+    hint: 'Tightly staggered orders with wide swings between tiny and oversized seals.',
+    beltSpeed: 92,
+    need: 5,
+    parcels: [
+      { x: 140, y: BELT_CENTER_Y + 56, w: 144, h: 106, style: 'manila', ink: PALETTE.inkRed, seals: [{ ox: 0, oy: 0, r: 22, motif: 'star' }] },
+      {
+        x: -135, y: BELT_CENTER_Y - 22, w: 246, h: 162, style: 'kraft', ink: PALETTE.inkBlue,
+        seals: [
+          { ox: 56, oy: -16, r: 26, motif: 'crest' },
+          { ox: -48, oy: 12, r: 56, motif: 'cog' },
+        ],
+      },
+      { x: -425, y: BELT_CENTER_Y + 40, w: 206, h: 162, style: 'vellum', ink: PALETTE.inkRed, seals: [{ ox: 0, oy: 0, r: 65, motif: 'sunburst' }] },
+      {
+        x: -725, y: BELT_CENTER_Y - 28, w: 242, h: 156, style: 'news', ink: PALETTE.inkTeal,
+        seals: [
+          { ox: 54, oy: 12, r: 44, motif: 'cog' },
+          { ox: -58, oy: -18, r: 23, motif: 'star' },
+        ],
+      },
+    ],
+  },
+  {
+    name: 'Evening Dispatch',
+    hint: 'Final rush: brisk belt, mixed double folios, and full-range seal sizes.',
+    beltSpeed: 114,
+    need: 6,
+    parcels: [
+      { x: 130, y: BELT_CENTER_Y - 56, w: 144, h: 106, style: 'vellum', ink: PALETTE.inkRed, seals: [{ ox: 0, oy: 0, r: 22, motif: 'star' }] },
+      {
+        x: -155, y: BELT_CENTER_Y + 34, w: 236, h: 150, style: 'kraft', ink: PALETTE.inkBlue,
+        seals: [
+          { ox: 54, oy: 10, r: 40, motif: 'cog' },
+          { ox: -58, oy: -16, r: 24, motif: 'crest' },
+        ],
+      },
+      { x: -450, y: BELT_CENTER_Y - 38, w: 208, h: 164, style: 'manila', ink: PALETTE.inkRed, seals: [{ ox: 0, oy: 0, r: 66, motif: 'sunburst' }] },
+      {
+        x: -755, y: BELT_CENTER_Y + 28, w: 244, h: 158, style: 'news', ink: PALETTE.inkTeal,
+        seals: [
+          { ox: 56, oy: -18, r: 25, motif: 'star' },
+          { ox: -50, oy: 12, r: 54, motif: 'sunburst' },
+        ],
+      },
+      { x: -1055, y: BELT_CENTER_Y - 46, w: 184, h: 140, style: 'kraft', ink: PALETTE.inkRed, seals: [{ ox: 0, oy: 0, r: 46, motif: 'crest' }] },
+    ],
+  },
+];
+
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+function loadRecords() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_RECORDS_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveRecord(levelIndex, perfectCount, totalSealed, elapsed) {
+  const records = loadRecords();
+  const prev = records[levelIndex];
+  const score = perfectCount * 100 + totalSealed * 20 - Math.round(elapsed);
+  if (!prev || score > prev.score) {
+    records[levelIndex] = { score, perfectCount, totalSealed, time: Number(elapsed.toFixed(1)) };
+    try {
+      localStorage.setItem(STORAGE_RECORDS_KEY, JSON.stringify(records));
+    } catch {}
+  }
+}
+
+function createAudio(settings) {
+  let ctx = null;
+  function ensure() {
+    if (settings.muted) return null;
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!Audio) return null;
+    ctx ??= new Audio();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    return ctx.state === 'running' ? ctx : null;
+  }
+
+  function unlock() {
+    ensure();
+  }
+
+  function thump(freqStart, freqEnd, dur, gainPeak, type = 'triangle') {
+    const ac = ensure();
+    if (!ac) return;
+    const now = ac.currentTime;
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(25, freqEnd), now + dur);
+    gain.gain.setValueAtTime(gainPeak, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(gain).connect(ac.destination);
+    osc.start(now);
+    osc.stop(now + dur);
+  }
+
+  function stampSuccess(perfect) {
+    thump(150, 52, 0.11, 0.14, 'triangle');
+    const ac = ensure();
+    if (!ac) return;
+    const now = ac.currentTime;
+    const notes = perfect ? [523.25, 659.25, 783.99] : [440, 587.33];
+    notes.forEach((freq, idx) => {
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      const start = now + 0.02 + idx * 0.045;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.06, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.17);
+      osc.connect(gain).connect(ac.destination);
+      osc.start(start);
+      osc.stop(start + 0.18);
+    });
+  }
+
+  function stampSmear() {
+    thump(130, 42, 0.18, 0.15, 'sawtooth');
+    thump(98, 48, 0.2, 0.1, 'square');
+  }
+
+  function beltBlot() {
+    thump(110, 56, 0.1, 0.09, 'triangle');
+  }
+
+  function chargeStart() {
+    thump(220, 310, 0.06, 0.04, 'sine');
+  }
+
+  return { unlock, stampSuccess, stampSmear, beltBlot, chargeStart };
+}
+
+function tolerancesFor(r) {
+  return {
+    posTol: 8 + r * 0.16,
+    sizeTol: 5 + r * 0.14,
+  };
+}
+
+function drawRoundedRect(ctx, x, y, w, h, rad) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, rad);
+}
+
+function drawSealGraphic(ctx, x, y, r, color, motif, alpha = 1) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+
+  // Crisp outer double press ring
+  ctx.lineWidth = Math.max(2.2, r * 0.1);
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.lineWidth = Math.max(1.2, r * 0.045);
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2);
+  ctx.stroke();
+
+  if (motif === 'sunburst') {
+    const teeth = 16;
+    ctx.lineWidth = Math.max(1.3, r * 0.055);
+    for (let i = 0; i < teeth; i++) {
+      const a = (i / teeth) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * r * 0.56, Math.sin(a) * r * 0.56);
+      ctx.lineTo(Math.cos(a) * r * 0.74, Math.sin(a) * r * 0.74);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (motif === 'cog') {
+    const notches = 10;
+    ctx.lineWidth = Math.max(1.5, r * 0.065);
+    for (let i = 0; i < notches; i++) {
+      const a = (i / notches) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.58, a - 0.12, a + 0.12);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.36, 0);
+    ctx.lineTo(r * 0.36, 0);
+    ctx.moveTo(0, -r * 0.36);
+    ctx.lineTo(0, r * 0.36);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.18, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (motif === 'star') {
+    const pts = 5;
+    ctx.beginPath();
+    for (let i = 0; i < pts * 2; i++) {
+      const rad = i % 2 === 0 ? r * 0.54 : r * 0.23;
+      const a = (i / (pts * 2)) * Math.PI * 2 - Math.PI / 2;
+      if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    // 'crest' diamond + bars
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.52);
+    ctx.lineTo(r * 0.44, 0);
+    ctx.lineTo(0, r * 0.52);
+    ctx.lineTo(-r * 0.44, 0);
+    ctx.closePath();
+    ctx.lineWidth = Math.max(1.5, r * 0.065);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.17, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawSmearGraphic(ctx, smear, inkColor) {
+  ctx.save();
+  ctx.translate(smear.x, smear.y);
+  ctx.fillStyle = inkColor;
+  ctx.strokeStyle = inkColor;
+
+  // Drag streak from conveyor motion + offset
+  const streakLen = Math.max(18, smear.r * 0.9 + 18);
+  ctx.globalAlpha = 0.42;
+  ctx.beginPath();
+  ctx.ellipse(-streakLen * 0.35, smear.dragDy * 0.3, streakLen * 0.65, Math.max(8, smear.r * 0.55), smear.tilt, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Botched ring / blob
+  ctx.globalAlpha = 0.85;
+  ctx.lineWidth = Math.max(3, smear.r * 0.18);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, smear.r * 1.04, smear.r * 0.88, smear.tilt, 0.25, Math.PI * 2 - 0.1);
+  ctx.stroke();
+
+  // Splat drops
+  for (const drop of smear.drops) {
+    ctx.globalAlpha = drop.a;
+    ctx.beginPath();
+    ctx.arc(drop.dx, drop.dy, drop.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Bold ruined X slash across the smear
+  ctx.globalAlpha = 0.72;
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  const xr = Math.min(18, Math.max(10, smear.r * 0.45));
+  ctx.beginPath();
+  ctx.moveTo(-xr, -xr);
+  ctx.lineTo(xr, xr);
+  ctx.moveTo(xr, -xr);
+  ctx.lineTo(-xr, xr);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+mountGame({
+  id: 'inkline',
+  title: 'Inkline',
+  tagline: 'Hold to grow your rubber stamp, track the moving parcel, and release cleanly on the dotted seal.',
+  controls: 'Mouse only · move to aim · hold to grow stamp · release to print',
+  accent: '#e8684a',
+  mode: '2d',
+  levels: LEVELS.map(({ name, hint }) => ({ name, hint })),
+  setup({ ctx, input, win, lose, hint, settings }) {
+    const audio = createAudio(settings);
+    let state = null;
+
+    function makeSeal(s, parcelIdx, sealIdx) {
+      return {
+        id: `${parcelIdx}-${sealIdx}`,
+        ox: s.ox,
+        oy: s.oy,
+        r: s.r,
+        motif: s.motif,
+        status: 'pending', // 'pending' | 'sealed' | 'smeared' | 'missed'
+        perfect: false,
+        printOffsetX: 0,
+        printOffsetY: 0,
+        printR: s.r,
+        smear: null,
+        stampAnim: 0,
+        pulse: 0,
+      };
+    }
+
+    function start(levelIndex) {
+      const def = LEVELS[levelIndex];
+      const parcels = def.parcels.map((p, idx) => ({
+        id: idx,
+        x: p.x,
+        y: p.y,
+        w: p.w,
+        h: p.h,
+        style: p.style,
+        ink: p.ink,
+        seals: p.seals.map((s, sIdx) => makeSeal(s, idx, sIdx)),
+        strayBlots: [],
+      }));
+      const totalSeals = parcels.reduce((sum, p) => sum + p.seals.length, 0);
+      state = {
+        levelIndex,
+        def,
+        parcels,
+        totalSeals,
+        maxSpoiled: totalSeals - def.need,
+        sealed: 0,
+        perfects: 0,
+        spoiled: 0,
+        elapsed: 0,
+        beltScroll: 0,
+        rollerAngle: 0,
+        charging: false,
+        chargeR: MIN_R,
+        overcharged: false,
+        pressTimer: 0,
+        pressPos: { x: W / 2, y: BELT_CENTER_Y, r: MIN_R, ink: PALETTE.inkRed, ok: true },
+        bufferedPress: false,
+        beltBlots: [],
+        particles: [],
+        popups: [],
+        shakeTime: 0,
+        shakeAmp: 0,
+        lastFailReason: '',
+        outcome: null, // { type: 'win' | 'lose', timer: number, message: string }
+        tutorialPromptAlpha: 1,
+        hasHeldOnce: false,
+      };
+      hint(def.hint);
+    }
+
+    function addShake(amp, dur) {
+      if (settings.reducedMotion) return;
+      state.shakeAmp = Math.max(state.shakeAmp, amp);
+      state.shakeTime = Math.max(state.shakeTime, dur);
+    }
+
+    function spawnParticles(x, y, color, count, speedMax) {
+      const total = settings.reducedMotion ? Math.ceil(count / 3) : count;
+      for (let i = 0; i < total; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = 35 + Math.random() * speedMax;
+        state.particles.push({
+          x, y,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          r: 2 + Math.random() * 3.5,
+          color,
+          life: 0.32 + Math.random() * 0.25,
+          maxLife: 0.55,
+        });
+      }
+    }
+
+    function addPopup(x, y, text, color, subtext = '') {
+      state.popups.push({
+        x: clamp(x, 85, W - 85),
+        y: clamp(y, BELT_Y + 26, BELT_BOTTOM - 20),
+        text,
+        subtext,
+        color,
+        life: 1.05,
+        maxLife: 1.05,
+      });
+    }
+
+    function findHoveredPendingSeal(px, py) {
+      let best = null;
+      let bestDist = Infinity;
+      for (const parcel of state.parcels) {
+        if (parcel.x + parcel.w / 2 < 0 || parcel.x - parcel.w / 2 > W) continue;
+        for (const seal of parcel.seals) {
+          if (seal.status !== 'pending') continue;
+          const sx = parcel.x + seal.ox;
+          const sy = parcel.y + seal.oy;
+          const d = Math.hypot(px - sx, py - sy);
+          if (d < bestDist) {
+            bestDist = d;
+            best = { parcel, seal, sx, sy, d };
+          }
+        }
+      }
+      return best;
+    }
+
+    function makeSmearData(ox, oy, r, dragDy) {
+      const drops = [];
+      for (let i = 0; i < 7; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const dist = r * (0.45 + Math.random() * 0.65);
+        drops.push({
+          dx: Math.cos(a) * dist - Math.random() * 12,
+          dy: Math.sin(a) * dist,
+          r: 2 + Math.random() * 4.5,
+          a: 0.5 + Math.random() * 0.4,
+        });
+      }
+      return {
+        x: ox,
+        y: oy,
+        r,
+        dragDy,
+        tilt: (Math.random() - 0.5) * 0.45,
+        drops,
+      };
+    }
+
+    function applyRelease(px, py, stampR) {
+      state.charging = false;
+      state.pressTimer = PRESS_COOLDOWN;
+
+      const candidate = findHoveredPendingSeal(px, py);
+      const captureDist = candidate ? Math.max(46, candidate.seal.r * 1.48) : 0;
+
+      if (candidate && candidate.d <= captureDist) {
+        const { parcel, seal, sx, sy, d } = candidate;
+        const { posTol, sizeTol } = tolerancesFor(seal.r);
+        const sizeDiff = stampR - seal.r;
+        const absSizeDiff = Math.abs(sizeDiff);
+
+        state.pressPos = { x: px, y: py, r: stampR, ink: parcel.ink, ok: false };
+
+        if (d <= posTol && absSizeDiff <= sizeTol) {
+          // Clean seal!
+          const perfect = d <= posTol * 0.45 && absSizeDiff <= sizeTol * 0.45;
+          seal.status = 'sealed';
+          seal.perfect = perfect;
+          seal.printOffsetX = px - sx;
+          seal.printOffsetY = py - sy;
+          seal.printR = stampR;
+          seal.stampAnim = 1;
+          state.sealed += 1;
+          if (perfect) state.perfects += 1;
+
+          state.pressPos.ok = true;
+          audio.stampSuccess(perfect);
+          addShake(perfect ? 4.5 : 3, 0.11);
+          spawnParticles(sx, sy, parcel.ink, perfect ? 18 : 11, perfect ? 145 : 95);
+          addPopup(sx, sy - seal.r - 14, perfect ? 'PERFECT!' : 'SEALED!', parcel.ink);
+
+          if (state.sealed >= state.def.need && !state.outcome) {
+            saveRecord(state.levelIndex, state.perfects, state.sealed, state.elapsed);
+            const msg = `${state.sealed}/${state.def.need} seals printed (${state.perfects} perfect) in ${state.elapsed.toFixed(1)}s.`;
+            state.outcome = { type: 'win', timer: 0.6, message: msg };
+          }
+          return;
+        }
+
+        // Smeared miss on this seal
+        seal.status = 'smeared';
+        seal.stampAnim = 1;
+        seal.smear = makeSmearData(px - sx, py - sy, stampR, (py - sy) * 0.4);
+        state.spoiled += 1;
+
+        let reason = 'Off-center! Follow the moving seal closely.';
+        let tag = 'OFF-CENTER!';
+        if (absSizeDiff > sizeTol && d > posTol) {
+          tag = sizeDiff < 0 ? 'SMALL & OFF!' : 'BIG & OFF!';
+          reason = sizeDiff < 0
+            ? 'Stamp was too small and off-center — hold longer while tracking the seal.'
+            : 'Stamp grew too large and drifted — release right when the ring meets the dots.';
+        } else if (absSizeDiff > sizeTol) {
+          if (sizeDiff < 0) {
+            tag = 'TOO SMALL!';
+            reason = 'Released too early — hold until the ink ring expands to the dotted circle.';
+          } else {
+            tag = 'TOO BIG!';
+            reason = 'Held too long — release as soon as the ink ring matches the dotted circle.';
+          }
+        }
+        state.lastFailReason = reason;
+        audio.stampSmear();
+        addShake(5.5, 0.16);
+        spawnParticles(px, py, parcel.ink, 14, 120);
+        addPopup(px, py - stampR - 10, tag, '#ff6d59');
+        checkLoseCondition();
+        return;
+      }
+
+      // Stray stamp outside any pending seal: lands on parcel margin or conveyor belt
+      state.pressPos = { x: px, y: py, r: stampR, ink: PALETTE.inkRed, ok: false };
+      audio.beltBlot();
+      addShake(2.2, 0.08);
+      spawnParticles(px, py, PALETTE.inkRedDark, 7, 70);
+
+      let landedOnParcel = false;
+      for (const parcel of state.parcels) {
+        if (
+          px >= parcel.x - parcel.w / 2 && px <= parcel.x + parcel.w / 2 &&
+          py >= parcel.y - parcel.h / 2 && py <= parcel.y + parcel.h / 2
+        ) {
+          parcel.strayBlots.push(makeSmearData(px - parcel.x, py - parcel.y, Math.min(stampR, 34), 0));
+          landedOnParcel = true;
+          break;
+        }
+      }
+      if (!landedOnParcel && py >= BELT_Y && py <= BELT_BOTTOM) {
+        state.beltBlots.push(makeSmearData(px, py, Math.min(stampR, 38), 0));
+      }
+      addPopup(px, py - 24, 'MISSED SEAL', '#d49a6a');
+    }
+
+    function checkLoseCondition() {
+      if (state.outcome) return;
+      const remainingPossible = state.parcels.reduce((sum, p) => (
+        sum + p.seals.filter(s => s.status === 'pending').length
+      ), 0);
+      if (state.sealed + remainingPossible < state.def.need) {
+        const msg = state.lastFailReason || 'Too many parcels spoiled before meeting the dispatch quota.';
+        state.outcome = { type: 'lose', timer: 0.78, message: msg };
+      }
+    }
+
+    function update(dt) {
+      if (!state) return;
+
+      // Update visual timers even during outcome beat
+      if (state.shakeTime > 0) state.shakeTime = Math.max(0, state.shakeTime - dt);
+      if (state.pressTimer > 0) state.pressTimer = Math.max(0, state.pressTimer - dt);
+
+      for (let i = state.particles.length - 1; i >= 0; i--) {
+        const pt = state.particles[i];
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        pt.vx *= 0.9;
+        pt.vy *= 0.9;
+        pt.life -= dt;
+        if (pt.life <= 0) state.particles.splice(i, 1);
+      }
+
+      for (let i = state.popups.length - 1; i >= 0; i--) {
+        const pop = state.popups[i];
+        pop.y -= 26 * dt;
+        pop.life -= dt;
+        if (pop.life <= 0) state.popups.splice(i, 1);
+      }
+
+      // Advance conveyor & parcels smoothly
+      const speed = state.def.beltSpeed;
+      state.beltScroll = (state.beltScroll + speed * dt) % 64;
+      state.rollerAngle += (speed * dt) / 22;
+
+      for (const blot of state.beltBlots) {
+        blot.x += speed * dt;
+      }
+      state.beltBlots = state.beltBlots.filter(b => b.x < W + 90);
+
+      for (const parcel of state.parcels) {
+        parcel.x += speed * dt;
+        for (const seal of parcel.seals) {
+          if (seal.stampAnim > 0) seal.stampAnim = Math.max(0, seal.stampAnim - dt * 5.5);
+          if (seal.status === 'pending') {
+            const sx = parcel.x + seal.ox;
+            const sy = parcel.y + seal.oy;
+            if (sx - seal.r > W + 18) {
+              seal.status = 'missed';
+              state.spoiled += 1;
+              state.lastFailReason = 'A parcel rolled past unsealed — track and stamp it before the end of the belt.';
+              audio.stampSmear();
+              addPopup(W - 86, clamp(sy, BELT_Y + 40, BELT_BOTTOM - 30), 'UNSEALED!', '#ff6d59');
+              checkLoseCondition();
+            }
+          }
+        }
+      }
+
+      if (state.outcome) {
+        state.outcome.timer -= dt;
+        if (state.outcome.timer <= 0) {
+          const { type, message } = state.outcome;
+          state.outcome = null;
+          if (type === 'win') win(message);
+          else lose(message);
+        }
+        return;
+      }
+
+      state.elapsed += dt;
+      if (state.hasHeldOnce && state.tutorialPromptAlpha > 0) {
+        state.tutorialPromptAlpha = Math.max(0, state.tutorialPromptAlpha - dt * 2.5);
+      }
+
+      // Pointer input: hold to grow, release to stamp
+      const px = clamp(input.pointer.x, 12, W - 12);
+      const py = clamp(input.pointer.y, 12, H - 12);
+
+      if (input.pointer.pressed) {
+        audio.unlock();
+        if (state.pressTimer <= 0 && !state.charging) {
+          state.charging = true;
+          state.chargeR = MIN_R;
+          state.overcharged = false;
+          state.hasHeldOnce = true;
+          audio.chargeStart();
+        } else if (state.pressTimer > 0) {
+          state.bufferedPress = true;
+        }
+      }
+
+      if (state.bufferedPress && state.pressTimer <= 0 && input.pointer.down && !state.charging) {
+        state.bufferedPress = false;
+        state.charging = true;
+        state.chargeR = MIN_R;
+        state.overcharged = false;
+        state.hasHeldOnce = true;
+        audio.chargeStart();
+      }
+      if (!input.pointer.down) {
+        state.bufferedPress = false;
+      }
+
+      if (state.charging) {
+        state.chargeR = Math.min(MAX_R, state.chargeR + GROW_RATE * dt);
+        if (state.chargeR >= MAX_R) state.overcharged = true;
+
+        if (input.pointer.released || !input.pointer.down) {
+          applyRelease(px, py, state.chargeR);
+        }
+      }
+    }
+
+    function renderWorkbench() {
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, PALETTE.benchTop);
+      grad.addColorStop(1, PALETTE.benchBottom);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+
+      // Subtle print-shop cutting mat / wood plank lines
+      ctx.strokeStyle = 'rgba(255, 224, 178, 0.04)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x <= W; x += 48) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, H);
+        ctx.stroke();
+      }
+
+      // Overhead warm work-lamp glow over stamping area
+      const lamp = ctx.createRadialGradient(W * 0.48, BELT_CENTER_Y, 40, W * 0.48, BELT_CENTER_Y, 440);
+      lamp.addColorStop(0, 'rgba(255, 212, 146, 0.14)');
+      lamp.addColorStop(0.65, 'rgba(255, 185, 110, 0.04)');
+      lamp.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = lamp;
+      ctx.fillRect(0, 0, W, H);
+
+      // Brass registration scale ticks above the belt
+      ctx.fillStyle = 'rgba(232, 198, 138, 0.25)';
+      for (let x = 60; x <= W - 60; x += 20) {
+        const tall = x % 100 === 0 ? 10 : 5;
+        ctx.fillRect(x, BELT_Y - 12 - tall, 1.5, tall);
+      }
+    }
+
+    function renderConveyor() {
+      // Belt drop shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+      ctx.fillRect(0, BELT_BOTTOM + 4, W, 14);
+
+      // Top & bottom brass guide rails
+      const railH = 11;
+      ctx.fillStyle = PALETTE.brassDark;
+      ctx.fillRect(0, BELT_Y - railH, W, railH);
+      ctx.fillRect(0, BELT_BOTTOM, W, railH);
+      ctx.fillStyle = PALETTE.brass;
+      ctx.fillRect(0, BELT_Y - railH + 2, W, 4);
+      ctx.fillRect(0, BELT_BOTTOM + 2, W, 4);
+
+      // Brass bolts along rails
+      for (let x = 36; x < W; x += 96) {
+        for (const ry of [BELT_Y - 5.5, BELT_BOTTOM + 5.5]) {
+          ctx.fillStyle = PALETTE.brassLight;
+          ctx.beginPath();
+          ctx.arc(x, ry, 2.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Main conveyor belt bed
+      const beltGrad = ctx.createLinearGradient(0, BELT_Y, 0, BELT_BOTTOM);
+      beltGrad.addColorStop(0, PALETTE.beltDark);
+      beltGrad.addColorStop(0.12, PALETTE.beltBase);
+      beltGrad.addColorStop(0.88, PALETTE.beltBase);
+      beltGrad.addColorStop(1, PALETTE.beltDark);
+      ctx.fillStyle = beltGrad;
+      ctx.fillRect(0, BELT_Y, W, BELT_H);
+
+      // Moving belt slats & directional chevrons
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, BELT_Y, W, BELT_H);
+      ctx.clip();
+
+      ctx.strokeStyle = PALETTE.beltTrack;
+      ctx.lineWidth = 2;
+      for (let x = -64 + state.beltScroll; x < W + 64; x += 64) {
+        ctx.beginPath();
+        ctx.moveTo(x, BELT_Y);
+        ctx.lineTo(x, BELT_BOTTOM);
+        ctx.stroke();
+
+        // Subtle direction chevron in middle
+        ctx.strokeStyle = 'rgba(232, 198, 138, 0.08)';
+        ctx.beginPath();
+        ctx.moveTo(x - 14, BELT_CENTER_Y - 12);
+        ctx.lineTo(x - 4, BELT_CENTER_Y);
+        ctx.lineTo(x - 14, BELT_CENTER_Y + 12);
+        ctx.stroke();
+        ctx.strokeStyle = PALETTE.beltTrack;
+      }
+
+      // Belt stray ink smudges
+      for (const blot of state.beltBlots) {
+        drawSmearGraphic(ctx, blot, '#9e3124');
+      }
+
+      // Right-side exit warning bar (last chance edge)
+      const exitGrad = ctx.createLinearGradient(W - 90, 0, W, 0);
+      exitGrad.addColorStop(0, 'rgba(206, 59, 39, 0)');
+      exitGrad.addColorStop(1, 'rgba(206, 59, 39, 0.24)');
+      ctx.fillStyle = exitGrad;
+      ctx.fillRect(W - 90, BELT_Y, 90, BELT_H);
+
+      // Painted exit hatch stripes
+      ctx.strokeStyle = 'rgba(232, 150, 90, 0.22)';
+      ctx.lineWidth = 4;
+      for (let y = BELT_Y - 20; y < BELT_BOTTOM + 20; y += 22) {
+        ctx.beginPath();
+        ctx.moveTo(W - 18, y);
+        ctx.lineTo(W + 4, y + 22);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Side brass end-rollers
+      for (const rx of [6, W - 6]) {
+        ctx.fillStyle = '#181310';
+        ctx.fillRect(rx - 8, BELT_Y - 4, 16, BELT_H + 8);
+        ctx.fillStyle = PALETTE.brassDark;
+        ctx.fillRect(rx - 5, BELT_Y + 6, 10, BELT_H - 12);
+      }
+    }
+
+    function renderParcel(parcel, activeMatch) {
+      const x0 = parcel.x - parcel.w / 2;
+      const y0 = parcel.y - parcel.h / 2;
+      if (x0 > W + 40 || x0 + parcel.w < -40) return;
+
+      const ps = PARCEL_STYLES[parcel.style];
+
+      // Parcel drop shadow on belt
+      ctx.fillStyle = 'rgba(10, 7, 5, 0.42)';
+      drawRoundedRect(ctx, x0 + 6, y0 + 8, parcel.w, parcel.h, 7);
+      ctx.fill();
+
+      // Parcel body
+      ctx.fillStyle = ps.fill;
+      drawRoundedRect(ctx, x0, y0, parcel.w, parcel.h, 6);
+      ctx.fill();
+
+      // Subtle inner paper bevel & edge
+      ctx.fillStyle = ps.shade;
+      ctx.fillRect(x0 + 3, y0 + parcel.h - 10, parcel.w - 6, 7);
+      ctx.strokeStyle = ps.edge;
+      ctx.lineWidth = 2;
+      drawRoundedRect(ctx, x0, y0, parcel.w, parcel.h, 6);
+      ctx.stroke();
+
+      // Packaging tape or print-shop corner crop marks
+      ctx.save();
+      ctx.beginPath();
+      drawRoundedRect(ctx, x0, y0, parcel.w, parcel.h, 6);
+      ctx.clip();
+
+      if (parcel.style === 'kraft' || parcel.style === 'manila') {
+        ctx.fillStyle = ps.tape;
+        ctx.globalAlpha = 0.42;
+        ctx.fillRect(x0, y0 + 10, parcel.w, 12);
+        ctx.globalAlpha = 1;
+      } else {
+        // Print-shop registration corner lines
+        ctx.strokeStyle = ps.tape;
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x0 + 7, y0 + 7, parcel.w - 14, parcel.h - 14);
+        ctx.globalAlpha = 1;
+      }
+
+      // Stray smudges on this parcel
+      for (const blot of parcel.strayBlots) {
+        ctx.save();
+        ctx.translate(parcel.x, parcel.y);
+        drawSmearGraphic(ctx, blot, parcel.ink);
+        ctx.restore();
+      }
+
+      // Seals on parcel
+      for (const seal of parcel.seals) {
+        const sx = parcel.x + seal.ox;
+        const sy = parcel.y + seal.oy;
+        const isMatched = activeMatch && activeMatch.seal === seal;
+
+        // Dotted target guide always subtly remains underneath, strong when pending
+        if (seal.status === 'pending') {
+          const { posTol, sizeTol } = tolerancesFor(seal.r);
+          const ready = isMatched && state.charging &&
+            activeMatch.d <= posTol &&
+            Math.abs(state.chargeR - seal.r) <= sizeTol;
+
+          // Faint target paper tint
+          ctx.fillStyle = ready ? 'rgba(206, 59, 39, 0.12)' : 'rgba(40, 28, 18, 0.05)';
+          ctx.beginPath();
+          ctx.arc(sx, sy, seal.r, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Crisp dotted circle
+          const dotCount = Math.max(18, Math.round((seal.r * 2 * Math.PI) / 9));
+          ctx.fillStyle = ready ? parcel.ink : ps.dot;
+          const dotSize = ready ? 2.6 : 2.0;
+          for (let i = 0; i < dotCount; i++) {
+            const a = (i / dotCount) * Math.PI * 2;
+            ctx.beginPath();
+            ctx.arc(sx + Math.cos(a) * seal.r, sy + Math.sin(a) * seal.r, dotSize, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Registration crosshair ticks at center + cardinal edges
+          ctx.strokeStyle = ready ? parcel.ink : ps.dot;
+          ctx.globalAlpha = ready ? 0.85 : 0.45;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(sx - 6, sy);
+          ctx.lineTo(sx + 6, sy);
+          ctx.moveTo(sx, sy - 6);
+          ctx.lineTo(sx, sy + 6);
+          for (let c = 0; c < 4; c++) {
+            const a = (c * Math.PI) / 2;
+            ctx.moveTo(sx + Math.cos(a) * (seal.r - 4), sy + Math.sin(a) * (seal.r - 4));
+            ctx.lineTo(sx + Math.cos(a) * (seal.r + 4), sy + Math.sin(a) * (seal.r + 4));
+          }
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        } else if (seal.status === 'sealed') {
+          // Dotted guide ghost under ink
+          ctx.strokeStyle = ps.dot;
+          ctx.globalAlpha = 0.2;
+          ctx.setLineDash([3, 5]);
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(sx, sy, seal.r, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 1;
+
+          // Bold printed seal with brief punch scale
+          const popScale = 1 + seal.stampAnim * 0.12;
+          ctx.save();
+          ctx.translate(sx + seal.printOffsetX, sy + seal.printOffsetY);
+          ctx.scale(popScale, popScale);
+          drawSealGraphic(ctx, 0, 0, seal.printR, parcel.ink, seal.motif, 0.94);
+          ctx.restore();
+        } else if (seal.status === 'smeared') {
+          // Ruined smeared print over dotted target
+          ctx.strokeStyle = ps.dot;
+          ctx.globalAlpha = 0.35;
+          ctx.setLineDash([4, 5]);
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.arc(sx, sy, seal.r, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 1;
+
+          if (seal.smear) {
+            ctx.save();
+            ctx.translate(sx, sy);
+            drawSmearGraphic(ctx, seal.smear, parcel.ink);
+            ctx.restore();
+          }
+        }
+      }
+
+      ctx.restore();
+    }
+
+    function renderTutorialPrompt() {
+      if (!state.def.tutorial || state.tutorialPromptAlpha <= 0.02) return;
+      const firstParcel = state.parcels[0];
+      if (!firstParcel || firstParcel.seals[0].status !== 'pending') return;
+
+      const x = clamp(firstParcel.x, 155, W - 155);
+      const y = firstParcel.y - firstParcel.h / 2 - 22;
+
+      ctx.save();
+      ctx.globalAlpha = state.tutorialPromptAlpha;
+      const text = 'HOLD & FOLLOW · RELEASE ON DOTS';
+      ctx.font = '700 12px system-ui, -apple-system, sans-serif';
+      const tw = ctx.measureText(text).width + 24;
+      ctx.fillStyle = '#14100ee8';
+      drawRoundedRect(ctx, x - tw / 2, y - 16, tw, 26, 7);
+      ctx.fill();
+      ctx.strokeStyle = PALETTE.brass;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.fillStyle = PALETTE.creamText;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, x, y - 3);
+      ctx.restore();
+    }
+
+    function renderStampCursor(activeMatch) {
+      if (state.outcome) return;
+      const px = clamp(input.pointer.x, 12, W - 12);
+      const py = clamp(input.pointer.y, 12, H - 12);
+
+      // Press-down recovery pulse after release
+      if (state.pressTimer > 0) {
+        const t = state.pressTimer / PRESS_COOLDOWN;
+        ctx.save();
+        ctx.translate(state.pressPos.x, state.pressPos.y);
+        ctx.globalAlpha = t * 0.55;
+        ctx.strokeStyle = state.pressPos.ok ? PALETTE.brassLight : PALETTE.inkRed;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, state.pressPos.r + (1 - t) * 10, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const r = state.charging ? state.chargeR : MIN_R;
+      let inkColor = PALETTE.inkRed;
+      let aligned = false;
+
+      if (activeMatch) {
+        inkColor = activeMatch.parcel.ink;
+        if (state.charging) {
+          const { posTol, sizeTol } = tolerancesFor(activeMatch.seal.r);
+          aligned = activeMatch.d <= posTol && Math.abs(r - activeMatch.seal.r) <= sizeTol;
+        }
+      }
+
+      ctx.save();
+      const jitterX = state.overcharged && !settings.reducedMotion ? (Math.random() - 0.5) * 3 : 0;
+      const jitterY = state.overcharged && !settings.reducedMotion ? (Math.random() - 0.5) * 3 : 0;
+      ctx.translate(px + jitterX, py + jitterY);
+
+      // Hover shadow of stamp handle offset up-right so center remains 100% clear
+      const handleDist = state.charging ? 22 : 30;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(handleDist * 0.72, -handleDist * 0.52, 13, 10, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Wooden handle knob offset slightly up-right
+      ctx.strokeStyle = 'rgba(138, 92, 48, 0.55)';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(4, -4);
+      ctx.lineTo(handleDist * 0.65, -handleDist * 0.55);
+      ctx.stroke();
+      ctx.fillStyle = '#8b4e2b';
+      ctx.strokeStyle = PALETTE.brassLight;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(handleDist * 0.65, -handleDist * 0.55, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      if (state.charging) {
+        // Translucent wet ink preview disk
+        ctx.fillStyle = inkColor;
+        ctx.globalAlpha = aligned ? 0.24 : 0.14;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp growing ink ring
+        ctx.globalAlpha = 0.96;
+        ctx.strokeStyle = aligned ? '#ffe39c' : inkColor;
+        ctx.lineWidth = aligned ? 4.4 : 3.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        if (aligned) {
+          ctx.strokeStyle = inkColor;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(0, 0, r - 3, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Faint inner seal motif preview
+        if (activeMatch) {
+          drawSealGraphic(ctx, 0, 0, r, inkColor, activeMatch.seal.motif, aligned ? 0.45 : 0.22);
+        }
+
+        // Center aiming dot
+        ctx.globalAlpha = 0.95;
+        ctx.fillStyle = aligned ? '#ffe39c' : inkColor;
+        ctx.beginPath();
+        ctx.arc(0, 0, 3, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Idle aiming reticle
+        ctx.strokeStyle = 'rgba(246, 235, 216, 0.85)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(0, 0, MIN_R + 3, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = PALETTE.inkRed;
+        ctx.beginPath();
+        ctx.arc(0, 0, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    function renderParticlesAndPopups() {
+      for (const pt of state.particles) {
+        ctx.save();
+        ctx.globalAlpha = clamp(pt.life / pt.maxLife, 0, 1);
+        ctx.fillStyle = pt.color;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      for (const pop of state.popups) {
+        const a = clamp(pop.life / 0.35, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = a;
+        ctx.font = '800 14px system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#120d0a';
+        ctx.fillText(pop.text, pop.x + 1, pop.y + 1.5);
+        ctx.fillStyle = pop.color;
+        ctx.fillText(pop.text, pop.x, pop.y);
+        ctx.restore();
+      }
+    }
+
+    function renderBenchHUD() {
+      const barY = 456;
+      const barH = 60;
+      ctx.save();
+      ctx.fillStyle = 'rgba(18, 13, 10, 0.88)';
+      drawRoundedRect(ctx, 20, barY, W - 40, barH, 10);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(201, 155, 82, 0.32)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Left: Shift badge
+      ctx.fillStyle = PALETTE.brass;
+      ctx.font = '700 11px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`SHIFT ${state.levelIndex + 1} / ${LEVELS.length}`, 38, barY + 12);
+
+      ctx.fillStyle = PALETTE.creamText;
+      ctx.font = '700 17px system-ui, -apple-system, sans-serif';
+      ctx.fillText(state.def.name, 38, barY + 28);
+
+      // Center: Quota seal pips
+      const centerX = W * 0.5;
+      ctx.fillStyle = PALETTE.mutedText;
+      ctx.font = '700 11px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`QUOTA: ${state.sealed} / ${state.def.need} SEALS`, centerX, barY + 11);
+
+      const pipSpacing = 28;
+      const startPipX = centerX - ((state.def.need - 1) * pipSpacing) / 2;
+      for (let i = 0; i < state.def.need; i++) {
+        const px = startPipX + i * pipSpacing;
+        const py = barY + 38;
+        if (i < state.sealed) {
+          ctx.fillStyle = PALETTE.inkRed;
+          ctx.beginPath();
+          ctx.arc(px, py, 9, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = PALETTE.creamText;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(px - 4, py);
+          ctx.lineTo(px - 1, py + 3);
+          ctx.lineTo(px + 4.5, py - 3);
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = 'rgba(246, 235, 216, 0.35)';
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.arc(px, py, 9, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+
+      // Right: Spoiled parcel tolerance
+      ctx.textAlign = 'right';
+      ctx.fillStyle = PALETTE.mutedText;
+      ctx.font = '700 11px system-ui, -apple-system, sans-serif';
+      ctx.fillText('SPOILED LIMIT', W - 38, barY + 12);
+
+      const spoilColor = state.spoiled > state.maxSpoiled ? '#ff6d59'
+        : state.spoiled === state.maxSpoiled ? '#f2ba5c' : PALETTE.creamText;
+      ctx.fillStyle = spoilColor;
+      ctx.font = '700 17px system-ui, -apple-system, sans-serif';
+      ctx.fillText(`${state.spoiled} / ${state.maxSpoiled}`, W - 38, barY + 28);
+
+      ctx.restore();
+    }
+
+    function render() {
+      if (!state) return;
+      ctx.save();
+      if (state.shakeTime > 0 && !settings.reducedMotion) {
+        const mag = state.shakeAmp * (state.shakeTime / 0.16);
+        ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+      }
+
+      renderWorkbench();
+      renderConveyor();
+
+      const px = clamp(input.pointer.x, 12, W - 12);
+      const py = clamp(input.pointer.y, 12, H - 12);
+      const hovered = findHoveredPendingSeal(px, py);
+      const activeMatch = hovered && hovered.d <= Math.max(46, hovered.seal.r * 1.48) ? hovered : null;
+
+      for (const parcel of state.parcels) {
+        renderParcel(parcel, activeMatch);
+      }
+
+      renderTutorialPrompt();
+      renderParticlesAndPopups();
+      renderStampCursor(activeMatch);
+      renderBenchHUD();
+
+      ctx.restore();
+    }
+
+    return { start, update, render };
+  },
+});
+</script>
+</body>
+</html>
