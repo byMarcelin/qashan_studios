@@ -21,7 +21,7 @@ const server = createServer(async (request, response) => {
   const path = new URL(request.url, 'http://127.0.0.1').pathname;
   if (!path.startsWith(prefix)) return failure(404, 'File not found.');
   const file = path.slice(prefix.length) || 'index.html';
-  if (!/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(html|js|css|json|png)$/.test(file)) {
+  if (!/^(?:[a-zA-Z0-9_-]+\/|[-]?\d+\.\d+\.\d+\/)*[a-zA-Z0-9_-]+\.(html|js|css|json|png)$/.test(file)) {
     return failure(404, 'File not found.');
   }
   try {

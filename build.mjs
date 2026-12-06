@@ -4,8 +4,16 @@ import { fileURLToPath } from 'node:url';
 
 const workspace = await realpath(dirname(fileURLToPath(import.meta.url)));
 const dist = join(workspace, 'dist');
-const directory = 'next-prototypes';
-const { games } = JSON.parse(await readFile(join(workspace, directory, 'catalog.json'), 'utf8'));
+const sources = [
+  { release: '1.0.0', directory: 'action-prototypes', menu: true },
+  { release: '0.0.0', directory: 'maybe next/next-prototypes', menu: true },
+  { release: '-1.0.0', directory: 'archive/solo-prototypes', menu: false, playableOnly: true },
+  { release: '-1.0.0', directory: 'archive/games', menu: false, playableOnly: true },
+];
+const games = (await Promise.all(sources.map(async source => {
+  const { games } = JSON.parse(await readFile(join(workspace, source.directory, 'catalog.json'), 'utf8'));
+  return games.map(game => ({ ...game, ...source }));
+}))).flat();
 const ids = new Set(games.map(game => game.id));
 if (ids.size !== games.length || games.some(game => !/^[a-z0-9-]+$/.test(game.id))) {
   throw new Error('Game IDs must be unique lowercase slugs.');
@@ -41,29 +49,36 @@ await Promise.all([
   copy('base/launcher/index.html', 'index.html'),
   copy('base/launcher/launcher.js'),
   copy('base/launcher/launcher.css'),
+  copy('base/launcher/thumbnails.js'),
   copy('base/launcher/qashan-logo.png'),
   copy('base/launcher/qashan-mark.png'),
   copy('base/playtest-frame.js'),
+  copy('base/runtime.js'),
   copy('base/arcade-kit.js'),
   copy('base/arcade-kit.css'),
 ]);
 
-const available = await Promise.all(games.map(async ({id, title, players}) => {
-  const path = `games/${id}/index.html`;
+const available = (await Promise.all(games.map(async ({id, title, players, directory, release, menu, playableOnly}) => {
+  const path = `${release}/${id}/index.html`;
   const source = join(workspace, directory, id, 'index.html');
   const ready = (await entry(source))?.isFile() ?? false;
+  if (!ready && playableOnly) return null;
   if (ready) {
     const html = await readFile(source, 'utf8');
     const head = /<head(?:\s[^>]*)?>/i;
-    if (!head.test(html)) throw new Error(`Missing <head> in ${source}`);
+    const htmlTag = /<html(?:\s[^>]*)?>/i;
+    const bridge = '\n<script src="../../base/playtest-frame.js"></script>';
+    const withBridge = head.test(html) ? html.replace(head, '$&' + bridge)
+      : html.replace(htmlTag, '$&' + bridge);
+    if (withBridge === html) throw new Error(`Missing document markup in ${source}`);
     const target = join(dist, path);
     await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, html.replace(head, '$&\n<script src="../../base/playtest-frame.js"></script>'));
+    await writeFile(target, withBridge);
   }
-  return { id, title, players, menu: true, ready };
-}));
+  return { id, title, players, release, menu, ready, path: './' + path };
+}))).filter(Boolean);
 
 await mkdir(join(dist, 'games'), { recursive: true });
 await writeFile(join(dist, 'games', 'catalog.json'), `${JSON.stringify({ games: available }, null, 2)}\n`);
 await writeFile(join(dist, '.nojekyll'), '');
-console.log(`Static build ready in dist (${available.filter(game => game.ready).length}/${games.length} games).`);
+console.log(`Static build ready in dist (${available.filter(game => game.ready).length}/${available.length} games).`);

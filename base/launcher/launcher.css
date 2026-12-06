@@ -65,27 +65,67 @@ body {
   box-shadow: 0 18px 60px #08050770;
 }
 
-.setup, .rating-panel { max-width: 49rem; margin-inline: auto; }
-.setup {
-  margin-top: clamp(0rem, 6vh, 4rem);
-  max-width: 63rem;
-  position: relative;
-  isolation: isolate;
+.rating-panel { max-width: 49rem; margin-inline: auto; }
+.library-setup {
   border-top: 3px solid var(--primary);
-  background: linear-gradient(125deg, #35171f, var(--surface) 55%);
+  background: linear-gradient(125deg, #35171f, var(--surface) 38%);
 }
-.setup::before {
-  content: "";
-  position: absolute;
+.version-nav { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1.4rem; }
+.version-nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .65rem .85rem;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: inherit;
+  text-decoration: none;
+}
+.version-nav a[aria-current="page"] { background: var(--primary); border-color: #bd6168; }
+.version-nav a:hover { border-color: var(--accent); }
+.release-number { font-family: ui-monospace, monospace; color: var(--accent); }
+.library-hint { font-size: .9rem; }
+.library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr));
+  gap: 1rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.library-card {
+  display: grid;
+  min-height: 100%;
+  align-content: start;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: inherit;
+  text-align: center;
+  text-decoration: none;
+}
+a.library-card:hover { border-color: var(--accent); background: #2a181e; }
+.library-card bdi { padding: .75rem .5rem; font-weight: 700; }
+.library-card span { padding: 0 .5rem .65rem; font-size: .85rem; }
+.library-thumb {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #0a0708;
+  border-bottom: 1px solid var(--line);
+}
+.library-thumb[src$="qashan-mark.png"] { object-fit: contain; padding: .65rem; }
+.thumbnail-capture {
+  position: fixed;
+  top: 0;
+  left: 0;
   z-index: -1;
-  inset: 0;
-  background: url("./qashan-mark.png") left 1rem center / auto 87% no-repeat;
-  opacity: .13;
+  width: 480px;
+  height: 270px;
+  opacity: 0;
+  border: 0;
   pointer-events: none;
-}
-@media (min-width: 800px) {
-  .setup { padding-inline-end: clamp(14rem, 29vw, 20rem); }
-  .setup::before { opacity: .92; background-size: clamp(12rem, 25vw, 18rem) auto; }
 }
 h1, h2, p { margin: 0; }
 h1 {
@@ -95,7 +135,6 @@ h1 {
 }
 
 p { margin-top: .9rem; line-height: 1.55; }
-.setup > p { max-width: 38rem; }
 .eyebrow {
   margin: 0 0 .65rem;
   color: var(--accent);

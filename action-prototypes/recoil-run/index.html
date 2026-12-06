@@ -781,7 +781,7 @@ mountGame({
           const usedSafe = [...state.landedIds].filter(id => id.startsWith('p') && id !== 'p_fast').length;
           const skipped = Math.max(0, safeCount - usedSafe);
           const routeTag = (state.landedIds.has('p_fast') || skipped > 0)
-            ? `Fast route! (${skipped > 0 ? `${skipped} landing skipped · ` : ''}${state.time.toFixed(1)}s)`
+            ? `Fast route! (${skipped > 0 ? `${skipped} ${skipped === 1 ? 'landing' : 'landings'} skipped · ` : ''}${state.time.toFixed(1)}s)`
             : `Hatch reached! (${state.time.toFixed(1)}s · ${state.kicks} kicks)`;
           win(routeTag);
           return;

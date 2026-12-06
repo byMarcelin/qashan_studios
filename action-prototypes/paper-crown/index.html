@@ -228,10 +228,10 @@ const LEVELS = [
       windup: 0.56,
       active: 0.17,
       pivotPause: 0.70,
-      recovery: 1.02,
+      recovery: 1.24,
       minX: 155,
       y: 432,
-      recoveryElbowDip: 48,
+      recoveryElbowDip: 58,
     },
     stomp: {
       windup: 0.56,
@@ -1139,8 +1139,8 @@ mountGame({
       const playerBox = { x: p.x - PLAYER_W * 0.42, y: p.y - PLAYER_H, w: PLAYER_W * 0.84, h: PLAYER_H };
 
       if (!k.armCut && pose.sweepActiveHit) {
-        const minX = Math.min(pose.bladeTipX, pose.handX);
-        const maxX = Math.max(pose.bladeTipX, pose.elbowX);
+        const minX = Math.min(pose.bladeTipX, pose.handX, pose.elbowX);
+        const maxX = Math.max(pose.bladeTipX, pose.handX, pose.elbowX);
         const sweepBox = {
           x: minX - 8,
           y: Math.min(pose.bladeTipY, pose.handY) - 18,
@@ -1494,10 +1494,6 @@ mountGame({
         ctx.setLineDash([10, 6]);
         ctx.strokeRect(sw.minX, sweepY - 18, pose.shoulderX - sw.minX, 36);
         ctx.setLineDash([]);
-        ctx.fillStyle = dangerPhase ? PALETTE.telegraphDanger : PALETTE.telegraphAmber;
-        ctx.font = '800 11px system-ui, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.fillText(dangerPhase ? '← JUMP!' : '← SWEEP', sw.minX + 8, sweepY - 23);
         ctx.restore();
       }
 
@@ -1681,6 +1677,23 @@ mountGame({
         ctx.lineTo(pose.shoulderX - 28, pose.shoulderY + 20);
         ctx.stroke();
         ctx.setLineDash([]);
+      }
+
+      // Draw sweep telegraph label above limbs so the extended blade never occludes it
+      if (!k.armCut && pose.sweepTelegraph) {
+        const sw = level.sweep;
+        const dur = k.phase === 'sweepPivot' ? sw.pivotPause : sw.windup;
+        const pulse = clamp(1 - k.phaseTimer / dur, 0, 1);
+        const dangerPhase = pulse > 0.72;
+        const sweepLabel = k.phase === 'sweepPivot'
+          ? (dangerPhase ? '→ JUMP!' : '→ BACKSWEEP')
+          : (dangerPhase ? '← JUMP!' : '← SWEEP');
+        ctx.save();
+        ctx.fillStyle = dangerPhase ? PALETTE.telegraphDanger : PALETTE.telegraphAmber;
+        ctx.font = '800 11px system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(sweepLabel, sw.minX + 8, pose.sweepY - 24);
+        ctx.restore();
       }
     }
 

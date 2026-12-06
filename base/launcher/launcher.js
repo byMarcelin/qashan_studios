@@ -1,6 +1,15 @@
+import {loadThumbnails} from "./thumbnails.js";
+
 const app = document.getElementById("app");
 const progress = document.getElementById("progress");
-const storageKey = "qashan.playtest.next:" + location.pathname.replace(/index\.html$/, "");
+const releases = new Map([
+  ["1.0.0", {label: "الألعاب الجديدة", saveSlot: "action"}],
+  ["0.0.0", {label: "الأرشيف", saveSlot: "next"}],
+  ["-1.0.0", {label: "التجارب المستبعدة", saveSlot: "solo"}],
+]);
+const requestedRelease = new URLSearchParams(location.search).get("version");
+const release = releases.has(requestedRelease) ? requestedRelease : "1.0.0";
+const storageKey = "qashan.playtest." + releases.get(release).saveSlot + ":" + location.pathname.replace(/index\.html$/, "");
 const gameMs = 180_000;
 const arabicNumber = new Intl.NumberFormat("ar", {numberingSystem: "arab", useGrouping: false});
 const number = value => arabicNumber.format(value);
@@ -19,6 +28,7 @@ let catalog = [];
 let catalogError = "";
 let session = restore();
 let play = null;
+let stopThumbnails;
 let storageError = false;
 
 function restore() {
@@ -83,6 +93,8 @@ function panel(className, title, subtitle) {
 }
 
 function replaceView(playing = false) {
+  stopThumbnails?.();
+  stopThumbnails = undefined;
   if (play) {
     cancelAnimationFrame(play.request);
     clearTimeout(play.timeout);
@@ -118,8 +130,9 @@ async function readCatalog() {
     if (!response.ok) throw new Error("Catalog unavailable");
     const data = await response.json();
     const items = Array.isArray(data) ? data : data.games;
-    catalog = items.filter(({id, title}) => typeof id === "string" &&
-      /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && typeof title === "string");
+    catalog = items.filter(game => game.release === release && typeof game.id === "string" &&
+      /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(game.id) && typeof game.title === "string" &&
+      game.path === "./" + release + "/" + game.id + "/index.html");
     catalogError = "";
   } catch {
     catalog = [];
@@ -130,8 +143,20 @@ async function readCatalog() {
 function showLobby() {
   replaceView();
   const ready = catalog.filter(game => game.ready === true);
-  const lobby = panel("panel setup", "تجربة الألعاب",
-    "جرّب كل لعبة لمدة ثلاث دقائق بترتيب عشوائي. يتوقف المؤقت أثناء التقييم. قيّم كل لعبة ثم اختر لعبتك المفضلة.");
+  const lobby = panel("panel library-setup", "مكتبة الألعاب",
+    "افتح أي لعبة للعب مباشرة، أو ابدأ تجربة عشوائية لألعاب الإصدار وقيّم كل لعبة بعد اللعب.");
+  const versions = element("nav", "", "version-nav");
+  versions.setAttribute("aria-label", "إصدارات الألعاب");
+  for (const [version, {label}] of releases) {
+    const link = element("a");
+    link.href = "?version=" + version;
+    if (version === release) link.setAttribute("aria-current", "page");
+    const code = element("bdi", version, "release-number");
+    code.dir = "ltr";
+    link.append(element("span", label), code);
+    versions.append(link);
+  }
+  lobby.append(versions);
   const inventory = element("div", "", "inventory");
   for (const [label, value] of [
     ["الألعاب الجاهزة", number(ready.length) + " من " + number(catalog.length)],
@@ -155,7 +180,7 @@ function showLobby() {
     const finished = session.index >= session.order.length;
     actions.append(button(finished ? "عرض النتائج المحفوظة" : "متابعة التجربة المحفوظة", showSession, true));
   }
-  const start = button(session ? "ابدأ تجربة جديدة" : "ابدأ التجربة", () => {
+  const start = button(session ? "ابدأ تجربة عشوائية جديدة" : "ابدأ تجربة عشوائية", () => {
     if (session && !confirm("هل تريد استبدال التجربة المحفوظة وتقييماتها؟")) return;
     session = {
       version: 2, order: shuffle(ready), index: 0, phase: "play",
@@ -170,7 +195,32 @@ function showLobby() {
     await readCatalog();
     showLobby();
   }));
-  lobby.append(actions);
+  lobby.append(actions, element("p", "يمكنك فتح أي لعبة جاهزة في تبويب جديد. يُحفظ التقييم ضمن التجربة العشوائية.", "muted library-hint"));
+  const grid = element("ul", "", "library-grid");
+  grid.setAttribute("aria-label", "ألعاب الإصدار");
+  const previews = [];
+  for (const game of catalog) {
+    const item = element("li");
+    const card = element(game.ready ? "a" : "div", "", "library-card");
+    const image = element("img", "", "library-thumb");
+    image.src = "./base/launcher/qashan-mark.png";
+    image.alt = "";
+    image.width = 320;
+    image.height = 180;
+    card.append(image, element("bdi", game.title));
+    if (game.ready) {
+      card.href = game.path;
+      card.target = "_blank";
+      card.rel = "noopener";
+      previews.push({image, path: game.path});
+    } else {
+      card.append(element("span", "قيد التجهيز", "muted"));
+    }
+    item.append(card);
+    grid.append(item);
+  }
+  if (catalog.length) lobby.append(grid);
+  if (previews.length) stopThumbnails = loadThumbnails(previews);
   if (storageError) lobby.append(element("p", "يتعذّر حفظ التجربة في هذا المتصفح. يمكنك نسخ النتائج أو تنزيلها.", "error"));
 }
 
@@ -185,7 +235,8 @@ function showPlay() {
   const game = session.order[session.index];
   const heading = element("section", "", "play-head");
   const label = element("div");
-  const hasMenu = catalog.some(entry => entry.id === game.id && entry.menu === true);
+  const selectedGame = catalog.find(entry => entry.id === game.id && entry.ready === true);
+  const hasMenu = selectedGame?.menu === true;
   label.append(element("h1", "جرّب اللعبة"), element("p", hasMenu
     ? "ابدأ من قائمة اللعبة. يُحتسب الوقت أثناء اللعب فقط."
     : "اضغط على مفتاح R لإعادة تشغيل اللعبة. انقر على منطقة اللعب إذا توقفت مفاتيح التحكم عن الاستجابة.", "muted"));
@@ -230,12 +281,12 @@ function showPlay() {
     syncPlay();
   });
 
-  if (!catalog.some(entry => entry.id === game.id && entry.ready === true)) {
+  if (!selectedGame) {
     showGameError(view, "هذه اللعبة غير متاحة في النسخة الحالية.");
     return;
   }
   view.timeout = setTimeout(() => showGameError(view, "لم تجهز اللعبة في الوقت المحدد."), 12_000);
-  frame.src = "./games/" + game.id + "/index.html";
+  frame.src = selectedGame.path;
 }
 
 function paintTime(view) {
@@ -436,7 +487,7 @@ function scoredGames() {
 
 function reportText(games) {
   const winner = games.find(game => game.id === session.winner);
-  const header = "نتائج تجربة استوديوهات قعشان · عدد الألعاب " + number(games.length) + " · وقت اللعب " + timeText(playedMs());
+  const header = "نتائج تجربة استوديوهات قعشان · الإصدار " + ltr(release) + " · عدد الألعاب " + number(games.length) + " · وقت اللعب " + timeText(playedMs());
   const listing = games.map((game, i) => {
     const scores = criteria.map(([key, title]) => title + " " + fraction(game.scores[key], 5)).join(" · ");
     return [number(i + 1) + ". " + isolate(game.title) + " — " + fraction(game.total, 25), scores,
@@ -447,6 +498,7 @@ function reportText(games) {
 
 function downloadResults(games) {
   const data = {
+    release,
     playedMinutes: playedMs() / 60_000,
     ratingScale: [0, 5],
     winner: session.winner || null,

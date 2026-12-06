@@ -156,7 +156,7 @@ const UPRIGHT_STOP_DECEL = 26.0;
 const FLOP_SPEED_MULT = 1.05;
 const FLOP_MIN_NUDGE = 0.7;
 const STAND_COOLDOWN = 0.16;
-const SWIPE_DURATION = 0.18;
+const SWIPE_DURATION = 0.16;
 const SWIPE_HALF_ARC = 1.31; // ~75 deg each side (150 deg sweep)
 const CAUGHT_BEAT = 0.48;
 
@@ -184,8 +184,8 @@ const LEVELS = [
     guards: [
       {
         x: -1.65, z: -0.3, angle: Math.PI / 2,
-        sightRange: 5.5, sightHalfAngle: 0.72,
-        reactTime: 0.31, recoveryTime: 0.95, swipeReach: 2.75,
+        sightRange: 5.5, sightHalfAngle: 0.78,
+        reactTime: 0.27, recoveryTime: 0.95, swipeReach: 2.85,
         patrol: { type: 'scan', baseAngle: Math.PI / 2, sweepAngle: 0.05, speed: 1.1, pause: 0.45 },
       },
     ],
@@ -202,15 +202,15 @@ const LEVELS = [
     ],
     obstacles: [
       { kind: 'wall', x: -2.4, z: 0.5, w: 7.2, d: 1.5, h: 1.6 },
-      { kind: 'plinth', x: 3.7, z: -4.3, w: 2.3, d: 1.8, h: 1.2, sculpture: 'torus' },
+      { kind: 'plinth', x: 4.4, z: -4.3, w: 3.2, d: 1.8, h: 1.2, sculpture: 'torus' },
       { kind: 'plinth', x: -4.4, z: -2.0, w: 1.4, d: 1.4, h: 1.15, sculpture: 'orb' },
     ],
     guards: [
       {
-        x: 0.35, z: -2.5, angle: 0.68,
-        sightRange: 6.8, sightHalfAngle: 0.56,
-        reactTime: 0.35, recoveryTime: 0.80, swipeReach: 2.40,
-        patrol: { type: 'scan', baseAngle: 0.68, sweepAngle: 0.14, speed: 1.2, pause: 0.45 },
+        x: 0.75, z: -2.4, angle: 0.80,
+        sightRange: 6.8, sightHalfAngle: 0.74,
+        reactTime: 0.27, recoveryTime: 0.80, swipeReach: 2.85,
+        patrol: { type: 'scan', baseAngle: 0.80, sweepAngle: 0.12, speed: 1.2, pause: 0.45 },
       },
     ],
   },
@@ -223,25 +223,27 @@ const LEVELS = [
     exit: { x: 0, z: -6.85, w: 2.5, d: 1.3 },
     zones: [
       { type: 'carpet', x: 0, z: 4.5, w: 9.8, d: 5.2 },
-      { type: 'waxed', x: 0, z: -0.9, w: 6.2, d: 5.6 },
+      { type: 'waxed', x: 0, z: -0.9, w: 4.4, d: 5.6 },
       { type: 'carpet', x: 0, z: -4.8, w: 9.8, d: 2.2 },
     ],
     obstacles: [
-      { kind: 'wall', x: -4.2, z: 0.6, w: 2.1, d: 1.4, h: 1.55 },
-      { kind: 'wall', x: 4.2, z: -1.8, w: 2.1, d: 1.4, h: 1.55 },
+      { kind: 'wall', x: -3.65, z: 0.6, w: 3.2, d: 1.4, h: 1.55 },
+      { kind: 'wall', x: 3.65, z: -1.8, w: 3.2, d: 1.4, h: 1.55 },
+      { kind: 'wall', x: 3.85, z: 0.6, w: 2.8, d: 1.4, h: 1.55 },
+      { kind: 'wall', x: -3.85, z: -1.8, w: 2.8, d: 1.4, h: 1.55 },
     ],
     guards: [
       {
-        x: -2.4, z: 0.6, angle: Math.PI / 2,
-        sightRange: 7.6, sightHalfAngle: 0.48,
-        reactTime: 0.35, recoveryTime: 0.85, swipeReach: 2.40,
-        patrol: { type: 'scan', baseAngle: Math.PI / 2, sweepAngle: 0.08, speed: 1.3, pause: 0.4 },
+        x: -1.65, z: 0.6, angle: Math.PI / 2,
+        sightRange: 5.5, sightHalfAngle: 0.76,
+        reactTime: 0.26, recoveryTime: 0.85, swipeReach: 2.85,
+        patrol: { type: 'scan', baseAngle: Math.PI / 2, sweepAngle: 0.06, speed: 1.3, pause: 0.4 },
       },
       {
-        x: 2.4, z: -1.8, angle: -Math.PI / 2,
-        sightRange: 7.6, sightHalfAngle: 0.48,
-        reactTime: 0.35, recoveryTime: 0.85, swipeReach: 2.40,
-        patrol: { type: 'scan', baseAngle: -Math.PI / 2, sweepAngle: 0.08, speed: 1.3, pause: 0.4 },
+        x: 1.65, z: -1.8, angle: -Math.PI / 2,
+        sightRange: 5.5, sightHalfAngle: 0.76,
+        reactTime: 0.26, recoveryTime: 0.85, swipeReach: 2.85,
+        patrol: { type: 'scan', baseAngle: -Math.PI / 2, sweepAngle: 0.06, speed: 1.3, pause: 0.4 },
       },
     ],
   },
@@ -249,28 +251,30 @@ const LEVELS = [
     name: 'Rotating Spotlight',
     hint: 'Read the sweeping beams. Sprint behind plinths while they turn away, then slide behind the warden.',
     width: 13.0,
-    depth: 14.0,
-    spawn: { x: 0, z: 5.7, angle: Math.PI },
-    exit: { x: 0, z: -6.35, w: 2.5, d: 1.3 },
+    depth: 15.0,
+    spawn: { x: 0, z: 6.3, angle: Math.PI },
+    exit: { x: 0, z: -6.85, w: 2.5, d: 1.3 },
     zones: [
-      { type: 'waxed', x: 0, z: -0.5, w: 3.2, d: 4.8 },
+      { type: 'waxed', x: 0, z: -0.6, w: 3.2, d: 4.8 },
     ],
     obstacles: [
-      { kind: 'plinth', x: -3.2, z: 0.2, w: 2.0, d: 1.8, h: 1.25, sculpture: 'prism' },
-      { kind: 'plinth', x: 3.2, z: 0.2, w: 2.0, d: 1.8, h: 1.25, sculpture: 'orb' },
+      { kind: 'plinth', x: -3.2, z: 0.1, w: 2.0, d: 1.8, h: 1.25, sculpture: 'prism' },
+      { kind: 'plinth', x: 3.2, z: 0.1, w: 2.0, d: 1.8, h: 1.25, sculpture: 'orb' },
+      { kind: 'wall', x: -5.4, z: -2.6, w: 2.2, d: 1.3, h: 1.55 },
+      { kind: 'wall', x: 5.4, z: -2.6, w: 2.2, d: 1.3, h: 1.55 },
     ],
     guards: [
       {
-        x: -2.2, z: 2.8, angle: Math.PI * 0.42,
-        sightRange: 6.5, sightHalfAngle: 0.48,
-        reactTime: 0.30, recoveryTime: 0.72, swipeReach: 2.40,
-        patrol: { type: 'scan', baseAngle: Math.PI * 0.42, sweepAngle: 0.72, speed: 1.45, pause: 0.75 },
+        x: 0, z: 2.2, angle: -0.9,
+        sightRange: 3.9, sightHalfAngle: 0.56,
+        reactTime: 0.27, recoveryTime: 0.75, swipeReach: 2.75,
+        patrol: { type: 'scan', baseAngle: 0, sweepAngle: 1.15, speed: 1.4, phase: -1.2 },
       },
       {
-        x: 0, z: -2.5, angle: 0,
-        sightRange: 6.8, sightHalfAngle: 0.50,
-        reactTime: 0.28, recoveryTime: 0.70, swipeReach: 2.45,
-        patrol: { type: 'scan', baseAngle: 0, sweepAngle: 1.25, speed: 1.55, pause: 0.70 },
+        x: 0, z: -2.6, angle: 0.9,
+        sightRange: 6.2, sightHalfAngle: 0.58,
+        reactTime: 0.26, recoveryTime: 0.72, swipeReach: 2.80,
+        patrol: { type: 'scan', baseAngle: 0, sweepAngle: 1.20, speed: 1.45, phase: 1.9 },
       },
     ],
   },
@@ -282,19 +286,20 @@ const LEVELS = [
     spawn: { x: -4.8, z: 5.8, angle: Math.PI * 0.8 },
     exit: { x: 4.6, z: -6.85, w: 2.5, d: 1.3 },
     zones: [
-      { type: 'waxed', x: 0.6, z: 0.0, w: 4.6, d: 6.4 },
-      { type: 'carpet', x: 4.2, z: -4.5, w: 4.6, d: 2.4 },
+      { type: 'waxed', x: 1.8, z: -1.1, w: 5.2, d: 6.6 },
+      { type: 'carpet', x: 4.2, z: -5.3, w: 4.6, d: 1.6 },
     ],
     obstacles: [
-      { kind: 'plinth', x: -2.5, z: 0.7, w: 2.4, d: 1.6, h: 1.25, sculpture: 'torus' },
-      { kind: 'plinth', x: 2.2, z: -1.7, w: 2.2, d: 1.6, h: 1.25, sculpture: 'prism' },
+      { kind: 'plinth', x: -2.6, z: 0.7, w: 2.4, d: 1.6, h: 1.25, sculpture: 'torus' },
+      { kind: 'plinth', x: 1.1, z: -2.2, w: 2.6, d: 1.5, h: 1.25, sculpture: 'prism' },
       { kind: 'plinth', x: -5.1, z: -4.8, w: 2.0, d: 2.0, h: 1.25, sculpture: 'orb' },
+      { kind: 'wall', x: 6.2, z: -2.2, w: 1.6, d: 1.4, h: 1.55 },
     ],
     guards: [
       {
         x: -2.4, z: 3.1, angle: Math.PI * 0.35,
-        sightRange: 5.8, sightHalfAngle: 0.50,
-        reactTime: 0.30, recoveryTime: 0.70, swipeReach: 2.35,
+        sightRange: 5.8, sightHalfAngle: 0.56,
+        reactTime: 0.27, recoveryTime: 0.70, swipeReach: 2.65,
         patrol: {
           type: 'path',
           speed: 2.5,
@@ -305,10 +310,10 @@ const LEVELS = [
         },
       },
       {
-        x: 4.8, z: -2.5, angle: -Math.PI * 0.62,
-        sightRange: 6.2, sightHalfAngle: 0.48,
-        reactTime: 0.28, recoveryTime: 0.68, swipeReach: 2.40,
-        patrol: { type: 'scan', baseAngle: -Math.PI * 0.62, sweepAngle: 0.55, speed: 1.4, pause: 0.75 },
+        x: 5.1, z: -2.2, angle: -Math.PI * 0.56,
+        sightRange: 5.6, sightHalfAngle: 0.58,
+        reactTime: 0.26, recoveryTime: 0.68, swipeReach: 2.80,
+        patrol: { type: 'scan', baseAngle: -Math.PI * 0.56, sweepAngle: 0.45, speed: 1.35, phase: 0 },
       },
     ],
   },
@@ -316,9 +321,9 @@ const LEVELS = [
     name: 'Grand Rotunda',
     hint: 'Cross the carpet lobby at full sprint, ride the central wax past two guards, then clear the warden.',
     width: 15.0,
-    depth: 16.0,
-    spawn: { x: 0, z: 6.4, angle: Math.PI },
-    exit: { x: 0, z: -7.35, w: 2.8, d: 1.3 },
+    depth: 16.4,
+    spawn: { x: 0, z: 6.7, angle: Math.PI },
+    exit: { x: 0, z: -7.55, w: 2.8, d: 1.3 },
     zones: [
       { type: 'carpet', x: 0, z: 5.0, w: 13.6, d: 3.4 },
       { type: 'waxed', x: 0, z: -0.2, w: 3.8, d: 6.8 },
@@ -333,29 +338,29 @@ const LEVELS = [
     ],
     guards: [
       {
-        x: -4.2, z: 2.3, angle: Math.PI * 0.35,
-        sightRange: 5.6, sightHalfAngle: 0.52,
-        reactTime: 0.29, recoveryTime: 0.68, swipeReach: 2.35,
+        x: 3.6, z: 2.2, angle: -Math.PI * 0.5,
+        sightRange: 4.6, sightHalfAngle: 0.56,
+        reactTime: 0.27, recoveryTime: 0.68, swipeReach: 2.65,
         patrol: {
           type: 'path',
-          speed: 2.75,
+          speed: 2.85,
           points: [
-            { x: -4.2, z: 2.3, pause: 0.55, look: 0.45 },
-            { x: 4.2, z: 2.3, pause: 0.55, look: -0.45 },
+            { x: -4.2, z: 2.2, pause: 0.55, look: 0.85 },
+            { x: 4.2, z: 2.2, pause: 0.55, look: -0.85 },
           ],
         },
       },
       {
-        x: 2.1, z: -1.3, angle: -Math.PI * 0.5,
-        sightRange: 5.8, sightHalfAngle: 0.48,
-        reactTime: 0.27, recoveryTime: 0.65, swipeReach: 2.40,
-        patrol: { type: 'scan', baseAngle: -Math.PI * 0.5, sweepAngle: 0.58, speed: 1.45, pause: 0.65 },
+        x: 2.0, z: -1.3, angle: -Math.PI * 0.5,
+        sightRange: 5.8, sightHalfAngle: 0.58,
+        reactTime: 0.26, recoveryTime: 0.65, swipeReach: 2.75,
+        patrol: { type: 'scan', baseAngle: -Math.PI * 0.5, sweepAngle: 0.55, speed: 1.4, phase: 0.4 },
       },
       {
-        x: -2.0, z: -4.5, angle: Math.PI * 0.42,
-        sightRange: 6.2, sightHalfAngle: 0.48,
-        reactTime: 0.27, recoveryTime: 0.65, swipeReach: 2.40,
-        patrol: { type: 'scan', baseAngle: Math.PI * 0.42, sweepAngle: 0.68, speed: 1.55, pause: 0.68 },
+        x: -1.8, z: -4.6, angle: Math.PI * 0.55,
+        sightRange: 5.4, sightHalfAngle: 0.54,
+        reactTime: 0.26, recoveryTime: 0.65, swipeReach: 2.75,
+        patrol: { type: 'scan', baseAngle: Math.PI * 0.55, sweepAngle: 0.65, speed: 1.5, phase: 1.6 },
       },
     ],
   },
@@ -877,7 +882,7 @@ function buildConeBufferGeometry(segments = 28) {
   return geom;
 }
 
-function updateConeGeometry(geom, originX, originZ, angle, halfAngle, range, blockingBoxes, segments = 28) {
+function updateConeGeometry(geom, originX, originZ, angle, halfAngle, range, blockingBoxes, halfW, halfD, segments = 28) {
   const pos = geom.attributes.position.array;
   pos[0] = 0;
   pos[1] = 0;
@@ -887,6 +892,11 @@ function updateConeGeometry(geom, originX, originZ, angle, halfAngle, range, blo
     const dx = Math.sin(a);
     const dz = Math.cos(a);
     let dist = range;
+    if (dx > 1e-6) dist = Math.min(dist, (halfW - originX) / dx);
+    else if (dx < -1e-6) dist = Math.min(dist, (-halfW - originX) / dx);
+    if (dz > 1e-6) dist = Math.min(dist, (halfD - originZ) / dz);
+    else if (dz < -1e-6) dist = Math.min(dist, (-halfD - originZ) / dz);
+    dist = Math.max(0, dist);
     for (const box of blockingBoxes) {
       const hit = rayDistanceToAABB(originX, originZ, dx, dz, box, dist);
       if (hit < dist) dist = hit;
@@ -1308,10 +1318,10 @@ mountGame({
       player.duckedSwipeCount = 0;
       player.tumbleSpin = 0;
 
-      // Dark outer gallery floor surround
+      // Dark outer gallery floor surround blended into midnight backdrop
       const surround = new THREE.Mesh(
-        new THREE.PlaneGeometry(level.width + 14, level.depth + 14),
-        new THREE.MeshStandardMaterial({ color: '#111520', roughness: 0.92 })
+        new THREE.PlaneGeometry(80, 80),
+        new THREE.MeshStandardMaterial({ color: '#0c1018', roughness: 0.96 })
       );
       surround.rotation.x = -Math.PI / 2;
       surround.position.y = -0.025;
@@ -1522,7 +1532,7 @@ mountGame({
           angle: spec.angle,
           state: 'patrol', // patrol | approach | windup | swipe | recover
           stateTimer: 0,
-          patrolTime: 0,
+          patrolTime: spec.patrol.phase ?? 0,
           pathIdx: 0,
           pathPause: 0,
           targetX: spec.x,
@@ -1534,9 +1544,11 @@ mountGame({
           visual,
         };
         updateConeGeometry(
-          g.visual.coneGeom, g.x, g.z, g.angle, spec.sightHalfAngle, spec.sightRange, blockingBoxes
+          g.visual.coneGeom, g.x, g.z, g.angle, spec.sightHalfAngle, spec.sightRange, blockingBoxes,
+          level.width * 0.5, level.depth * 0.5
         );
         g.visual.bodyGroup.rotation.y = g.angle;
+        g.visual.armPivot.rotation.set(0.55, -0.32, 0);
         guards.push(g);
       });
 
@@ -1587,7 +1599,8 @@ mountGame({
           vis.coneMat.opacity = 0.25;
           vis.swipePlaneMat.opacity = 0;
           vis.swipeFloorMat.opacity = 0;
-          vis.armPivot.rotation.y += (0.55 - vis.armPivot.rotation.y) * Math.min(1, dt * 10);
+          vis.armPivot.rotation.x += (0.55 - vis.armPivot.rotation.x) * Math.min(1, dt * 10);
+          vis.armPivot.rotation.y += (-0.32 - vis.armPivot.rotation.y) * Math.min(1, dt * 10);
 
           if (sp.patrol.type === 'scan') {
             g.patrolTime += dt * sp.patrol.speed;
@@ -1684,6 +1697,7 @@ mountGame({
             g.swipeAngle = approachAngle(g.swipeAngle, targetA, dt * 5.0);
           }
           g.angle = approachAngle(g.angle, g.swipeAngle, dt * 11.0);
+          vis.armPivot.rotation.x += (0 - vis.armPivot.rotation.x) * Math.min(1, dt * 18);
           vis.armPivot.rotation.y = -SWIPE_HALF_ARC - 0.18;
           vis.swipeHighArc.rotation.y = g.swipeAngle;
           vis.swipeFloorArc.rotation.y = g.swipeAngle;
@@ -1709,6 +1723,7 @@ mountGame({
         } else if (g.state === 'swipe') {
           const t = 1 - Math.max(0, g.stateTimer) / SWIPE_DURATION;
           const armRel = -SWIPE_HALF_ARC + t * (SWIPE_HALF_ARC * 2);
+          vis.armPivot.rotation.x = 0;
           vis.armPivot.rotation.y = armRel;
           vis.swipeHighArc.rotation.y = g.swipeAngle;
           vis.swipeFloorArc.rotation.y = g.swipeAngle;
@@ -1750,7 +1765,8 @@ mountGame({
           vis.coneMat.opacity = 0.18;
           vis.swipePlaneMat.opacity = 0;
           vis.swipeFloorMat.opacity = 0;
-          vis.armPivot.rotation.y += (0.55 - vis.armPivot.rotation.y) * Math.min(1, dt * 8);
+          vis.armPivot.rotation.x += (0.55 - vis.armPivot.rotation.x) * Math.min(1, dt * 8);
+          vis.armPivot.rotation.y += (-0.32 - vis.armPivot.rotation.y) * Math.min(1, dt * 8);
 
           // If player stands right in front of a recovering guard, cut recovery short!
           if (canGuardSeePlayer(g) && g.stateTimer > 0.16) {
@@ -1819,7 +1835,8 @@ mountGame({
           vis.alertBadge.position.y = 1.78 + Math.sin(levelTime * 9) * 0.05;
         }
         updateConeGeometry(
-          vis.coneGeom, g.x, g.z, g.angle, sp.sightHalfAngle, sp.sightRange, blockingBoxes
+          vis.coneGeom, g.x, g.z, g.angle, sp.sightHalfAngle, sp.sightRange, blockingBoxes,
+          level.width * 0.5, level.depth * 0.5
         );
       }
     }

@@ -1,0 +1,14 @@
+{
+  "games": [
+    {"id":"paper-crown","title":"Paper Crown","players":1},
+    {"id":"bump-the-bouncers","title":"Bump the Bouncers","players":1},
+    {"id":"teeth-on-the-floor","title":"Teeth on the Floor","players":1},
+    {"id":"borrowed-boots","title":"Borrowed Boots","players":1},
+    {"id":"return-address","title":"Return Address","players":1},
+    {"id":"mannequin-drill","title":"Mannequin Drill","players":1},
+    {"id":"stamp-the-stampede","title":"Stamp the Stampede","players":1},
+    {"id":"hammer-hitch","title":"Hammer Hitch","players":1},
+    {"id":"shelf-strike","title":"Shelf Strike","players":1},
+    {"id":"recoil-run","title":"Recoil Run","players":1}
+  ]
+}
