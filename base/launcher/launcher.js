@@ -193,11 +193,15 @@ function showPlay() {
   const pause = element("button", "إيقاف مؤقت");
   pause.type = "button";
   pause.disabled = true;
+  const skip = button("تخطّي إلى التقييم", () => {
+    if (view !== play || (view.active && !updateTime(view))) return;
+    finishPlay(view);
+  });
   const exit = button("حفظ وخروج", () => {
     save();
     showLobby();
   });
-  controls.append(timer, pause, exit);
+  controls.append(timer, pause, skip, exit);
   heading.append(label, controls);
 
   const track = element("div", "", "timer-track");
@@ -255,15 +259,21 @@ function sendPause(view, paused) {
   view.frame.contentWindow?.postMessage({type: "qashan:pause", paused}, location.origin);
 }
 
+function finishPlay(view) {
+  sendPause(view, true);
+  session.durations[session.index] -= session.remainingMs;
+  session.remainingMs = 0;
+  session.phase = "rating";
+  save();
+  showRating();
+}
+
 function updateTime(view, now = performance.now()) {
   session.remainingMs = Math.max(0, session.remainingMs - (now - view.lastTick));
   view.lastTick = now;
   paintTime(view);
   if (session.remainingMs <= 0) {
-    sendPause(view, true);
-    session.phase = "rating";
-    save();
-    showRating();
+    finishPlay(view);
     return false;
   }
   return true;
