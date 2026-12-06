@@ -160,6 +160,27 @@ function showLobby() {
     inventory.append(metric);
   }
   lobby.append(inventory);
+  if (catalog.length > 0) {
+    const list = element("ul", "", "game-list");
+    list.setAttribute("aria-label", "ألعاب الدفعة");
+    for (const game of catalog) {
+      const item = element("li");
+      const title = element("bdi", game.title);
+      if (game.ready === true) {
+        const link = element("a");
+        link.href = "./games/" + game.id + "/index.html";
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.setAttribute("aria-label", "العب " + isolate(game.title) + " في تبويب جديد");
+        link.append(title);
+        item.append(link);
+      } else {
+        item.append(title, element("span", "قيد التجهيز", "muted"));
+      }
+      list.append(item);
+    }
+    lobby.append(list);
+  }
   if (catalogError) lobby.append(element("p", catalogError, "error"));
   else if (!ready.length) lobby.append(element("p", "ستظهر الألعاب هنا بعد تجهيزها وتحديث القائمة."));
   else if (ready.length < catalog.length) lobby.append(element("p", "عدد الألعاب الجاهزة في هذه التجربة " + number(ready.length) + "."));

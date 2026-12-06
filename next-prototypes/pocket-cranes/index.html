@@ -627,9 +627,9 @@ mountGame({
       });
     }
 
-    // Raycasting for pointer-to-carry-plane
+    // Raycasting for pointer-to-deck-plane (aligned with raised deck top for accurate shadow aiming)
     const raycaster = new THREE.Raycaster();
-    const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(TROLLEY_Y - CABLE_LEN));
+    const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.55);
     const ndc = new THREE.Vector2();
     const hitVec = new THREE.Vector3();
     const projVec = new THREE.Vector3();
@@ -642,6 +642,26 @@ mountGame({
       ndc.set((px / 960) * 2 - 1, 1 - (py / 540) * 2);
       raycaster.setFromCamera(ndc, camera);
       return raycaster.ray.intersectPlane(dragPlane, hitVec);
+    }
+
+    function surfaceHeightAt(x, z) {
+      let surfaceY = WATER_Y + 0.02;
+      let hitDeck = null;
+      if (x <= -2.75 && Math.abs(z) <= 3.5) {
+        surfaceY = CRADLE_TOP_Y + 0.085;
+      }
+      if (state) {
+        for (const d of state.decks) {
+          if (Math.abs(x - d.x) <= d.halfSize && Math.abs(z - d.z) <= d.halfSize) {
+            const top = d.y + d.dip + DECK_THICK * 0.5 + 0.03;
+            if (top > surfaceY) {
+              surfaceY = top;
+              hitDeck = d;
+            }
+          }
+        }
+      }
+      return { surfaceY, hitDeck };
     }
 
     function createCradleVisual(cx, cz) {
@@ -858,6 +878,7 @@ mountGame({
           rotVelZ: 0,
         },
         dragOffset: new THREE.Vector2(0, 0),
+        dragStartHit: new THREE.Vector2(0, 0),
         carryTime: 0,
         hoistBlend: 0,
         clampOpen: 0.25,
@@ -991,18 +1012,17 @@ mountGame({
         if (ptr.pressed) {
           ensureAudio();
           const hit = pointerToCarryPlane(ptr.x, ptr.y);
-          if (hit) {
-            const distCrate = Math.hypot(hit.x - s.crate.x, hit.z - s.crate.z);
-            const distTrolley = Math.hypot(hit.x - s.trolley.x, hit.z - s.trolley.z);
-            if (distCrate < 2.4 || distTrolley < 2.0) {
-              s.phase = 'carrying';
-              s.hasGrabbedOnce = true;
-              s.carryTime = 0;
-              s.hoistBlend = 0;
-              s.lastSwayPeak = 0;
-              s.dragOffset.set(s.trolley.x - hit.x, s.trolley.z - hit.z);
-              playGrabSound();
-            }
+          const distRayCrate = raycaster.ray.distanceToPoint(tmpVecA.set(s.crate.x, s.crate.y, s.crate.z));
+          const distRayTrolley = raycaster.ray.distanceToPoint(tmpVecB.set(s.trolley.x, TROLLEY_Y, s.trolley.z));
+          if (hit && (distRayCrate < 2.2 || distRayTrolley < 1.9)) {
+            s.phase = 'carrying';
+            s.hasGrabbedOnce = true;
+            s.carryTime = 0;
+            s.hoistBlend = 0;
+            s.lastSwayPeak = 0;
+            s.dragStartHit.set(hit.x, hit.z);
+            s.dragOffset.set(s.trolley.x - hit.x, s.trolley.z - hit.z);
+            playGrabSound();
           }
         }
       } else if (s.phase === 'carrying') {
@@ -1042,9 +1062,10 @@ mountGame({
           const prevVx = s.trolley.vx;
           const prevVz = s.trolley.vz;
           if (hit) {
-            s.dragOffset.multiplyScalar(Math.exp(-4.5 * dt));
-            const targetX = clamp(hit.x + s.dragOffset.x, BAY_X_MIN, BAY_X_MAX);
-            const targetZ = clamp(hit.z + s.dragOffset.y, BAY_Z_MIN, BAY_Z_MAX);
+            const dragTravel = Math.hypot(hit.x - s.dragStartHit.x, hit.z - s.dragStartHit.y);
+            const offsetScale = clamp(1 - dragTravel / 2.2, 0, 1);
+            const targetX = clamp(hit.x + s.dragOffset.x * offsetScale, BAY_X_MIN, BAY_X_MAX);
+            const targetZ = clamp(hit.z + s.dragOffset.y * offsetScale, BAY_Z_MIN, BAY_Z_MAX);
             const follow = 1 - Math.exp(-14.5 * dt);
             let vx = ((lerp(s.trolley.x, targetX, follow) - s.trolley.x) / Math.max(dt, 0.001));
             let vz = ((lerp(s.trolley.z, targetZ, follow) - s.trolley.z) / Math.max(dt, 0.001));
@@ -1360,20 +1381,7 @@ mountGame({
       plumbLine.visible = showShadow && (s.phase === 'carrying' || s.phase === 'dropping');
 
       if (showShadow) {
-        let surfaceY = WATER_Y + 0.02;
-        let hitDeck = null;
-        if (s.crate.x <= -2.75 && Math.abs(s.crate.z) <= 3.5) {
-          surfaceY = CRADLE_TOP_Y + 0.085;
-        }
-        for (const d of s.decks) {
-          if (Math.abs(s.crate.x - d.x) <= d.halfSize && Math.abs(s.crate.z - d.z) <= d.halfSize) {
-            const top = d.y + d.dip + DECK_THICK * 0.5 + 0.03;
-            if (top > surfaceY) {
-              surfaceY = top;
-              hitDeck = d;
-            }
-          }
-        }
+        const { surfaceY, hitDeck } = surfaceHeightAt(s.crate.x, s.crate.z);
 
         const heightAbove = Math.max(0.05, (s.crate.y - CRATE_H * 0.5) - surfaceY);
         const shadowScale = clamp(1.12 - heightAbove * 0.08, 0.72, 1.12);
@@ -1403,7 +1411,8 @@ mountGame({
           const tFall = Math.sqrt(Math.max(0.05, (2 * heightAbove) / GRAVITY));
           const predX = s.crate.x + swingVx * 0.34 * tFall;
           const predZ = s.crate.z + swingVz * 0.34 * tFall;
-          leadRing.position.set(predX, surfaceY + 0.028, predZ);
+          const predSurf = surfaceHeightAt(predX, predZ);
+          leadRing.position.set(predX, predSurf.surfaceY + 0.028, predZ);
           leadRingMat.color.set(ringHex);
         }
 
@@ -1416,14 +1425,14 @@ mountGame({
       }
 
       // Tutorial in-world anchored prompt (Level 1 only)
-      if (s.levelIndex === 0 && !s.outcome && stage.clientWidth > 0) {
+      if (s.levelIndex === 0 && !s.outcome && (s.phase === 'cradle' || s.phase === 'carrying') && stage.clientWidth > 0) {
         let anchorX = s.crate.x;
         let anchorY = s.crate.y + 0.95;
         let anchorZ = s.crate.z;
         let text = 'Hold & drag crate';
         let isReady = false;
 
-        if (s.hasGrabbedOnce && s.phase === 'carrying') {
+        if (s.phase === 'carrying') {
           const d = s.decks[0];
           anchorX = d.x;
           anchorY = Math.max(d.y, 0.5) + 1.1;

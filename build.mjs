@@ -6,7 +6,7 @@ const workspace = await realpath(dirname(fileURLToPath(import.meta.url)));
 const dist = join(workspace, 'dist');
 const lineups = [
   { directory: 'next-prototypes', menu: true },
-  { directory: 'solo-prototypes', batch: 'previous', menu: false },
+  { directory: 'archive/solo-prototypes', batch: 'previous', menu: false },
 ];
 const games = (await Promise.all(lineups.map(async ({directory, batch, menu}) => {
   const catalog = JSON.parse(await readFile(join(workspace, directory, 'catalog.json'), 'utf8'));

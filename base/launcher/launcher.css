@@ -220,3 +220,8 @@ td { font-variant-numeric: tabular-nums; }
   .play-head { align-items: flex-start; }
   .play-controls { flex-direction: column; align-items: end; gap: .3rem; }
 }
+
+.game-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .45rem; padding: 0; list-style: none; }
+.game-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; border: 1px solid var(--line); border-radius: .45rem; padding: .55rem .7rem; }
+.game-list a { display: block; width: 100%; color: inherit; text-underline-offset: .18em; }
+.game-list a:hover { color: var(--accent); }
