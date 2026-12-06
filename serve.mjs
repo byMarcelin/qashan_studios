@@ -11,7 +11,7 @@ if (!Number.isInteger(port) || port < 0 || port > 65535 || !/^\/(?:[a-zA-Z0-9_.-
 }
 await readFile(new URL('index.html', dist));
 
-const media = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json' };
+const media = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', png: 'image/png' };
 const server = createServer(async (request, response) => {
   const failure = (status, message) => {
     response.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -21,13 +21,13 @@ const server = createServer(async (request, response) => {
   const path = new URL(request.url, 'http://127.0.0.1').pathname;
   if (!path.startsWith(prefix)) return failure(404, 'File not found.');
   const file = path.slice(prefix.length) || 'index.html';
-  if (!/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(html|js|css|json)$/.test(file)) {
+  if (!/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(html|js|css|json|png)$/.test(file)) {
     return failure(404, 'File not found.');
   }
   try {
     const body = await readFile(new URL(file, dist));
     const type = media[file.split('.').at(-1)];
-    response.writeHead(200, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store' });
+    response.writeHead(200, { 'Content-Type': type.startsWith('image/') ? type : `${type}; charset=utf-8`, 'Cache-Control': 'no-store' });
     response.end(request.method === 'HEAD' ? undefined : body);
   } catch (error) {
     if (error.code === 'ENOENT') return failure(404, 'File not found.');

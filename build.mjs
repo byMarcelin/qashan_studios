@@ -41,6 +41,8 @@ await Promise.all([
   copy('base/launcher/index.html', 'index.html'),
   copy('base/launcher/launcher.js'),
   copy('base/launcher/launcher.css'),
+  copy('base/launcher/qashan-logo.png'),
+  copy('base/launcher/qashan-mark.png'),
   copy('base/playtest-frame.js'),
   copy('base/arcade-kit.js'),
   copy('base/arcade-kit.css'),
