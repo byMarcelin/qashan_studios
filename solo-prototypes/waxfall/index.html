@@ -92,18 +92,20 @@
 
     unlock() {
       if (this.muted) return;
-      if (!this.ctx) {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return;
-        this.ctx = new AudioCtx();
-        this.master = this.ctx.createGain();
-        this.master.gain.value = 0.32;
-        this.master.connect(this.ctx.destination);
-        this.noiseBuf = this._createNoiseBuffer();
-      }
-      if (this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {});
-      }
+      try {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          this.ctx = new AudioCtx();
+          this.master = this.ctx.createGain();
+          this.master.gain.value = 0.32;
+          this.master.connect(this.ctx.destination);
+          this.noiseBuf = this._createNoiseBuffer();
+        }
+        if (this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+      } catch (_) {}
     }
 
     toggleMute() {
@@ -498,10 +500,23 @@
     return { destC: c, destR: r, waypoints };
   }
 
+  function getRoom2SealedArch() {
+    if (!game) return null;
+    if (game.routeTaken === 'high') return 'low';
+    if (game.routeTaken === 'low') return 'high';
+    const r1Stats = countWaxStats(game.rooms[1]);
+    return r1Stats.source >= 4 ? 'low' : 'high';
+  }
+
   function isCellSolidForPlayer(room, c, r) {
     if (c < 0 || c >= COLS) return false; // room boundaries handled by transition logic
     if (r < 0 || r >= ROWS) return true;
     if (room.grid[r][c] === T_STONE) return true;
+    if (room.id === 2 && c === 4) {
+      const sealed = getRoom2SealedArch();
+      if (sealed === 'high' && (r === 5 || r === 6)) return true;
+      if (sealed === 'low' && (r === 12 || r === 13)) return true;
+    }
     for (const u of room.waxUnits) {
       // Solid and cooling units act as walkable terrain; only mid-air falling units don't block
       if ((u.state === 'solid' || u.state === 'melting' || u.state === 'cooling') && u.c === c && u.r === r) {
@@ -699,8 +714,8 @@
     // Check clickable victory buttons
     if (game.victory) {
       const bx = LOGICAL_W / 2;
-      const by = HUD_H + 178;
-      if (Math.abs(game.mouse.x - bx) < 120 && Math.abs(game.mouse.y - by) < 22) {
+      const by = HUD_H + 161;
+      if (Math.abs(game.mouse.x - bx) < 120 && Math.abs(game.mouse.y - by) < 20) {
         resetFullRun();
         return;
       }
@@ -916,7 +931,9 @@
               HUD_H + (u.r + 0.4) * TILE,
               14, '#ffd269', 45, 130, 320, 0.48, 3.0
             );
-            resolvePlayerOverlapWithCell(u.c, u.r);
+            if (room.id === game.currentRoomId) {
+              resolvePlayerOverlapWithCell(room, u.c, u.r);
+            }
           }
         } else {
           u.fx += (dx / dist) * step;
@@ -938,15 +955,21 @@
     }
   }
 
-  function resolvePlayerOverlapWithCell(c, r) {
+  function resolvePlayerOverlapWithCell(room, c, r) {
     const p = game.player;
     const rx = c * TILE;
     const ry = r * TILE;
     if (p.x + PLAYER_W > rx && p.x < rx + TILE && p.y + PLAYER_H > ry && p.y < ry + TILE) {
-      // Gently lift player cleanly onto top of the hardened wax unit
-      p.y = ry - PLAYER_H;
-      p.vy = Math.min(0, p.vy);
-      p.onGround = true;
+      if (!isCellSolidForPlayer(room, c, r - 1)) {
+        // Gently lift player cleanly onto top of the hardened wax unit
+        p.y = ry - PLAYER_H;
+        p.vy = Math.min(0, p.vy);
+        p.onGround = true;
+      } else {
+        // Fallback push horizontally out if ceiling sits immediately above
+        if (p.x + PLAYER_W / 2 < rx + TILE / 2) p.x = rx - PLAYER_W - 0.1;
+        else p.x = rx + TILE + 0.1;
+      }
     }
   }
 
@@ -1115,7 +1138,7 @@
     if (room.id === 1 && p.x + PLAYER_W > (COLS - 0.35) * TILE) {
       game.currentRoomId = 2;
       p.x = 1.15 * TILE;
-      if (!game.routeTaken) {
+      if (!game.checkpointLit) {
         game.routeTaken = p.y < 10 * TILE ? 'high' : 'low';
       }
       game.bannerFlash = {
@@ -1503,6 +1526,29 @@
       ctx.fillText(`High Bridge: ${highIntact ? 'INTACT' : 'BROKEN'}`, mx, my + 10);
       ctx.fillStyle = stairsBuilt ? '#7ee0a8' : '#c9b48a';
       ctx.fillText(`Safe Stairs: ${stairsBuilt ? 'BUILT' : 'EMPTY'}`, mx, my + 23);
+      ctx.restore();
+
+      // Inherited Conduit Gate at c=4 sealing the unusable return arch
+      const sealed = getRoom2SealedArch();
+      const gateRowStart = sealed === 'high' ? 5 : 12;
+      const gx = 4 * TILE;
+      const gy = HUD_H + gateRowStart * TILE;
+      ctx.save();
+      ctx.fillStyle = 'rgba(28, 22, 20, 0.86)';
+      ctx.fillRect(gx + 6, gy, TILE - 12, TILE * 2);
+      ctx.strokeStyle = '#c8833e';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(gx + 6, gy, TILE - 12, TILE * 2);
+      for (let bx = gx + 12; bx <= gx + TILE - 12; bx += 6) {
+        ctx.beginPath();
+        ctx.moveTo(bx, gy + 2);
+        ctx.lineTo(bx, gy + TILE * 2 - 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#e07b68';
+      ctx.font = '700 8.5px ui-sans-serif, system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('SEALED', gx + TILE / 2, gy + TILE + 3);
       ctx.restore();
     }
   }

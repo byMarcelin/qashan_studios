@@ -1,2167 +1,1588 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Light Theft — 2D Turn-Based Museum Heist</title>
-<style>
-  :root {
-    --bg: #06080f;
-    --panel: rgba(13, 17, 27, 0.92);
-    --border: rgba(136, 156, 198, 0.18);
-    --text: #e6ebf5;
-    --muted: #8b96ad;
-    --gold: #ffbe3b;
-    --gold-soft: rgba(255, 190, 59, 0.16);
-    --blue: #46c8ff;
-    --blue-soft: rgba(70, 200, 255, 0.16);
-    --danger: #ff5b6b;
-    --danger-soft: rgba(255, 91, 107, 0.18);
-    --ok: #46e69e;
-    --ok-soft: rgba(70, 230, 158, 0.16);
-  }
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Light Theft — 2D Turn-Based Museum Heist</title>
+  <style>
+    :root {
+      --bg: #07090f;
+      --panel: rgba(13, 17, 28, 0.88);
+      --border: rgba(148, 163, 184, 0.18);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --gold: #f5b942;
+      --blue: #38bdf8;
+      --danger: #f43f5e;
+      --ok: #34d399;
+    }
 
-  * {
-    box-sizing: border-box;
-    user-select: none;
-  }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
 
-  html, body {
-    margin: 0;
-    padding: 0;
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-    background: radial-gradient(circle at 50% 35%, #111829 0%, #06080f 74%);
-    color: var(--text);
-    font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: radial-gradient(circle at 50% 35%, #111829 0%, #07090f 75%);
+      color: var(--text);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
 
-  .app {
-    display: grid;
-    grid-template-rows: auto 1fr auto;
-    height: 100dvh;
-    width: 100vw;
-    padding: 10px 16px;
-    gap: 8px;
-  }
+    .hud-bar {
+      width: min(960px, 96vw);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      margin-bottom: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      backdrop-filter: blur(8px);
+      font-size: 13px;
+      letter-spacing: 0.02em;
+    }
 
-  .hud-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 8px 14px;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-    flex-wrap: wrap;
-  }
+    .hud-group {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
 
-  .brand {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-  }
+    .brand {
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #f8fafc;
+      font-size: 13px;
+    }
 
-  .brand h1 {
-    margin: 0;
-    font-size: 16px;
-    letter-spacing: 0.14em;
-    font-weight: 800;
-    color: var(--gold);
-    text-transform: uppercase;
-  }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
 
-  .brand .sub {
-    font-size: 11px;
-    letter-spacing: 0.08em;
-    color: var(--muted);
-    text-transform: uppercase;
-  }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .dot.gold { background: var(--gold); box-shadow: 0 0 8px var(--gold); }
+    .dot.blue { background: var(--blue); box-shadow: 0 0 8px var(--blue); }
+    .dot.dim { background: #334155; box-shadow: none; }
 
-  .plans {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
+    .payout-tag {
+      color: var(--muted);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
 
-  .plan-pill {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 5px 10px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: rgba(255, 255, 255, 0.03);
-    font-size: 12px;
-    line-height: 1.2;
-    transition: border-color 0.2s, background 0.2s, opacity 0.2s;
-  }
+    .payout-tag b.gold { color: var(--gold); }
+    .payout-tag b.blue { color: var(--blue); }
+    .payout-tag .struck { text-decoration: line-through; opacity: 0.45; }
 
-  .plan-pill.plan-a {
-    border-color: rgba(70, 200, 255, 0.35);
-    background: rgba(70, 200, 255, 0.08);
-  }
+    .stage-wrap {
+      position: relative;
+      width: min(960px, 96vw);
+      aspect-ratio: 11 / 8;
+      max-height: calc(100vh - 115px);
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      background: #06080d;
+    }
 
-  .plan-pill.plan-a.collapsed {
-    border-color: rgba(255, 91, 107, 0.3);
-    background: rgba(255, 91, 107, 0.06);
-    opacity: 0.65;
-  }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: crosshair;
+    }
 
-  .plan-pill.plan-a.collapsed .plan-name {
-    text-decoration: line-through;
-  }
+    .controls-bar {
+      width: min(960px, 96vw);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 9px;
+      padding: 0 4px;
+      font-size: 12px;
+      color: var(--muted);
+      gap: 12px;
+      flex-wrap: wrap;
+    }
 
-  .plan-pill.plan-b {
-    border-color: rgba(255, 190, 59, 0.35);
-    background: rgba(255, 190, 59, 0.08);
-  }
+    .keys {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
 
-  .plan-pill .plan-tag {
-    font-weight: 700;
-    font-size: 10px;
-    letter-spacing: 0.06em;
-    padding: 2px 6px;
-    border-radius: 4px;
-    text-transform: uppercase;
-  }
+    kbd {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #f1f5f9;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      margin-right: 3px;
+    }
 
-  .plan-a .plan-tag {
-    background: var(--blue-soft);
-    color: var(--blue);
-  }
-
-  .plan-a.collapsed .plan-tag {
-    background: var(--danger-soft);
-    color: var(--danger);
-  }
-
-  .plan-b .plan-tag {
-    background: var(--gold-soft);
-    color: var(--gold);
-  }
-
-  .plan-pay {
-    font-weight: 800;
-    font-variant-numeric: tabular-nums;
-    color: #fff;
-  }
-
-  .plan-check {
-    color: var(--ok);
-    font-weight: 800;
-    font-size: 12px;
-  }
-
-  .stats {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-
-  .stat-box {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    padding: 2px 8px;
-    border-right: 1px solid var(--border);
-  }
-
-  .stat-box:last-of-type {
-    border-right: none;
-  }
-
-  .stat-label {
-    font-size: 10px;
-    letter-spacing: 0.08em;
-    color: var(--muted);
-    text-transform: uppercase;
-  }
-
-  .stat-value {
-    font-size: 15px;
-    font-weight: 800;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .stat-value.loot {
-    color: var(--gold);
-  }
-
-  .lamp-badges {
-    display: flex;
-    gap: 6px;
-  }
-
-  .lamp-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 11px;
-    font-weight: 700;
-    padding: 4px 8px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: rgba(255, 255, 255, 0.04);
-  }
-
-  .lamp-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-  }
-
-  .lamp-badge.gold .lamp-dot {
-    background: var(--gold);
-    box-shadow: 0 0 8px var(--gold);
-  }
-
-  .lamp-badge.blue .lamp-dot {
-    background: var(--blue);
-    box-shadow: 0 0 8px var(--blue);
-  }
-
-  .lamp-badge.bagged {
-    border-color: rgba(70, 230, 158, 0.4);
-    background: rgba(70, 230, 158, 0.1);
-    color: var(--ok);
-  }
-
-  .lamp-badge.bagged .lamp-dot {
-    background: var(--ok);
-    box-shadow: none;
-  }
-
-  .stage-wrap {
-    position: relative;
-    min-height: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  canvas {
-    display: block;
-    border-radius: 14px;
-    border: 1px solid var(--border);
-    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65), inset 0 0 40px rgba(0, 0, 0, 0.5);
-    background: #06080f;
-    cursor: pointer;
-  }
-
-  .banner-prompt {
-    position: absolute;
-    top: 12px;
-    left: 50%;
-    transform: translateX(-50%);
-    pointer-events: none;
-    background: rgba(10, 14, 24, 0.88);
-    border: 1px solid rgba(255, 190, 59, 0.35);
-    border-radius: 999px;
-    padding: 5px 14px;
-    font-size: 12px;
-    color: var(--text);
-    letter-spacing: 0.02em;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
-    white-space: nowrap;
-    transition: border-color 0.2s, opacity 0.2s;
-  }
-
-  .overlay {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(5, 7, 13, 0.72);
-    backdrop-filter: blur(4px);
-    border-radius: 14px;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.22s ease;
-  }
-
-  .overlay.visible {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .overlay-card {
-    width: min(440px, 90%);
-    background: rgba(13, 18, 30, 0.96);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 20px 22px;
-    box-shadow: 0 22px 60px rgba(0, 0, 0, 0.75);
-    text-align: center;
-  }
-
-  .overlay-card.won {
-    border-color: rgba(70, 230, 158, 0.5);
-  }
-
-  .overlay-card.caught {
-    border-color: rgba(255, 91, 107, 0.55);
-  }
-
-  .overlay-kicker {
-    font-size: 11px;
-    font-weight: 800;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    margin-bottom: 6px;
-  }
-
-  .won .overlay-kicker { color: var(--ok); }
-  .caught .overlay-kicker { color: var(--danger); }
-
-  .overlay-title {
-    margin: 0 0 8px;
-    font-size: 22px;
-    font-weight: 800;
-  }
-
-  .overlay-desc {
-    margin: 0 0 14px;
-    font-size: 13px;
-    color: var(--muted);
-    line-height: 1.45;
-  }
-
-  .overlay-metrics {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
-    margin-bottom: 14px;
-  }
-
-  .metric {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 8px 6px;
-  }
-
-  .metric .m-lbl {
-    font-size: 10px;
-    color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.07em;
-  }
-
-  .metric .m-val {
-    font-size: 16px;
-    font-weight: 800;
-    margin-top: 2px;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .overlay-note {
-    font-size: 12px;
-    color: var(--gold);
-    background: rgba(255, 190, 59, 0.09);
-    border: 1px solid rgba(255, 190, 59, 0.25);
-    border-radius: 8px;
-    padding: 8px 10px;
-    margin-bottom: 14px;
-  }
-
-  .btn-primary {
-    appearance: none;
-    border: 1px solid rgba(255, 190, 59, 0.6);
-    background: linear-gradient(180deg, rgba(255, 190, 59, 0.24), rgba(255, 190, 59, 0.12));
-    color: #fff;
-    font-weight: 700;
-    font-size: 13px;
-    letter-spacing: 0.05em;
-    padding: 9px 18px;
-    border-radius: 8px;
-    cursor: pointer;
-    transition: transform 0.1s, background 0.15s;
-  }
-
-  .btn-primary:hover {
-    background: linear-gradient(180deg, rgba(255, 190, 59, 0.34), rgba(255, 190, 59, 0.18));
-    transform: translateY(-1px);
-  }
-
-  .hud-bottom {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 7px 14px;
-    font-size: 12px;
-    color: var(--muted);
-    flex-wrap: wrap;
-  }
-
-  .controls {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-
-  .ctrl-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid var(--border);
-    color: var(--text);
-    border-radius: 7px;
-    padding: 4px 8px;
-    font-size: 11px;
-    cursor: pointer;
-    transition: background 0.15s, border-color 0.15s;
-  }
-
-  .ctrl-btn:hover {
-    background: rgba(255, 255, 255, 0.08);
-    border-color: rgba(255, 255, 255, 0.28);
-  }
-
-  .ctrl-btn.active {
-    border-color: rgba(255, 190, 59, 0.6);
-    background: rgba(255, 190, 59, 0.14);
-    color: var(--gold);
-  }
-
-  kbd {
-    display: inline-block;
-    padding: 1px 5px;
-    border-radius: 4px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 11px;
-    font-weight: 700;
-    color: #fff;
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.22);
-  }
-
-  .legend {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    font-size: 11px;
-  }
-
-  .legend-item {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-  }
-
-  .swatch {
-    width: 10px;
-    height: 10px;
-    border-radius: 2px;
-  }
-</style>
+    .status-hint {
+      color: #cbd5e1;
+      font-weight: 500;
+    }
+  </style>
 </head>
 <body>
-<div class="app">
-  <header class="hud-top">
-    <div class="brand">
-      <h1>Light Theft</h1>
-      <span class="sub">East Atrium · Gallery 01</span>
+  <div class="hud-bar">
+    <div class="hud-group">
+      <span class="brand">Light Theft</span>
+      <span class="pill" id="hud-loot">
+        <span class="dot gold" id="pip-gold"></span>
+        <span class="dot blue" id="pip-blue"></span>
+        <span>BAG: <strong id="loot-val">$0</strong></span>
+      </span>
+      <span class="pill">TURNS: <strong id="turn-val">0</strong></span>
     </div>
-
-    <div class="plans" aria-label="Escape Plans">
-      <div class="plan-pill plan-a" id="planAPill">
-        <span class="plan-name">Shortcut (3 turns)</span>
-        <span class="plan-pay">$1,500</span>
-        <span class="plan-tag" id="planATag">Blue Lit</span>
-        <span class="plan-check" id="planACheck" hidden>✓</span>
-      </div>
-      <div class="plan-pill plan-b" id="planBPill">
-        <span class="plan-name">Stone Hall (7 turns)</span>
-        <span class="plan-pay">$2,500</span>
-        <span class="plan-tag" id="planBTag">Timed Patrol</span>
-        <span class="plan-check" id="planBCheck" hidden>✓</span>
-      </div>
+    <div class="payout-tag" id="payout-summary">
+      <span id="route-a-tag">Shortcut (3T): <b class="blue">$1,500</b></span>
+      <span>|</span>
+      <span id="route-b-tag">Stone Hall (7T): <b class="gold">$4,000</b></span>
     </div>
+  </div>
 
-    <div class="stats">
-      <div class="lamp-badges">
-        <span class="lamp-badge gold" id="goldBadge"><span class="lamp-dot"></span>Gold $1,500</span>
-        <span class="lamp-badge blue" id="blueBadge"><span class="lamp-dot"></span>Blue $1,000</span>
-      </div>
-      <div class="stat-box">
-        <span class="stat-label">Loot</span>
-        <span class="stat-value loot" id="lootVal">$0</span>
-      </div>
-      <div class="stat-box">
-        <span class="stat-label">Turn</span>
-        <span class="stat-value" id="turnVal">0</span>
-      </div>
+  <div class="stage-wrap">
+    <canvas id="game" width="990" height="720"></canvas>
+  </div>
+
+  <div class="controls-bar">
+    <div class="keys">
+      <span><kbd>WASD</kbd>/<kbd>Arrows</kbd> Move</span>
+      <span><kbd>E</kbd> Bag Lamp</span>
+      <span><kbd>Space</kbd> Wait</span>
+      <span><kbd>Tab</kbd> Preview All</span>
+      <span><kbd>R</kbd> Restart</span>
     </div>
-  </header>
+    <div class="status-hint" id="status-hint">Bag Gold [E] to drop the catwalk &amp; strand the guard.</div>
+  </div>
 
-  <main class="stage-wrap" id="stageWrap">
-    <canvas id="gameCanvas" aria-label="Light Theft Museum Gallery"></canvas>
-    <div class="banner-prompt" id="statusBanner"></div>
+  <script>
+    (function (root) {
+      'use strict';
 
-    <div class="overlay" id="endOverlay" role="dialog" aria-modal="true">
-      <div class="overlay-card" id="endCard">
-        <div class="overlay-kicker" id="endKicker"></div>
-        <h2 class="overlay-title" id="endTitle"></h2>
-        <p class="overlay-desc" id="endDesc"></p>
-        <div class="overlay-metrics">
-          <div class="metric">
-            <div class="m-lbl">Payout</div>
-            <div class="m-val" id="endLoot">$0</div>
-          </div>
-          <div class="metric">
-            <div class="m-lbl">Turns</div>
-            <div class="m-val" id="endTurns">0</div>
-          </div>
-          <div class="metric">
-            <div class="m-lbl">Route</div>
-            <div class="m-val" id="endRoute">—</div>
-          </div>
-        </div>
-        <div class="overlay-note" id="endNote"></div>
-        <button class="btn-primary" id="endRestartBtn" type="button">Restart Gallery (R)</button>
-      </div>
-    </div>
-  </main>
+      const COLS = 11;
+      const ROWS = 8;
 
-  <footer class="hud-bottom">
-    <div class="controls">
-      <span><kbd>WASD</kbd> / <kbd>Arrows</kbd> Move</span>
-      <button class="ctrl-btn" id="btnBag" type="button" title="Bag adjacent lamp (E)"><kbd>E</kbd> Bag Lamp</button>
-      <button class="ctrl-btn" id="btnWait" type="button" title="Wait 1 turn (Space)"><kbd>Space</kbd> Wait</button>
-      <button class="ctrl-btn" id="btnRestart" type="button" title="Restart gallery (R)"><kbd>R</kbd> Restart</button>
-      <button class="ctrl-btn" id="btnMute" type="button" title="Toggle audio (M)"><kbd>M</kbd> Sound: On</button>
-    </div>
+      // Grid legend:
+      // '#' = Wall / Solid Display Plinth
+      // 'V' = Abyss / Void Pit
+      // 'S' = Permanent Stone Tile
+      // 'G' = Gold-Lit Catwalk (requires gold lamp active)
+      // 'B' = Blue-Lit Shortcut (requires blue lamp active)
+      // 'A' = Shortcut Exit (3 turns after Gold)
+      // 'Z' = Stone Hall Grand Exit (7 turns from Blue landing)
+      // '1' = Gold Lamp Pedestal ($1,500)
+      // '2' = Blue Lamp Pedestal ($2,500)
+      const MAP_ROWS = [
+        '###########',
+        '#VV1VVVVV##',
+        'ABBSGGGSS##',
+        '#VVS2VVVV##',
+        '###SSSSSSZ#',
+        '####SS#S###',
+        '#####SSS###',
+        '###########'
+      ];
 
-    <div class="legend">
-      <span class="legend-item"><span class="swatch" style="background:#ffbe3b;box-shadow:0 0 6px #ffbe3b;"></span>Gold Floor</span>
-      <span class="legend-item"><span class="swatch" style="background:#46c8ff;box-shadow:0 0 6px #46c8ff;"></span>Blue Floor</span>
-      <span class="legend-item"><span class="swatch" style="background:#343c4f;border:1px solid #57637d;"></span>Stone Floor</span>
-      <span class="legend-item"><span class="swatch" style="background:rgba(255,91,107,0.45);border:1px solid #ff5b6b;"></span>Guard Sight</span>
-    </div>
-  </footer>
-</div>
-
-<script>
-(() => {
-  'use strict';
-
-  // =========================================================================
-  // 1. GALLERY DEFINITION (12 x 8 exact deterministic heist layout)
-  // =========================================================================
-  const COLS = 12;
-  const ROWS = 8;
-
-  const TILE = {
-    VOID: 0,
-    WALL: 1,
-    STONE: 2,
-    GOLD_FLOOR: 3,
-    BLUE_FLOOR: 4,
-    GOLD_LAMP: 5,
-    BLUE_LAMP: 6,
-    EXIT: 7,
-    ALCOVE: 8
-  };
-
-  // Layout legend:
-  // . = VOID, # = WALL, S = STONE, A = ALCOVE (stone shadow recess)
-  // G = GOLD_LAMP, g = GOLD_FLOOR, B = BLUE_LAMP, b = BLUE_FLOOR, E = EXIT
-  const MAP_STRINGS = [
-    '..##....###.', // 0
-    '..#G....####', // 1
-    '..#SgggSSSS#', // 2: (3,2)=Start, (4..6,2)=Gold Catwalk, (7..10,2)=East Stone
-    '.#BSbbE#S#S#', // 3: (2,3)=Blue Lamp, (3,3)=Junction, (4..5,3)=Blue Bridge, (6,3)=Exit, (8,3)&(10,3)=East Hall
-    '..#S..S#S#S#', // 4: (3,4)=Hall, (6,4)=Exit Approach, (8,4)&(10,4)=East Hall
-    '..#SSSSSSSS#', // 5: (3..10,5)=Stone Hall
-    '..##A#######', // 6: (4,6)=Alcove A
-    '...###......'  // 7
-  ];
-
-  const CHAR_TO_TILE = {
-    '.': TILE.VOID,
-    '#': TILE.WALL,
-    'S': TILE.STONE,
-    'A': TILE.ALCOVE,
-    'G': TILE.GOLD_LAMP,
-    'g': TILE.GOLD_FLOOR,
-    'B': TILE.BLUE_LAMP,
-    'b': TILE.BLUE_FLOOR,
-    'E': TILE.EXIT
-  };
-
-  const LAMPS = {
-    gold: {
-      id: 'gold',
-      name: 'Gold Lamp',
-      shortName: 'GOLD',
-      value: 1500,
-      pos: { x: 3, y: 1 },
-      color: '#ffbe3b',
-      glow: 'rgba(255, 190, 59, 0.35)',
-      tiles: [
-        { x: 4, y: 2 },
-        { x: 5, y: 2 },
-        { x: 6, y: 2 }
-      ]
-    },
-    blue: {
-      id: 'blue',
-      name: 'Blue Lamp',
-      shortName: 'BLUE',
-      value: 1000,
-      pos: { x: 2, y: 3 },
-      color: '#46c8ff',
-      glow: 'rgba(70, 200, 255, 0.35)',
-      tiles: [
-        { x: 4, y: 3 },
-        { x: 5, y: 3 }
-      ]
-    }
-  };
-
-  const PLAYER_START = { x: 3, y: 2 };
-  const EXIT_POS = { x: 6, y: 3 };
-  const GUARD_RANGE = 3;
-
-  const DIR_VEC = {
-    N: { dx: 0, dy: -1, angle: -Math.PI / 2 },
-    E: { dx: 1, dy: 0, angle: 0 },
-    S: { dx: 0, dy: 1, angle: Math.PI / 2 },
-    W: { dx: -1, dy: 0, angle: Math.PI }
-  };
-
-  // Patrol cycle (19 main states + optional intact Gold Catwalk step)
-  const PATROL_NODES = [
-    { x: 8, y: 2, dir: 'W' },  // 0: Start
-    { x: 7, y: 2, dir: 'W' },  // 1: Edge of Gold Catwalk
-    { x: 7, y: 2, dir: 'E' },  // 2: Turn around when gap is dark
-    { x: 8, y: 2, dir: 'E' },  // 3
-    { x: 8, y: 3, dir: 'S' },  // 4
-    { x: 8, y: 4, dir: 'S' },  // 5
-    { x: 8, y: 5, dir: 'W' },  // 6: Enter Stone Hall looking West
-    { x: 7, y: 5, dir: 'W' },  // 7
-    { x: 6, y: 5, dir: 'W' },  // 8
-    { x: 5, y: 5, dir: 'W' },  // 9: Deepest point of Stone Hall sweep
-    { x: 6, y: 5, dir: 'E' },  // 10: Reverse East
-    { x: 7, y: 5, dir: 'E' },  // 11
-    { x: 8, y: 5, dir: 'E' },  // 12
-    { x: 9, y: 5, dir: 'E' },  // 13
-    { x: 10, y: 5, dir: 'N' }, // 14
-    { x: 10, y: 4, dir: 'N' }, // 15
-    { x: 10, y: 3, dir: 'N' }, // 16
-    { x: 10, y: 2, dir: 'W' }, // 17
-    { x: 9, y: 2, dir: 'W' }   // 18 -> wraps to 0
-  ];
-
-  // =========================================================================
-  // 2. PROCEDURAL WEB AUDIO SYNTHESIZER
-  // =========================================================================
-  class SoundFX {
-    constructor() {
-      this.ctx = null;
-      this.muted = false;
-    }
-
-    ensure() {
-      if (this.muted) return null;
-      try {
-        if (!this.ctx) {
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          if (!AudioCtx) return null;
-          this.ctx = new AudioCtx();
+      const LAMP_DEFS = {
+        gold: {
+          id: 'gold',
+          name: 'Gold Lamp',
+          shortName: 'GOLD',
+          value: 1500,
+          x: 3,
+          y: 1,
+          tileCode: 'G',
+          color: '#f5b942',
+          glow: 'rgba(245, 185, 66, 0.38)'
+        },
+        blue: {
+          id: 'blue',
+          name: 'Blue Lamp',
+          shortName: 'BLUE',
+          value: 2500,
+          x: 4,
+          y: 3,
+          tileCode: 'B',
+          color: '#38bdf8',
+          glow: 'rgba(56, 189, 248, 0.38)'
         }
-        if (this.ctx.state === 'suspended') {
-          this.ctx.resume().catch(() => {});
-        }
-        return this.ctx;
-      } catch {
-        return null;
-      }
-    }
-
-    tone(freq, dur, type = 'sine', vol = 0.12, delay = 0, endFreq = null) {
-      const ctx = this.ensure();
-      if (!ctx) return;
-      const t = ctx.currentTime + delay;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, t);
-      if (endFreq !== null) {
-        osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t + dur);
-      }
-      gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.linearRampToValueAtTime(vol, t + 0.01);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + dur + 0.02);
-    }
-
-    noise(dur, freq = 800, vol = 0.06, delay = 0) {
-      const ctx = this.ensure();
-      if (!ctx) return;
-      const t = ctx.currentTime + delay;
-      const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
-      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) {
-        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.45));
-      }
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(freq, t);
-      filter.Q.setValueAtTime(1.4, t);
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(vol, t);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      src.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-      src.start(t);
-    }
-
-    stepStone() {
-      this.noise(0.055, 520, 0.06);
-      this.tone(135, 0.06, 'triangle', 0.06, 0, 80);
-    }
-
-    stepLight(isGold) {
-      const base = isGold ? 660 : 784;
-      this.tone(base, 0.14, 'sine', 0.08, 0, base * 1.12);
-      this.tone(base * 1.5, 0.11, 'triangle', 0.035, 0.015);
-    }
-
-    waitTick() {
-      this.tone(420, 0.045, 'triangle', 0.045, 0, 320);
-      this.noise(0.03, 1800, 0.02, 0.02);
-    }
-
-    blocked() {
-      this.tone(120, 0.09, 'sawtooth', 0.055, 0, 75);
-    }
-
-    bagLamp(lampId) {
-      if (lampId === 'gold') {
-        this.tone(523.25, 0.16, 'triangle', 0.11, 0);
-        this.tone(659.25, 0.18, 'triangle', 0.11, 0.055);
-        this.tone(783.99, 0.24, 'sine', 0.12, 0.11);
-      } else {
-        this.tone(587.33, 0.16, 'sine', 0.11, 0);
-        this.tone(739.99, 0.18, 'sine', 0.11, 0.055);
-        this.tone(987.77, 0.25, 'triangle', 0.12, 0.11);
-      }
-      // Power-down + bridge shattering drop
-      this.tone(360, 0.32, 'sawtooth', 0.06, 0.08, 70);
-      this.noise(0.22, 1600, 0.08, 0.10);
-      this.tone(1120, 0.09, 'sine', 0.05, 0.13, 480);
-      this.tone(890, 0.10, 'sine', 0.045, 0.19, 340);
-    }
-
-    guardStep() {
-      this.tone(92, 0.08, 'sine', 0.065, 0, 52);
-      this.noise(0.045, 280, 0.035, 0);
-    }
-
-    guardBlocked() {
-      this.tone(240, 0.11, 'triangle', 0.08, 0.14, 195);
-      this.tone(310, 0.16, 'sine', 0.08, 0.24, 345);
-    }
-
-    caught() {
-      this.tone(620, 0.16, 'sawtooth', 0.11, 0, 560);
-      this.tone(440, 0.22, 'sawtooth', 0.12, 0.11, 220);
-      this.tone(185, 0.38, 'square', 0.09, 0.22, 110);
-    }
-
-    escape(fullHeist) {
-      const notes = fullHeist
-        ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
-        : [440, 554.37, 659.25, 880];
-      notes.forEach((f, idx) => {
-        this.tone(f, 0.28, 'triangle', 0.11, idx * 0.075);
-      });
-    }
-  }
-
-  // =========================================================================
-  // 3. PURE GAME SIMULATION & DETERMINISTIC LOGIC
-  // =========================================================================
-  function buildGrid(goldLit, blueLit) {
-    const grid = [];
-    for (let y = 0; y < ROWS; y++) {
-      const row = [];
-      for (let x = 0; x < COLS; x++) {
-        let t = CHAR_TO_TILE[MAP_STRINGS[y][x]];
-        if (t === TILE.GOLD_FLOOR && !goldLit) t = TILE.VOID;
-        if (t === TILE.BLUE_FLOOR && !blueLit) t = TILE.VOID;
-        row.push(t);
-      }
-      grid.push(row);
-    }
-    return grid;
-  }
-
-  function isWalkable(tile) {
-    return (
-      tile === TILE.STONE ||
-      tile === TILE.ALCOVE ||
-      tile === TILE.GOLD_FLOOR ||
-      tile === TILE.BLUE_FLOOR ||
-      tile === TILE.EXIT
-    );
-  }
-
-  function blocksSight(tile) {
-    return (
-      tile === TILE.WALL ||
-      tile === TILE.GOLD_LAMP ||
-      tile === TILE.BLUE_LAMP
-    );
-  }
-
-  function computeGuardVision(gx, gy, dir, grid) {
-    const vec = DIR_VEC[dir];
-    const seen = [];
-    for (let i = 1; i <= GUARD_RANGE; i++) {
-      const nx = gx + vec.dx * i;
-      const ny = gy + vec.dy * i;
-      if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS) break;
-      const tile = grid[ny][nx];
-      if (blocksSight(tile)) break;
-      seen.push({ x: nx, y: ny });
-    }
-    return seen;
-  }
-
-  function getGuardPose(guardState) {
-    if (guardState.subStep === 'bridge_in') {
-      return { x: 6, y: 2, dir: 'W' };
-    }
-    if (guardState.subStep === 'bridge_out') {
-      return { x: 7, y: 2, dir: 'E' };
-    }
-    return PATROL_NODES[guardState.patrolIdx];
-  }
-
-  // Pure function computing next guard state given current grid
-  function stepGuardState(guardState, grid) {
-    const curIdx = guardState.patrolIdx;
-    const sub = guardState.subStep;
-
-    if (sub === 'bridge_in') {
-      return { patrolIdx: 1, subStep: 'bridge_out', gapStopped: false };
-    }
-    if (sub === 'bridge_out') {
-      return { patrolIdx: 3, subStep: null, gapStopped: false };
-    }
-
-    // At node 0 (8,2 W) -> step to node 1 (7,2 W)
-    if (curIdx === 0) {
-      const bridgeAhead = isWalkable(grid[2][6]);
-      return {
-        patrolIdx: 1,
-        subStep: null,
-        gapStopped: !bridgeAhead // Guard just reached the dark gap!
       };
-    }
 
-    // At node 1 (7,2 W): check if Gold Catwalk (6,2) is walkable
-    if (curIdx === 1) {
-      if (isWalkable(grid[2][6])) {
-        return { patrolIdx: 1, subStep: 'bridge_in', gapStopped: false };
-      }
-      // Gap is void -> pivot East at (7,2)
-      return { patrolIdx: 2, subStep: null, gapStopped: false };
-    }
+      const EXIT_DEFS = {
+        shortcut: { id: 'shortcut', label: 'SHORTCUT', sub: '3-TURN', x: 0, y: 2, code: 'A' },
+        hall:     { id: 'hall',     label: 'STONE HALL', sub: '7-TURN', x: 9, y: 4, code: 'Z' }
+      };
 
-    const nextIdx = (curIdx + 1) % PATROL_NODES.length;
-    return { patrolIdx: nextIdx, subStep: null, gapStopped: false };
-  }
+      function createLightTheftGame() {
+        const baseGrid = MAP_ROWS.map((row) => row.split(''));
 
-  function getAdjacentLamp(px, py, state) {
-    const dirs = [
-      { dx: 0, dy: -1 },
-      { dx: 1, dy: 0 },
-      { dx: 0, dy: 1 },
-      { dx: -1, dy: 0 }
-    ];
-    for (const id of ['gold', 'blue']) {
-      if (!state.lamps[id]) continue;
-      const lp = LAMPS[id].pos;
-      for (const d of dirs) {
-        if (px + d.dx === lp.x && py + d.dy === lp.y) {
-          return id;
+        function collectLampTiles(code) {
+          const list = [];
+          for (let y = 0; y < ROWS; y++) {
+            for (let x = 0; x < COLS; x++) {
+              if (baseGrid[y][x] === code) list.push({ x, y });
+            }
+          }
+          return list;
         }
+
+        const lampSupportedTiles = {
+          gold: collectLampTiles('G'),
+          blue: collectLampTiles('B')
+        };
+
+        let state = null;
+
+        function makeInitialState() {
+          return {
+            turn: 0,
+            status: 'playing', // 'playing' | 'escaped' | 'caught'
+            outcomeReason: '',
+            escapedVia: null,
+            loot: 0,
+            player: { x: 3, y: 2, lastDx: 0, lastDy: 0 },
+            lamps: {
+              gold: { ...LAMP_DEFS.gold, active: true, tiles: lampSupportedTiles.gold.map(p => ({ ...p })) },
+              blue: { ...LAMP_DEFS.blue, active: true, tiles: lampSupportedTiles.blue.map(p => ({ ...p })) }
+            },
+            guards: [
+              {
+                id: 'catwalk',
+                name: 'Catwalk Guard',
+                patrol: [
+                  { x: 8, y: 2 }, { x: 7, y: 2 }, { x: 6, y: 2 }, { x: 5, y: 2 }, { x: 4, y: 2 },
+                  { x: 3, y: 2 }, { x: 4, y: 2 }, { x: 5, y: 2 }, { x: 6, y: 2 }, { x: 7, y: 2 }
+                ],
+                patrolIndex: 0,
+                x: 8,
+                y: 2,
+                dx: -1,
+                dy: 0,
+                halted: false,
+                fell: false
+              },
+              {
+                id: 'hall',
+                name: 'Stone Hall Patrol',
+                patrol: [
+                  { x: 5, y: 5 }, { x: 5, y: 6 }, { x: 6, y: 6 }, { x: 7, y: 6 },
+                  { x: 7, y: 5 }, { x: 7, y: 4 }, { x: 6, y: 4 }, { x: 5, y: 4 }
+                ],
+                patrolIndex: 0,
+                x: 5,
+                y: 5,
+                dx: 0,
+                dy: 1,
+                halted: false,
+                fell: false
+              }
+            ],
+            lastEvents: [],
+            toast: ''
+          };
+        }
+
+        function reset() {
+          state = makeInitialState();
+          return state;
+        }
+
+        function inBounds(x, y) {
+          return x >= 0 && x < COLS && y >= 0 && y < ROWS;
+        }
+
+        function getCellCode(x, y) {
+          if (!inBounds(x, y)) return '#';
+          return baseGrid[y][x];
+        }
+
+        function isTileLit(x, y, s = state) {
+          const code = getCellCode(x, y);
+          if (code === 'G') return s.lamps.gold.active;
+          if (code === 'B') return s.lamps.blue.active;
+          return false;
+        }
+
+        function isWalkable(x, y, s = state) {
+          const code = getCellCode(x, y);
+          if (code === 'S' || code === 'A' || code === 'Z') return true;
+          if (code === 'G') return s.lamps.gold.active;
+          if (code === 'B') return s.lamps.blue.active;
+          return false;
+        }
+
+        function isVoidNow(x, y, s = state) {
+          const code = getCellCode(x, y);
+          if (code === 'V') return true;
+          if (code === 'G' && !s.lamps.gold.active) return true;
+          if (code === 'B' && !s.lamps.blue.active) return true;
+          return false;
+        }
+
+        function getGuardVisionTile(g, s = state) {
+          if (g.fell) return null;
+          const vx = g.x + g.dx;
+          const vy = g.y + g.dy;
+          if (!isWalkable(vx, vy, s)) return null;
+          return { x: vx, y: vy };
+        }
+
+        function getAdjacentLamps(x = state.player.x, y = state.player.y) {
+          const found = [];
+          for (const key of ['gold', 'blue']) {
+            const lamp = state.lamps[key];
+            if (!lamp.active) continue;
+            const dist = Math.abs(lamp.x - x) + Math.abs(lamp.y - y);
+            if (dist === 1) found.push(lamp);
+          }
+          return found;
+        }
+
+        function getPreviewTilesForLamp(lampId) {
+          const lamp = state.lamps[lampId];
+          if (!lamp || !lamp.active) return [];
+          return lamp.tiles.map(t => ({ ...t }));
+        }
+
+        function computeGuardNextFacing(g, s = state) {
+          const nextIdx = (g.patrolIndex + 1) % g.patrol.length;
+          const nextPt = g.patrol[nextIdx];
+          return {
+            dx: Math.sign(nextPt.x - g.x),
+            dy: Math.sign(nextPt.y - g.y),
+            nextPt,
+            nextIdx
+          };
+        }
+
+        function advanceGuards(prevPlayerPos) {
+          const events = [];
+          for (const g of state.guards) {
+            if (g.fell) continue;
+
+            // Check if the tile the guard is standing on collapsed right before guard step
+            if (!isWalkable(g.x, g.y, state)) {
+              g.fell = true;
+              events.push({ type: 'guard_fell', guardId: g.id, x: g.x, y: g.y });
+              continue;
+            }
+
+            const prevGx = g.x;
+            const prevGy = g.y;
+            const { dx, dy, nextPt, nextIdx } = computeGuardNextFacing(g, state);
+            g.dx = dx;
+            g.dy = dy;
+
+            if (!isWalkable(nextPt.x, nextPt.y, state)) {
+              // Dark gap or obstacle blocks guard patrol: stop at edge
+              if (!g.halted) {
+                events.push({ type: 'guard_halted', guardId: g.id, x: g.x, y: g.y, blockedX: nextPt.x, blockedY: nextPt.y });
+              }
+              g.halted = true;
+              continue;
+            }
+
+            g.halted = false;
+            g.x = nextPt.x;
+            g.y = nextPt.y;
+            g.patrolIndex = nextIdx;
+
+            // Update facing toward the subsequent patrol step so intent & flashlight align
+            const after = computeGuardNextFacing(g, state);
+            g.dx = after.dx;
+            g.dy = after.dy;
+
+            if (!isWalkable(after.nextPt.x, after.nextPt.y, state)) {
+              g.halted = true;
+              events.push({ type: 'guard_halted', guardId: g.id, x: g.x, y: g.y, blockedX: after.nextPt.x, blockedY: after.nextPt.y });
+            }
+
+            // Check swap collision (player and guard crossed paths)
+            const swapped = (
+              prevPlayerPos &&
+              g.x === prevPlayerPos.x && g.y === prevPlayerPos.y &&
+              state.player.x === prevGx && state.player.y === prevGy
+            );
+
+            if (swapped || (g.x === state.player.x && g.y === state.player.y)) {
+              state.status = 'caught';
+              state.outcomeReason = `Intercepted by ${g.name}`;
+              events.push({ type: 'caught', guardId: g.id });
+              return events;
+            }
+          }
+
+          // After all guards step, check flashlight vision cones
+          for (const g of state.guards) {
+            if (g.fell) continue;
+            if (g.x === state.player.x && g.y === state.player.y) {
+              state.status = 'caught';
+              state.outcomeReason = `Caught by ${g.name}`;
+              events.push({ type: 'caught', guardId: g.id });
+              return events;
+            }
+            const vision = getGuardVisionTile(g, state);
+            if (vision && vision.x === state.player.x && vision.y === state.player.y) {
+              state.status = 'caught';
+              state.outcomeReason = `Spotted in ${g.name}'s beam`;
+              events.push({ type: 'caught', guardId: g.id });
+              return events;
+            }
+          }
+          return events;
+        }
+
+        function step(action) {
+          if (state.status !== 'playing') {
+            return { accepted: false, state };
+          }
+
+          state.lastEvents = [];
+          state.toast = '';
+          const prevPlayerPos = { x: state.player.x, y: state.player.y };
+
+          if (action.type === 'MOVE') {
+            const nx = state.player.x + action.dx;
+            const ny = state.player.y + action.dy;
+            if (!isWalkable(nx, ny, state)) {
+              state.lastEvents.push({ type: 'bump', x: nx, y: ny });
+              state.toast = isVoidNow(nx, ny, state) ? 'Dark pit — unlit!' : 'Blocked wall';
+              return { accepted: false, state };
+            }
+
+            // Prevent empty-handed exit so players don't accidentally finish with $0
+            const code = getCellCode(nx, ny);
+            if ((code === 'A' || code === 'Z') && state.loot === 0) {
+              state.lastEvents.push({ type: 'bump', x: nx, y: ny });
+              state.toast = 'Steal a lamp first!';
+              return { accepted: false, state };
+            }
+
+            state.player.x = nx;
+            state.player.y = ny;
+            state.player.lastDx = action.dx;
+            state.player.lastDy = action.dy;
+            state.turn += 1;
+            state.lastEvents.push({ type: 'move', from: prevPlayerPos, to: { x: nx, y: ny } });
+
+            // Check direct collision onto guard tile
+            for (const g of state.guards) {
+              if (!g.fell && g.x === nx && g.y === ny) {
+                state.status = 'caught';
+                state.outcomeReason = `Walked into ${g.name}`;
+                state.lastEvents.push({ type: 'caught', guardId: g.id });
+                return { accepted: true, state };
+              }
+            }
+
+            // Check escape exits
+            if (code === 'A') {
+              state.status = 'escaped';
+              state.escapedVia = 'shortcut';
+              state.outcomeReason = 'Slipped out via the 3-turn Blue Shortcut';
+              state.lastEvents.push({ type: 'escaped', via: 'shortcut', loot: state.loot });
+              return { accepted: true, state };
+            }
+            if (code === 'Z') {
+              state.status = 'escaped';
+              state.escapedVia = 'hall';
+              state.outcomeReason = 'Cleared the 7-turn Stone Hall past patrol';
+              state.lastEvents.push({ type: 'escaped', via: 'hall', loot: state.loot });
+              return { accepted: true, state };
+            }
+
+            const guardEvents = advanceGuards(prevPlayerPos);
+            state.lastEvents.push(...guardEvents);
+            return { accepted: true, state };
+          }
+
+          if (action.type === 'BAG') {
+            const adj = getAdjacentLamps();
+            let target = null;
+            if (action.lampId) {
+              target = adj.find(l => l.id === action.lampId) || null;
+            } else {
+              target = adj[0] || null;
+            }
+
+            if (!target) {
+              state.toast = 'Stand next to a lamp to bag it';
+              state.lastEvents.push({ type: 'bump', x: state.player.x, y: state.player.y });
+              return { accepted: false, state };
+            }
+
+            target.active = false;
+            state.loot += target.value;
+            state.turn += 1;
+            const collapsed = target.tiles.map(t => ({ ...t, color: target.color, lampId: target.id }));
+            state.lastEvents.push({
+              type: 'bag',
+              lampId: target.id,
+              value: target.value,
+              x: target.x,
+              y: target.y,
+              collapsed
+            });
+
+            // Check if player was somehow standing on a newly darkened tile
+            if (!isWalkable(state.player.x, state.player.y, state)) {
+              state.status = 'caught';
+              state.outcomeReason = 'Fell into the pit you darkened!';
+              state.lastEvents.push({ type: 'fell' });
+              return { accepted: true, state };
+            }
+
+            const guardEvents = advanceGuards(null);
+            state.lastEvents.push(...guardEvents);
+            return { accepted: true, state };
+          }
+
+          if (action.type === 'WAIT') {
+            state.turn += 1;
+            state.lastEvents.push({ type: 'wait', x: state.player.x, y: state.player.y });
+            const guardEvents = advanceGuards(null);
+            state.lastEvents.push(...guardEvents);
+            return { accepted: true, state };
+          }
+
+          return { accepted: false, state };
+        }
+
+        function getState() {
+          return state;
+        }
+
+        function getAvailablePayouts() {
+          const goldOn = state.lamps.gold.active;
+          const blueOn = state.lamps.blue.active;
+          const shortcutOpen = blueOn;
+          const shortcutValue = !goldOn && blueOn ? LAMP_DEFS.gold.value : (goldOn && blueOn ? LAMP_DEFS.gold.value : 0);
+          const hallPotential = state.loot + (goldOn ? LAMP_DEFS.gold.value : 0) + (blueOn ? LAMP_DEFS.blue.value : 0);
+          return {
+            shortcutOpen,
+            shortcutValue,
+            hallPotential,
+            currentLoot: state.loot
+          };
+        }
+
+        reset();
+
+        return {
+          COLS,
+          ROWS,
+          MAP_ROWS,
+          LAMP_DEFS,
+          EXIT_DEFS,
+          reset,
+          step,
+          getState,
+          getCellCode,
+          isWalkable,
+          isVoidNow,
+          isTileLit,
+          getGuardVisionTile,
+          getAdjacentLamps,
+          getPreviewTilesForLamp,
+          getAvailablePayouts
+        };
       }
-    }
-    return null;
-  }
 
-  function createInitialState() {
-    const state = {
-      turn: 0,
-      loot: 0,
-      lamps: { gold: true, blue: true },
-      player: { x: PLAYER_START.x, y: PLAYER_START.y },
-      guard: { patrolIdx: 0, subStep: null, gapStopped: false },
-      status: 'playing', // 'playing' | 'won' | 'caught'
-      usedBlueShortcut: false,
-      usedStoneHall: false,
-      lastEvent: 'Start on gallery floor — Gold Lamp ($1,500) is within reach.',
-      gapNoticeSeen: false
-    };
-    return state;
-  }
-
-  // =========================================================================
-  // 4. VISUAL STATE, FX & RENDERING
-  // =========================================================================
-  const canvas = document.getElementById('gameCanvas');
-  const ctx = canvas.getContext('2d');
-  const stageWrap = document.getElementById('stageWrap');
-  const sfx = new SoundFX();
-
-  const sessionStats = {
-    planAWon: false,
-    planBWon: false
-  };
-
-  let game = createInitialState();
-  let hoveredLamp = null;
-  let hoveredTile = null;
-
-  // Non-blocking animation state
-  const anim = {
-    px: PLAYER_START.x,
-    py: PLAYER_START.y,
-    gx: 8,
-    gy: 2,
-    gAngle: Math.PI,
-    bumpX: 0,
-    bumpY: 0,
-    shake: 0,
-    shards: [],    // Falling collapsed floor tiles
-    particles: [], // Dust/sparkle bursts
-    popups: [],    // Floating world text
-    time: 0
-  };
-
-  function syncVisualInstant() {
-    const gp = getGuardPose(game.guard);
-    anim.px = game.player.x;
-    anim.py = game.player.y;
-    anim.gx = gp.x;
-    anim.gy = gp.y;
-    anim.gAngle = DIR_VEC[gp.dir].angle;
-    anim.bumpX = 0;
-    anim.bumpY = 0;
-    anim.shake = 0;
-    anim.shards = [];
-    anim.particles = [];
-    anim.popups = [];
-  }
-
-  function spawnPopup(gx, gy, text, color = '#ffbe3b') {
-    anim.popups.push({
-      x: gx + 0.5,
-      y: gy + 0.15,
-      text,
-      color,
-      age: 0,
-      dur: 1.25
-    });
-  }
-
-  function spawnCollapsedTiles(lampId) {
-    const lamp = LAMPS[lampId];
-    for (let i = 0; i < lamp.tiles.length; i++) {
-      const t = lamp.tiles[i];
-      anim.shards.push({
-        x: t.x,
-        y: t.y,
-        color: lamp.color,
-        delay: i * 0.045,
-        age: 0,
-        dur: 0.55,
-        rot: (Math.random() - 0.5) * 0.45
-      });
-      for (let p = 0; p < 10; p++) {
-        const ang = Math.random() * Math.PI * 2;
-        const spd = 0.6 + Math.random() * 1.9;
-        anim.particles.push({
-          x: t.x + 0.5 + (Math.random() - 0.5) * 0.5,
-          y: t.y + 0.5 + (Math.random() - 0.5) * 0.5,
-          vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd + 0.9,
-          size: 2 + Math.random() * 3,
-          color: lamp.color,
-          age: 0,
-          dur: 0.45 + Math.random() * 0.35
-        });
+      // Export pure engine for Node self-tests without touching DOM
+      root.createLightTheftGame = createLightTheftGame;
+      if (typeof module !== 'undefined' && module.exports) {
+        module.exports = { createLightTheftGame };
       }
-    }
-  }
 
-  function spawnSparkBurst(tx, ty, color, count = 14) {
-    for (let i = 0; i < count; i++) {
-      const ang = (Math.PI * 2 * i) / count + Math.random() * 0.3;
-      const spd = 0.8 + Math.random() * 2.2;
-      anim.particles.push({
-        x: tx + 0.5,
-        y: ty + 0.5,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd,
-        size: 2 + Math.random() * 2.5,
-        color,
-        age: 0,
-        dur: 0.45 + Math.random() * 0.25
-      });
-    }
-  }
-
-  // =========================================================================
-  // 5. TURN EXECUTION
-  // =========================================================================
-  function resolveTurnPostPlayer(grid) {
-    const nextGuard = stepGuardState(game.guard, grid);
-    game.guard = nextGuard;
-    const gp = getGuardPose(nextGuard);
-
-    if (nextGuard.gapStopped) {
-      sfx.guardBlocked();
-      game.gapNoticeSeen = true;
-      spawnPopup(gp.x, gp.y - 0.35, 'GAP BLOCKED!', '#ffbe3b');
-      game.lastEvent = 'Gold catwalk collapsed! Guard stopped at the dark gap.';
-    } else if (gp.x !== anim.gx || gp.y !== anim.gy) {
-      sfx.guardStep();
-    }
-
-    // Check guard collision or vision detection
-    if (game.player.x === gp.x && game.player.y === gp.y) {
-      triggerCaught('Walked straight into the guard patrol!');
-      return;
-    }
-
-    const cone = computeGuardVision(gp.x, gp.y, gp.dir, grid);
-    for (const c of cone) {
-      if (c.x === game.player.x && c.y === game.player.y) {
-        triggerCaught('Caught in the guard’s searchlight!');
+      if (typeof window === 'undefined' || typeof document === 'undefined') {
         return;
       }
-    }
-  }
 
-  function triggerCaught(reason) {
-    game.status = 'caught';
-    game.lastEvent = reason;
-    anim.shake = 10;
-    sfx.caught();
-    spawnPopup(game.player.x, game.player.y - 0.3, 'BUSTED!', '#ff5b6b');
-    updateUI();
-  }
+      // ======================== BROWSER AUDIO ========================
+      const AudioFX = (() => {
+        let ctx = null;
+        function ensure() {
+          try {
+            if (!ctx) {
+              const AC = window.AudioContext || window.webkitAudioContext;
+              if (AC) ctx = new AC();
+            }
+            if (ctx && ctx.state === 'suspended') {
+              ctx.resume().catch(() => {});
+            }
+          } catch (_) {
+            ctx = null;
+          }
+          return ctx;
+        }
 
-  function triggerWin() {
-    game.status = 'won';
-    const fullHeist = !game.lamps.gold && !game.lamps.blue;
-    if (!game.lamps.gold && game.lamps.blue && game.usedBlueShortcut) {
-      sessionStats.planAWon = true;
-    }
-    if (fullHeist) {
-      sessionStats.planBWon = true;
-    }
-    sfx.escape(fullHeist);
-    spawnSparkBurst(EXIT_POS.x, EXIT_POS.y, '#46e69e', 22);
-    spawnPopup(EXIT_POS.x, EXIT_POS.y - 0.3, `ESCAPED +$${game.loot.toLocaleString()}`, '#46e69e');
-    updateUI();
-  }
+        function tone(freq, dur, type = 'sine', vol = 0.12, delay = 0, endFreq = null) {
+          const c = ensure();
+          if (!c) return;
+          try {
+            const now = c.currentTime + delay;
+            const osc = c.createOscillator();
+            const gain = c.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, now);
+            if (endFreq !== null) {
+              osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + dur);
+            }
+            gain.gain.setValueAtTime(0.0001, now);
+            gain.gain.linearRampToValueAtTime(vol, now + 0.01);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+            osc.connect(gain);
+            gain.connect(c.destination);
+            osc.start(now);
+            osc.stop(now + dur + 0.02);
+          } catch (_) {}
+        }
 
-  function tryMove(dx, dy) {
-    if (game.status !== 'playing') return false;
-    const nx = game.player.x + dx;
-    const ny = game.player.y + dy;
-    const grid = buildGrid(game.lamps.gold, game.lamps.blue);
+        return {
+          unlock: ensure,
+          step() {
+            tone(175, 0.06, 'triangle', 0.08, 0, 95);
+          },
+          wait() {
+            tone(520, 0.04, 'sine', 0.05, 0, 480);
+          },
+          bump() {
+            tone(110, 0.09, 'sawtooth', 0.07, 0, 70);
+          },
+          bag() {
+            tone(587.33, 0.12, 'triangle', 0.12, 0, 880);
+            tone(880, 0.16, 'sine', 0.1, 0.06, 1174);
+            // Catwalk collapse rumble
+            tone(240, 0.24, 'sawtooth', 0.08, 0.11, 55);
+            tone(140, 0.28, 'triangle', 0.1, 0.14, 42);
+          },
+          halt() {
+            tone(320, 0.08, 'square', 0.06, 0, 260);
+            tone(260, 0.11, 'square', 0.05, 0.09, 240);
+          },
+          caught() {
+            tone(440, 0.16, 'sawtooth', 0.14, 0, 415);
+            tone(311, 0.28, 'sawtooth', 0.14, 0.14, 220);
+          },
+          escape() {
+            tone(523.25, 0.14, 'triangle', 0.11, 0);
+            tone(659.25, 0.14, 'triangle', 0.11, 0.09);
+            tone(783.99, 0.18, 'triangle', 0.12, 0.18);
+            tone(1046.5, 0.32, 'sine', 0.14, 0.27);
+          }
+        };
+      })();
 
-    if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS || !isWalkable(grid[ny][nx])) {
-      anim.bumpX = dx * 0.22;
-      anim.bumpY = dy * 0.22;
-      sfx.blocked();
-      return false;
-    }
+      // ======================== BROWSER RENDERER & INPUT ========================
+      const canvas = document.getElementById('game');
+      const ctx = canvas.getContext('2d');
+      const TILE = 90;
 
-    const targetTile = grid[ny][nx];
+      const game = createLightTheftGame();
+      let hoverCell = null;
+      let previewAll = false;
+      let shakeTime = 0;
+      let shakeMag = 0;
 
-    // Check exiting without any loot
-    if (targetTile === TILE.EXIT && game.loot === 0) {
-      anim.bumpX = dx * 0.18;
-      anim.bumpY = dy * 0.18;
-      sfx.blocked();
-      spawnPopup(EXIT_POS.x, EXIT_POS.y - 0.3, 'BAG A LAMP FIRST!', '#ffbe3b');
-      game.lastEvent = 'Exit requires loot — bag a lamp with [E] first.';
-      updateUI();
-      return false;
-    }
+      const visualPlayer = { x: 3, y: 2 };
+      const visualGuards = {
+        catwalk: { x: 8, y: 2 },
+        hall: { x: 5, y: 5 }
+      };
+      const fallingTiles = [];
+      const particles = [];
+      const popups = [];
 
-    game.player.x = nx;
-    game.player.y = ny;
-    game.turn += 1;
+      const hudLoot = document.getElementById('loot-val');
+      const hudTurn = document.getElementById('turn-val');
+      const pipGold = document.getElementById('pip-gold');
+      const pipBlue = document.getElementById('pip-blue');
+      const routeATag = document.getElementById('route-a-tag');
+      const routeBTag = document.getElementById('route-b-tag');
+      const statusHint = document.getElementById('status-hint');
 
-    if (targetTile === TILE.GOLD_FLOOR) {
-      sfx.stepLight(true);
-    } else if (targetTile === TILE.BLUE_FLOOR) {
-      game.usedBlueShortcut = true;
-      sfx.stepLight(false);
-    } else {
-      if (ny >= 4) game.usedStoneHall = true;
-      sfx.stepStone();
-    }
-
-    // Immediate collision if player stepped onto guard's current tile
-    const curGp = getGuardPose(game.guard);
-    if (nx === curGp.x && ny === curGp.y) {
-      triggerCaught('Stepped straight into the guard!');
-      return true;
-    }
-
-    // Win immediately upon reaching Exit with loot
-    if (targetTile === TILE.EXIT) {
-      triggerWin();
-      return true;
-    }
-
-    if (nx === 4 && ny === 6) {
-      game.lastEvent = 'Hidden in the Stone Alcove — wait [Space] for the guard to turn East.';
-    } else if (targetTile === TILE.BLUE_FLOOR) {
-      game.lastEvent = 'Slipping across the Blue Shortcut!';
-    } else if (nx === 3 && ny === 3 && game.lamps.blue) {
-      game.lastEvent = 'Blue Shortcut open (3 turns) — or press [E] for Blue (+$1,000) & brave the Stone Hall.';
-    }
-
-    resolveTurnPostPlayer(grid);
-    updateUI();
-    return true;
-  }
-
-  function tryBagLamp() {
-    if (game.status !== 'playing') return false;
-    const lampId = getAdjacentLamp(game.player.x, game.player.y, game);
-    if (!lampId) {
-      sfx.blocked();
-      spawnPopup(game.player.x, game.player.y - 0.25, 'NO LAMP ADJACENT', '#8b96ad');
-      return false;
-    }
-
-    const lamp = LAMPS[lampId];
-    // Safety guard: never allow dropping tile under player's own feet
-    if (lamp.tiles.some(t => t.x === game.player.x && t.y === game.player.y)) {
-      sfx.blocked();
-      spawnPopup(game.player.x, game.player.y - 0.25, 'STEP ON STONE FIRST', '#ff5b6b');
-      return false;
-    }
-
-    game.lamps[lampId] = false;
-    game.loot += lamp.value;
-    game.turn += 1;
-    anim.shake = 5.5;
-
-    sfx.bagLamp(lampId);
-    spawnCollapsedTiles(lampId);
-    spawnSparkBurst(lamp.pos.x, lamp.pos.y, lamp.color, 18);
-    spawnPopup(lamp.pos.x, lamp.pos.y - 0.25, `+$${lamp.value.toLocaleString()}`, lamp.color);
-
-    if (lampId === 'gold') {
-      game.lastEvent = 'Bagged Gold ($1,500)! Catwalk collapsed — head South [S] toward Blue.';
-    } else {
-      game.lastEvent = 'Bagged Blue ($1,000)! Shortcut gone — time the Guard in the Stone Hall!';
-    }
-
-    const grid = buildGrid(game.lamps.gold, game.lamps.blue);
-    resolveTurnPostPlayer(grid);
-    updateUI();
-    return true;
-  }
-
-  function tryWait() {
-    if (game.status !== 'playing') return false;
-    game.turn += 1;
-    sfx.waitTick();
-    spawnPopup(game.player.x, game.player.y - 0.22, 'WAIT', '#9fb0d1');
-    const grid = buildGrid(game.lamps.gold, game.lamps.blue);
-    resolveTurnPostPlayer(grid);
-    updateUI();
-    return true;
-  }
-
-  function restartGame() {
-    game = createInitialState();
-    syncVisualInstant();
-    sfx.waitTick();
-    updateUI();
-  }
-
-  // =========================================================================
-  // 6. DOM HUD SYNC
-  // =========================================================================
-  const el = {
-    lootVal: document.getElementById('lootVal'),
-    turnVal: document.getElementById('turnVal'),
-    goldBadge: document.getElementById('goldBadge'),
-    blueBadge: document.getElementById('blueBadge'),
-    planAPill: document.getElementById('planAPill'),
-    planATag: document.getElementById('planATag'),
-    planBPill: document.getElementById('planBPill'),
-    planBTag: document.getElementById('planBTag'),
-    planACheck: document.getElementById('planACheck'),
-    planBCheck: document.getElementById('planBCheck'),
-    statusBanner: document.getElementById('statusBanner'),
-    btnBag: document.getElementById('btnBag'),
-    btnMute: document.getElementById('btnMute'),
-    endOverlay: document.getElementById('endOverlay'),
-    endCard: document.getElementById('endCard'),
-    endKicker: document.getElementById('endKicker'),
-    endTitle: document.getElementById('endTitle'),
-    endDesc: document.getElementById('endDesc'),
-    endLoot: document.getElementById('endLoot'),
-    endTurns: document.getElementById('endTurns'),
-    endRoute: document.getElementById('endRoute'),
-    endNote: document.getElementById('endNote')
-  };
-
-  function updateUI() {
-    el.lootVal.textContent = `$${game.loot.toLocaleString()}`;
-    el.turnVal.textContent = String(game.turn);
-
-    el.goldBadge.classList.toggle('bagged', !game.lamps.gold);
-    el.goldBadge.innerHTML = `<span class="lamp-dot"></span>${game.lamps.gold ? 'Gold $1,500' : 'Gold Bagged'}`;
-
-    el.blueBadge.classList.toggle('bagged', !game.lamps.blue);
-    el.blueBadge.innerHTML = `<span class="lamp-dot"></span>${game.lamps.blue ? 'Blue $1,000' : 'Blue Bagged'}`;
-
-    const blueCollapsed = !game.lamps.blue;
-    el.planAPill.classList.toggle('collapsed', blueCollapsed);
-    el.planATag.textContent = blueCollapsed ? 'Collapsed' : 'Blue Lit';
-    el.planBTag.textContent = blueCollapsed ? 'Active Route' : 'Timed Patrol';
-    el.planACheck.hidden = !sessionStats.planAWon;
-    el.planBCheck.hidden = !sessionStats.planBWon;
-
-    const adjLamp = game.status === 'playing' ? getAdjacentLamp(game.player.x, game.player.y, game) : null;
-    el.btnBag.classList.toggle('active', Boolean(adjLamp));
-
-    // Contextual status banner
-    if (game.status === 'playing') {
-      if (adjLamp) {
-        const lmp = LAMPS[adjLamp];
-        el.statusBanner.textContent = `Press [E] to bag ${lmp.name} (+$${lmp.value.toLocaleString()}) — flashing tiles will vanish`;
-        el.statusBanner.style.borderColor = lmp.color;
-      } else {
-        el.statusBanner.textContent = game.lastEvent;
-        el.statusBanner.style.borderColor = 'rgba(136, 156, 198, 0.35)';
+      function syncVisualPositionsInstant() {
+        const s = game.getState();
+        visualPlayer.x = s.player.x;
+        visualPlayer.y = s.player.y;
+        for (const g of s.guards) {
+          visualGuards[g.id] = { x: g.x, y: g.y };
+        }
+        fallingTiles.length = 0;
+        particles.length = 0;
+        popups.length = 0;
+        shakeTime = 0;
       }
-      el.statusBanner.style.opacity = '1';
-      el.endOverlay.classList.remove('visible');
-    } else {
-      el.statusBanner.style.opacity = '0';
-      el.endOverlay.classList.add('visible');
-      el.endCard.className = `overlay-card ${game.status}`;
 
-      if (game.status === 'won') {
-        const tookBoth = !game.lamps.gold && !game.lamps.blue;
-        const routeLabel = game.usedBlueShortcut && game.lamps.blue
-          ? 'Blue Shortcut'
-          : (tookBoth ? 'Stone Hall' : (game.usedStoneHall ? 'Stone Hall' : 'Blue Shortcut'));
+      function spawnCollapseEffects(collapsed) {
+        shakeTime = 0.24;
+        shakeMag = 5;
+        for (const t of collapsed) {
+          fallingTiles.push({
+            x: t.x,
+            y: t.y,
+            color: t.color,
+            age: 0,
+            dur: 0.55
+          });
+          for (let i = 0; i < 8; i++) {
+            const ang = Math.random() * Math.PI * 2;
+            const spd = 25 + Math.random() * 75;
+            particles.push({
+              x: (t.x + 0.5) * TILE + (Math.random() - 0.5) * 34,
+              y: (t.y + 0.5) * TILE + (Math.random() - 0.5) * 34,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd + 35,
+              size: 2 + Math.random() * 4,
+              color: t.color,
+              age: 0,
+              dur: 0.5 + Math.random() * 0.35
+            });
+          }
+        }
+      }
 
-        el.endKicker.textContent = tookBoth ? 'Maximum Haul Extracted' : 'Quick Extraction Complete';
-        el.endTitle.textContent = tookBoth ? 'Full Gallery Cleaned!' : 'Clean Getaway!';
-        el.endDesc.textContent = tookBoth
-          ? 'You bagged both lamps, collapsed the shortcut, and timed the patrol through the 7-turn stone hall.'
-          : 'You left the Blue Lamp lit and slipped across its 3-turn light bridge before the guard doubled back.';
-        el.endLoot.textContent = `$${game.loot.toLocaleString()}`;
-        el.endLoot.style.color = '#46e69e';
-        el.endTurns.textContent = String(game.turn);
-        el.endRoute.textContent = routeLabel;
+      function updateHUD() {
+        const s = game.getState();
+        hudLoot.textContent = `$${s.loot.toLocaleString()}`;
+        hudTurn.textContent = String(s.turn);
+        pipGold.className = `dot ${s.lamps.gold.active ? 'dim' : 'gold'}`;
+        pipBlue.className = `dot ${s.lamps.blue.active ? 'dim' : 'blue'}`;
 
-        if (!tookBoth) {
-          el.endNote.textContent = 'Want the full $2,500? Press R, bag Blue too, and time the guard in the 7-turn Stone Hall!';
-        } else if (!sessionStats.planAWon) {
-          el.endNote.textContent = 'Both plans conquered! Press R to test the 3-turn Blue Shortcut ($1,500) if you like.';
+        if (s.lamps.blue.active) {
+          routeATag.className = '';
+          routeATag.innerHTML = 'Shortcut (3T): <b class="blue">$1,500</b>';
         } else {
-          el.endNote.textContent = 'Both escape plans verified ($1,500 Shortcut & $2,500 Stone Hall). Press R to play again.';
+          routeATag.className = 'struck';
+          routeATag.innerHTML = 'Shortcut (3T): <b>CUT OFF</b>';
         }
-      } else {
-        el.endKicker.textContent = 'Heist Blown';
-        el.endTitle.textContent = 'Spotted by Patrol';
-        el.endDesc.textContent = game.lastEvent;
-        el.endLoot.textContent = `$${game.loot.toLocaleString()}`;
-        el.endLoot.style.color = '#ff5b6b';
-        el.endTurns.textContent = String(game.turn);
-        el.endRoute.textContent = 'Caught';
-        el.endNote.textContent = 'Tip: Bag Gold on Turn 1 to cut the bridge. In the Stone Hall, duck into the alcove or wait [Space] until the guard faces East.';
-      }
-    }
-  }
 
-  // =========================================================================
-  // 7. CANVAS LAYOUT & HIGH-CRAFT 2D RENDERING
-  // =========================================================================
-  let layout = { tileSize: 64, offsetX: 0, offsetY: 0, width: 800, height: 500 };
+        const hallVal = s.lamps.gold.active && s.lamps.blue.active ? '$4,000'
+          : (!s.lamps.gold.active && !s.lamps.blue.active ? '$4,000' : `$${(s.loot + (s.lamps.blue.active ? 2500 : 0) + (s.lamps.gold.active ? 1500 : 0)).toLocaleString()}`);
+        routeBTag.innerHTML = `Stone Hall (7T): <b class="gold">${hallVal}</b>`;
 
-  function resizeCanvas() {
-    const rect = stageWrap.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(320, Math.floor(rect.width));
-    const h = Math.max(240, Math.floor(rect.height));
-
-    canvas.style.width = `${w}px`;
-    canvas.style.height = `${h}px`;
-    canvas.width = Math.floor(w * dpr);
-    canvas.height = Math.floor(h * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    const padX = 28;
-    const padTop = 44;
-    const padBottom = 18;
-    const ts = Math.floor(Math.min((w - padX * 2) / COLS, (h - padTop - padBottom) / ROWS));
-    layout = {
-      tileSize: Math.max(28, ts),
-      offsetX: Math.floor((w - ts * COLS) / 2),
-      offsetY: Math.floor(padTop + (h - padTop - padBottom - ts * ROWS) / 2),
-      width: w,
-      height: h
-    };
-  }
-
-  function screenToTile(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    const x = Math.floor((clientX - rect.left - layout.offsetX) / layout.tileSize);
-    const y = Math.floor((clientY - rect.top - layout.offsetY) / layout.tileSize);
-    if (x < 0 || x >= COLS || y < 0 || y >= ROWS) return null;
-    return { x, y };
-  }
-
-  function tileCenter(tx, ty) {
-    return {
-      x: layout.offsetX + (tx + 0.5) * layout.tileSize,
-      y: layout.offsetY + (ty + 0.5) * layout.tileSize
-    };
-  }
-
-  function drawRoundedRect(x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
-  }
-
-  function drawBackdrop(ts) {
-    // Abyssal atrium grid lines far below
-    ctx.fillStyle = '#06080f';
-    ctx.fillRect(0, 0, layout.width, layout.height);
-
-    const grad = ctx.createRadialGradient(
-      layout.width * 0.45,
-      layout.height * 0.45,
-      ts * 1.2,
-      layout.width * 0.5,
-      layout.height * 0.5,
-      Math.max(layout.width, layout.height) * 0.75
-    );
-    grad.addColorStop(0, '#0d1424');
-    grad.addColorStop(1, '#04060b');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, layout.width, layout.height);
-
-    // Subtle deep-chasm architectural blueprint grid
-    ctx.strokeStyle = 'rgba(72, 94, 138, 0.08)';
-    ctx.lineWidth = 1;
-    const step = ts * 0.5;
-    for (let x = (layout.offsetX % step); x < layout.width; x += step) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, layout.height);
-      ctx.stroke();
-    }
-    for (let y = (layout.offsetY % step); y < layout.height; y += step) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(layout.width, y);
-      ctx.stroke();
-    }
-  }
-
-  function drawTiles(grid, previewLampId, ts, t) {
-    const ox = layout.offsetX;
-    const oy = layout.offsetY;
-    const previewSet = new Set();
-    if (previewLampId) {
-      for (const pt of LAMPS[previewLampId].tiles) {
-        previewSet.add(`${pt.x},${pt.y}`);
-      }
-    }
-
-    // 1. Drop shadows beneath solid tiles into the chasm
-    for (let y = 0; y < ROWS; y++) {
-      for (let x = 0; x < COLS; x++) {
-        const tile = grid[y][x];
-        if (tile === TILE.VOID) continue;
-        const px = ox + x * ts;
-        const py = oy + y * ts;
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-        ctx.fillRect(px + 2, py + ts * 0.18, ts - 4, ts);
-      }
-    }
-
-    // 2. Render each tile
-    for (let y = 0; y < ROWS; y++) {
-      for (let x = 0; x < COLS; x++) {
-        const tile = grid[y][x];
-        const px = ox + x * ts;
-        const py = oy + y * ts;
-
-        if (tile === TILE.VOID) {
-          // Subtle chasm marker where vanished lamps once supported tiles
-          const wasGold = LAMPS.gold.tiles.some(pt => pt.x === x && pt.y === y);
-          const wasBlue = LAMPS.blue.tiles.some(pt => pt.x === x && pt.y === y);
-          if (wasGold || wasBlue) {
-            ctx.save();
-            ctx.strokeStyle = 'rgba(130, 150, 190, 0.14)';
-            ctx.setLineDash([4, 4]);
-            ctx.lineWidth = 1;
-            ctx.strokeRect(px + 5, py + 5, ts - 10, ts - 10);
-            ctx.restore();
+        if (s.status === 'escaped') {
+          statusHint.textContent = `Escaped with $${s.loot.toLocaleString()}! Press R to play again.`;
+        } else if (s.status === 'caught') {
+          statusHint.textContent = `${s.outcomeReason}. Press R to retry.`;
+        } else if (s.toast) {
+          statusHint.textContent = s.toast;
+        } else {
+          const adj = game.getAdjacentLamps();
+          if (adj.length > 0) {
+            const l = adj[0];
+            statusHint.textContent = `Press [E] to bag ${l.name} (+$${l.value.toLocaleString()}) — ${l.tiles.length} tiles will vanish!`;
+          } else if (!s.lamps.gold.active && s.lamps.blue.active) {
+            statusHint.textContent = 'Take Shortcut West (3T, $1,500) OR grab Blue [E] for the 7-turn Stone Hall ($4,000).';
+          } else if (!s.lamps.blue.active) {
+            statusHint.textContent = 'Shortcut collapsed! Time the patrol [Space / Alcove] through the 7-turn Stone Hall.';
+          } else {
+            statusHint.textContent = 'Bag Gold [E] to drop the catwalk & strand the guard.';
           }
-          continue;
+        }
+      }
+
+      function handleStepResult(res) {
+        const s = res.state;
+        for (const ev of s.lastEvents) {
+          if (ev.type === 'move') AudioFX.step();
+          if (ev.type === 'wait') AudioFX.wait();
+          if (ev.type === 'bump') {
+            AudioFX.bump();
+            popups.push({
+              x: (ev.x + 0.5) * TILE,
+              y: (ev.y + 0.35) * TILE,
+              text: s.toast || 'BLOCKED',
+              color: '#fca5a5',
+              age: 0,
+              dur: 0.75
+            });
+          }
+          if (ev.type === 'bag') {
+            AudioFX.bag();
+            spawnCollapseEffects(ev.collapsed);
+            popups.push({
+              x: (ev.x + 0.5) * TILE,
+              y: (ev.y + 0.25) * TILE,
+              text: `+$${ev.value.toLocaleString()}`,
+              color: ev.lampId === 'gold' ? '#fde047' : '#7dd3fc',
+              age: 0,
+              dur: 1.0
+            });
+          }
+          if (ev.type === 'guard_halted') {
+            AudioFX.halt();
+            popups.push({
+              x: (ev.x + 0.5) * TILE,
+              y: (ev.y + 0.15) * TILE,
+              text: 'GAP BLOCKED!',
+              color: '#fb7185',
+              age: 0,
+              dur: 1.1
+            });
+          }
+          if (ev.type === 'caught' || ev.type === 'fell') {
+            AudioFX.caught();
+            shakeTime = 0.25;
+            shakeMag = 7;
+          }
+          if (ev.type === 'escaped') {
+            AudioFX.escape();
+          }
+        }
+        updateHUD();
+      }
+
+      function doReset() {
+        game.reset();
+        syncVisualPositionsInstant();
+        updateHUD();
+      }
+
+      window.addEventListener('keydown', (e) => {
+        AudioFX.unlock();
+        const k = e.key.toLowerCase();
+
+        if (k === 'r') {
+          e.preventDefault();
+          doReset();
+          return;
+        }
+        if (k === 'tab') {
+          e.preventDefault();
+          previewAll = !previewAll;
+          return;
         }
 
-        if (tile === TILE.WALL) {
-          // Dark architectural museum masonry block (distinct from walkable floor)
-          ctx.fillStyle = '#0b0f18';
-          ctx.fillRect(px, py, ts, ts);
-          ctx.fillStyle = '#111724';
-          ctx.fillRect(px + 2, py + 2, ts - 4, ts - 6);
-          ctx.strokeStyle = 'rgba(86, 108, 150, 0.16)';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(px + 2.5, py + 2.5, ts - 5, ts - 7);
-          // Subtle diagonal masonry line
-          ctx.strokeStyle = 'rgba(120, 145, 195, 0.06)';
+        const s = game.getState();
+        if (s.status !== 'playing') return;
+
+        if (k === 'w' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          handleStepResult(game.step({ type: 'MOVE', dx: 0, dy: -1 }));
+        } else if (k === 's' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          handleStepResult(game.step({ type: 'MOVE', dx: 0, dy: 1 }));
+        } else if (k === 'a' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          handleStepResult(game.step({ type: 'MOVE', dx: -1, dy: 0 }));
+        } else if (k === 'd' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          handleStepResult(game.step({ type: 'MOVE', dx: 1, dy: 0 }));
+        } else if (k === 'e') {
+          e.preventDefault();
+          handleStepResult(game.step({ type: 'BAG' }));
+        } else if (e.code === 'Space' || k === ' ') {
+          e.preventDefault();
+          handleStepResult(game.step({ type: 'WAIT' }));
+        }
+      });
+
+      canvas.addEventListener('mousemove', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const cx = ((e.clientX - rect.left) / rect.width) * canvas.width;
+        const cy = ((e.clientY - rect.top) / rect.height) * canvas.height;
+        const gx = Math.floor(cx / TILE);
+        const gy = Math.floor(cy / TILE);
+        hoverCell = (gx >= 0 && gx < game.COLS && gy >= 0 && gy < game.ROWS) ? { x: gx, y: gy } : null;
+      });
+
+      canvas.addEventListener('mouseleave', () => { hoverCell = null; });
+
+      canvas.addEventListener('pointerdown', (e) => {
+        AudioFX.unlock();
+        const s = game.getState();
+        if (s.status !== 'playing') return;
+        const rect = canvas.getBoundingClientRect();
+        const cx = ((e.clientX - rect.left) / rect.width) * canvas.width;
+        const cy = ((e.clientY - rect.top) / rect.height) * canvas.height;
+        const gx = Math.floor(cx / TILE);
+        const gy = Math.floor(cy / TILE);
+
+        const dx = gx - s.player.x;
+        const dy = gy - s.player.y;
+        if (Math.abs(dx) + Math.abs(dy) === 1) {
+          const adjLamp = game.getAdjacentLamps().find(l => l.x === gx && l.y === gy);
+          if (adjLamp) {
+            handleStepResult(game.step({ type: 'BAG', lampId: adjLamp.id }));
+          } else {
+            handleStepResult(game.step({ type: 'MOVE', dx, dy }));
+          }
+        } else if (dx === 0 && dy === 0) {
+          handleStepResult(game.step({ type: 'WAIT' }));
+        }
+      });
+
+      function getActivePreviewLamps() {
+        const s = game.getState();
+        const ids = new Set();
+        if (previewAll) {
+          if (s.lamps.gold.active) ids.add('gold');
+          if (s.lamps.blue.active) ids.add('blue');
+        }
+        for (const l of game.getAdjacentLamps()) {
+          ids.add(l.id);
+        }
+        if (hoverCell) {
+          for (const key of ['gold', 'blue']) {
+            const lamp = s.lamps[key];
+            if (!lamp.active) continue;
+            if (lamp.x === hoverCell.x && lamp.y === hoverCell.y) {
+              ids.add(key);
+            }
+            if (lamp.tiles.some(t => t.x === hoverCell.x && t.y === hoverCell.y)) {
+              ids.add(key);
+            }
+          }
+        }
+        return Array.from(ids);
+      }
+
+      function drawRoundedRect(x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+      }
+
+      function render(nowMs) {
+        const t = nowMs * 0.001;
+        const dt = Math.min(0.05, Math.max(0.001, (nowMs - (render.lastMs || nowMs)) * 0.001));
+        render.lastMs = nowMs;
+
+        const s = game.getState();
+
+        // Smooth interpolation of actors
+        const lerpRate = 1 - Math.exp(-22 * dt);
+        visualPlayer.x += (s.player.x - visualPlayer.x) * lerpRate;
+        visualPlayer.y += (s.player.y - visualPlayer.y) * lerpRate;
+        for (const g of s.guards) {
+          const vg = visualGuards[g.id];
+          vg.x += (g.x - vg.x) * lerpRate;
+          vg.y += (g.y - vg.y) * lerpRate;
+        }
+
+        if (shakeTime > 0) shakeTime = Math.max(0, shakeTime - dt);
+
+        ctx.save();
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        if (shakeTime > 0) {
+          const sx = (Math.random() - 0.5) * shakeMag * (shakeTime / 0.25);
+          const sy = (Math.random() - 0.5) * shakeMag * (shakeTime / 0.25);
+          ctx.translate(sx, sy);
+        }
+
+        // 1. Deep chasm background + subtle architectural grid lines below
+        ctx.fillStyle = '#06080e';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.04)';
+        ctx.lineWidth = 1;
+        for (let x = 0; x <= game.COLS; x++) {
           ctx.beginPath();
-          ctx.moveTo(px + 6, py + ts - 8);
-          ctx.lineTo(px + ts - 6, py + 6);
+          ctx.moveTo(x * TILE, 0);
+          ctx.lineTo(x * TILE, canvas.height);
           ctx.stroke();
-          continue;
+        }
+        for (let y = 0; y <= game.ROWS; y++) {
+          ctx.beginPath();
+          ctx.moveTo(0, y * TILE);
+          ctx.lineTo(canvas.width, y * TILE);
+          ctx.stroke();
         }
 
-        if (tile === TILE.STONE || tile === TILE.ALCOVE || tile === TILE.GOLD_LAMP || tile === TILE.BLUE_LAMP) {
-          const isAlcove = tile === TILE.ALCOVE;
-          ctx.fillStyle = isAlcove ? '#212a3d' : '#2d374e';
-          ctx.fillRect(px + 1, py + 1, ts - 2, ts - 2);
+        // 2. Ambient radial light pools from active lamps
+        for (const key of ['gold', 'blue']) {
+          const lamp = s.lamps[key];
+          if (!lamp.active) continue;
+          const lx = (lamp.x + 0.5) * TILE;
+          const ly = (lamp.y + 0.5) * TILE;
+          const grad = ctx.createRadialGradient(lx, ly, 10, lx, ly, TILE * 3.8);
+          grad.addColorStop(0, key === 'gold' ? 'rgba(245, 185, 66, 0.22)' : 'rgba(56, 189, 248, 0.22)');
+          grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
 
-          // Chamfered marble inner square
-          ctx.fillStyle = isAlcove ? '#253047' : '#374460';
-          ctx.fillRect(px + 4, py + 4, ts - 8, ts - 8);
+        // 3. Draw grid cells
+        for (let y = 0; y < game.ROWS; y++) {
+          for (let x = 0; x < game.COLS; x++) {
+            const px = x * TILE;
+            const py = y * TILE;
+            const code = game.getCellCode(x, y);
 
-          ctx.strokeStyle = isAlcove ? 'rgba(130, 175, 255, 0.35)' : 'rgba(210, 226, 255, 0.16)';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(px + 1.5, py + 1.5, ts - 3, ts - 3);
+            if (code === '#') {
+              // Museum walls / Marble display plinth at (6,5)
+              const isPlinth = (x === 6 && y === 5);
+              ctx.fillStyle = isPlinth ? '#1c2333' : '#10141f';
+              ctx.fillRect(px, py, TILE, TILE);
+              ctx.strokeStyle = isPlinth ? '#475569' : '#1b2234';
+              ctx.lineWidth = isPlinth ? 2 : 1;
+              ctx.strokeRect(px + 2, py + 2, TILE - 4, TILE - 4);
+              if (isPlinth) {
+                ctx.fillStyle = '#334155';
+                drawRoundedRect(px + 18, py + 18, TILE - 36, TILE - 36, 6);
+                ctx.fill();
+                ctx.fillStyle = 'rgba(226, 232, 240, 0.35)';
+                ctx.font = '700 10px Inter, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('PLINTH', px + TILE / 2, py + TILE / 2 + 3);
+              }
+              continue;
+            }
 
-          // Subtle shadow alcove recess marker
-          if (isAlcove) {
-            ctx.save();
-            ctx.fillStyle = 'rgba(165, 195, 248, 0.6)';
-            ctx.font = `700 ${Math.max(8, Math.floor(ts * 0.14))}px sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.fillText('ALCOVE', px + ts * 0.5, py + ts * 0.90);
-            ctx.restore();
+            if (game.isVoidNow(x, y, s)) {
+              // Dark pit / void
+              ctx.fillStyle = '#04060b';
+              ctx.fillRect(px + 2, py + 2, TILE - 4, TILE - 4);
+              ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+              ctx.setLineDash([4, 6]);
+              ctx.strokeRect(px + 6, py + 6, TILE - 12, TILE - 12);
+              ctx.setLineDash([]);
+              // Subtle pit cross
+              ctx.strokeStyle = 'rgba(100, 116, 139, 0.14)';
+              ctx.beginPath();
+              ctx.moveTo(px + 26, py + 26);
+              ctx.lineTo(px + TILE - 26, py + TILE - 26);
+              ctx.moveTo(px + TILE - 26, py + 26);
+              ctx.lineTo(px + 26, py + TILE - 26);
+              ctx.stroke();
+              continue;
+            }
+
+            if (code === 'S' || code === 'A' || code === 'Z') {
+              // Permanent stone floor
+              ctx.fillStyle = '#222939';
+              drawRoundedRect(px + 2, py + 2, TILE - 4, TILE - 4, 6);
+              ctx.fill();
+              ctx.strokeStyle = '#364158';
+              ctx.lineWidth = 1.5;
+              ctx.stroke();
+
+              // Subtle stone seam
+              ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+              ctx.beginPath();
+              ctx.moveTo(px + 10, py + TILE * 0.5);
+              ctx.lineTo(px + TILE - 10, py + TILE * 0.5);
+              ctx.stroke();
+
+              // Exit Portals
+              if (code === 'A' || code === 'Z') {
+                const isShortcut = (code === 'A');
+                const exitEnabled = s.loot > 0;
+                const accent = exitEnabled ? '#34d399' : '#64748b';
+                ctx.fillStyle = exitEnabled ? 'rgba(52, 211, 153, 0.16)' : 'rgba(100, 116, 139, 0.10)';
+                drawRoundedRect(px + 8, py + 8, TILE - 16, TILE - 16, 8);
+                ctx.fill();
+                ctx.strokeStyle = accent;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                ctx.fillStyle = accent;
+                ctx.textAlign = 'center';
+                ctx.font = '800 12px Inter, sans-serif';
+                ctx.fillText('EXIT', px + TILE / 2, py + 32);
+                ctx.font = '700 10px Inter, sans-serif';
+                ctx.fillText(isShortcut ? 'SHORTCUT 3T' : 'HALL 7T', px + TILE / 2, py + 48);
+
+                const payoutTxt = isShortcut
+                  ? (s.lamps.blue.active ? '$1,500' : 'CUT OFF')
+                  : `$${(s.loot + (s.lamps.gold.active ? 1500 : 0) + (s.lamps.blue.active ? 2500 : 0)).toLocaleString()}`;
+                ctx.fillStyle = isShortcut
+                  ? (s.lamps.blue.active ? '#7dd3fc' : '#fb7185')
+                  : '#fde047';
+                ctx.font = '800 12px Inter, sans-serif';
+                ctx.fillText(payoutTxt, px + TILE / 2, py + 66);
+              }
+
+              // Alcove label
+              if (x === 4 && y === 5) {
+                ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+                ctx.font = '700 10px Inter, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('ALCOVE', px + TILE / 2, py + TILE - 14);
+              }
+            }
+
+            if (code === 'G' || code === 'B') {
+              const isGold = code === 'G';
+              const mainCol = isGold ? '#f5b942' : '#38bdf8';
+              const fillCol = isGold ? 'rgba(245, 185, 66, 0.24)' : 'rgba(56, 189, 248, 0.24)';
+              ctx.fillStyle = fillCol;
+              drawRoundedRect(px + 4, py + 4, TILE - 8, TILE - 8, 8);
+              ctx.fill();
+              ctx.strokeStyle = mainCol;
+              ctx.lineWidth = 2;
+              ctx.stroke();
+
+              // Luminous glass bridge slats
+              ctx.strokeStyle = isGold ? 'rgba(255, 224, 130, 0.45)' : 'rgba(125, 211, 252, 0.45)';
+              ctx.lineWidth = 1.5;
+              for (let k = 18; k < TILE - 12; k += 16) {
+                ctx.beginPath();
+                ctx.moveTo(px + 12, py + k);
+                ctx.lineTo(px + TILE - 12, py + k);
+                ctx.stroke();
+              }
+            }
+
+            // Lamp Pedestal tiles ('1' or '2')
+            if (code === '1' || code === '2') {
+              const lamp = code === '1' ? s.lamps.gold : s.lamps.blue;
+              ctx.fillStyle = '#181e2c';
+              drawRoundedRect(px + 4, py + 4, TILE - 8, TILE - 8, 8);
+              ctx.fill();
+              ctx.strokeStyle = lamp.active ? lamp.color : '#334155';
+              ctx.lineWidth = 2;
+              ctx.stroke();
+            }
           }
         }
 
-        if (tile === TILE.GOLD_FLOOR || tile === TILE.BLUE_FLOOR) {
-          const isGold = tile === TILE.GOLD_FLOOR;
-          const isPreview = previewSet.has(`${x},${y}`);
-          const pulse = 0.5 + 0.5 * Math.sin(t * 7);
-          const col = isGold ? '#ffbe3b' : '#46c8ff';
-          const bg = isGold ? 'rgba(255, 190, 59, 0.24)' : 'rgba(70, 200, 255, 0.24)';
-
-          // Floating illuminated glass tile
-          const dropOffset = isPreview ? Math.sin(t * 8) * 1.8 : 0;
+        // 4. Falling tile collapse animations
+        for (let i = fallingTiles.length - 1; i >= 0; i--) {
+          const ft = fallingTiles[i];
+          ft.age += dt;
+          const p = ft.age / ft.dur;
+          if (p >= 1) {
+            fallingTiles.splice(i, 1);
+            continue;
+          }
+          const scale = 1 - p * 0.68;
+          const alpha = 1 - p;
+          const cx = (ft.x + 0.5) * TILE;
+          const cy = (ft.y + 0.5) * TILE + p * 26;
           ctx.save();
-          ctx.translate(0, dropOffset);
-
-          ctx.fillStyle = bg;
-          drawRoundedRect(px + 3, py + 3, ts - 6, ts - 6, 6);
+          ctx.translate(cx, cy);
+          ctx.rotate(p * 0.35);
+          ctx.scale(scale, scale);
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = ft.color;
+          drawRoundedRect(-TILE * 0.42, -TILE * 0.42, TILE * 0.84, TILE * 0.84, 8);
           ctx.fill();
+          ctx.restore();
+        }
 
-          // Hard-light lattice lines
-          ctx.strokeStyle = isGold ? 'rgba(255, 224, 140, 0.55)' : 'rgba(165, 232, 255, 0.55)';
-          ctx.lineWidth = 1.25;
-          ctx.beginPath();
-          ctx.moveTo(px + 8, py + ts * 0.5);
-          ctx.lineTo(px + ts - 8, py + ts * 0.5);
-          ctx.moveTo(px + ts * 0.5, py + 8);
-          ctx.lineTo(px + ts * 0.5, py + ts - 8);
-          ctx.stroke();
+        // 5. Filament tethers from each active lamp to its supported tiles
+        for (const key of ['gold', 'blue']) {
+          const lamp = s.lamps[key];
+          if (!lamp.active) continue;
+          ctx.save();
+          ctx.strokeStyle = key === 'gold' ? 'rgba(245, 185, 66, 0.25)' : 'rgba(56, 189, 248, 0.25)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([5, 5]);
+          for (const tile of lamp.tiles) {
+            ctx.beginPath();
+            ctx.moveTo((lamp.x + 0.5) * TILE, (lamp.y + 0.5) * TILE);
+            ctx.lineTo((tile.x + 0.5) * TILE, (tile.y + 0.5) * TILE);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
 
-          ctx.strokeStyle = col;
-          ctx.lineWidth = isPreview ? 2.4 : 1.8;
-          drawRoundedRect(px + 3, py + 3, ts - 6, ts - 6, 6);
-          ctx.stroke();
-
-          // Preview exact disappearing tiles with hazard dashes & fracture cross
-          if (isPreview) {
-            ctx.fillStyle = `rgba(255, 91, 107, ${0.14 + 0.16 * pulse})`;
-            drawRoundedRect(px + 3, py + 3, ts - 6, ts - 6, 6);
+        // 6. Vanishing-tile preview (when adjacent, hovered, or Tab toggle)
+        const previewIds = getActivePreviewLamps();
+        const pulse = 0.55 + 0.45 * Math.sin(t * 7);
+        for (const id of previewIds) {
+          const lamp = s.lamps[id];
+          const tiles = game.getPreviewTilesForLamp(id);
+          for (const tile of tiles) {
+            const px = tile.x * TILE;
+            const py = tile.y * TILE;
+            ctx.save();
+            ctx.fillStyle = `rgba(244, 63, 94, ${0.14 + 0.14 * pulse})`;
+            drawRoundedRect(px + 5, py + 5, TILE - 10, TILE - 10, 7);
             ctx.fill();
 
-            ctx.strokeStyle = `rgba(255, 110, 90, ${0.65 + 0.35 * pulse})`;
-            ctx.lineWidth = 2;
-            ctx.setLineDash([5, 4]);
-            ctx.lineDashOffset = -t * 24;
-            drawRoundedRect(px + 1, py + 1, ts - 2, ts - 2, 7);
+            ctx.strokeStyle = `rgba(251, 113, 133, ${0.7 + 0.3 * pulse})`;
+            ctx.lineWidth = 2.5;
+            ctx.setLineDash([7, 5]);
+            ctx.lineDashOffset = -t * 28;
             ctx.stroke();
             ctx.setLineDash([]);
 
-            // Subtle downward arrow indicating drop
-            ctx.fillStyle = `rgba(255, 235, 225, ${0.7 + 0.3 * pulse})`;
-            ctx.font = `800 ${Math.max(9, Math.floor(ts * 0.16))}px sans-serif`;
+            ctx.fillStyle = '#fecdd3';
+            ctx.font = '800 10px Inter, sans-serif';
             ctx.textAlign = 'center';
-            ctx.fillText('DROP', px + ts * 0.5, py + ts * 0.26);
+            ctx.fillText('VANISHES', px + TILE / 2, py + TILE / 2 + 4);
+            ctx.restore();
           }
 
-          ctx.restore();
-        }
-
-        if (tile === TILE.EXIT) {
-          const armed = game.loot > 0;
-          const glow = armed ? '#46e69e' : '#7b879e';
-          ctx.fillStyle = '#202938';
-          ctx.fillRect(px + 1, py + 1, ts - 2, ts - 2);
-
+          // Highlight lamp pedestal too
           ctx.save();
-          ctx.fillStyle = armed ? 'rgba(70, 230, 158, 0.22)' : 'rgba(130, 145, 175, 0.12)';
-          drawRoundedRect(px + 5, py + 5, ts - 10, ts - 10, 7);
-          ctx.fill();
-
-          ctx.strokeStyle = glow;
-          ctx.lineWidth = armed ? 2.4 : 1.5;
-          drawRoundedRect(px + 5, py + 5, ts - 10, ts - 10, 7);
+          ctx.strokeStyle = '#fb7185';
+          ctx.lineWidth = 2.5;
+          drawRoundedRect(lamp.x * TILE + 6, lamp.y * TILE + 6, TILE - 12, TILE - 12, 8);
           ctx.stroke();
-
-          // Archway emblem
-          ctx.fillStyle = glow;
-          ctx.font = `800 ${Math.max(10, Math.floor(ts * 0.19))}px sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.fillText('EXIT', px + ts * 0.5, py + ts * 0.53);
-
-          ctx.font = `700 ${Math.max(8, Math.floor(ts * 0.14))}px sans-serif`;
-          ctx.fillStyle = armed ? '#b8ffe0' : '#9aa6bf';
-          ctx.fillText(armed ? 'OPEN' : 'LOCKED', px + ts * 0.5, py + ts * 0.76);
           ctx.restore();
         }
-      }
-    }
-  }
 
-  function drawLampTethersAndLamps(previewLampId, ts, t) {
-    for (const id of ['gold', 'blue']) {
-      const lamp = LAMPS[id];
-      const lit = game.lamps[id];
-      const lc = tileCenter(lamp.pos.x, lamp.pos.y);
-      const isPreview = previewLampId === id && lit;
+        // 7. Guard patrol paths & vision cones
+        for (const g of s.guards) {
+          if (g.fell) continue;
 
-      // Ambient radial pool & luminous floor conduits when lit
-      if (lit) {
-        ctx.save();
-        const rad = ctx.createRadialGradient(lc.x, lc.y, ts * 0.2, lc.x, lc.y, ts * 3.8);
-        rad.addColorStop(0, id === 'gold' ? 'rgba(255, 190, 59, 0.22)' : 'rgba(70, 200, 255, 0.20)');
-        rad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = rad;
-        ctx.beginPath();
-        ctx.arc(lc.x, lc.y, ts * 3.8, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Tether rays linking socketed lamp to every tile it supports
-        ctx.strokeStyle = isPreview
-          ? `rgba(255, 110, 90, ${0.55 + 0.3 * Math.sin(t * 8)})`
-          : (id === 'gold' ? 'rgba(255, 190, 59, 0.26)' : 'rgba(70, 200, 255, 0.26)');
-        ctx.lineWidth = isPreview ? 2.2 : 1.25;
-        ctx.setLineDash([4, 4]);
-        ctx.lineDashOffset = -t * 16;
-        for (const tilePos of lamp.tiles) {
-          const tc = tileCenter(tilePos.x, tilePos.y);
+          // Draw patrol path dots / loop
+          ctx.save();
+          ctx.strokeStyle = g.halted ? 'rgba(244, 63, 94, 0.25)' : 'rgba(248, 113, 113, 0.35)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 6]);
           ctx.beginPath();
-          ctx.moveTo(lc.x, lc.y);
-          ctx.lineTo(tc.x, tc.y);
+          for (let i = 0; i < g.patrol.length; i++) {
+            const pt = g.patrol[i];
+            if (i === 0) ctx.moveTo((pt.x + 0.5) * TILE, (pt.y + 0.5) * TILE);
+            else ctx.lineTo((pt.x + 0.5) * TILE, (pt.y + 0.5) * TILE);
+          }
+          if (g.id === 'hall') ctx.closePath();
           ctx.stroke();
+          ctx.restore();
+
+          // Flashlight danger tile (1 tile ahead)
+          const vision = game.getGuardVisionTile(g, s);
+          if (vision) {
+            const vx = vision.x * TILE;
+            const vy = vision.y * TILE;
+            ctx.save();
+            ctx.fillStyle = 'rgba(244, 63, 94, 0.24)';
+            drawRoundedRect(vx + 7, vy + 7, TILE - 14, TILE - 14, 7);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(244, 63, 94, 0.72)';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+
+            // Subtle flashlight beam triangle from guard to vision tile
+            const vg = visualGuards[g.id];
+            const gxPx = (vg.x + 0.5) * TILE;
+            const gyPx = (vg.y + 0.5) * TILE;
+            const txPx = (vision.x + 0.5) * TILE;
+            const tyPx = (vision.y + 0.5) * TILE;
+            const perpX = -g.dy * 24;
+            const perpY = g.dx * 24;
+            ctx.fillStyle = 'rgba(251, 113, 133, 0.18)';
+            ctx.beginPath();
+            ctx.moveTo(gxPx, gyPx);
+            ctx.lineTo(txPx + perpX, tyPx + perpY);
+            ctx.lineTo(txPx - perpX, tyPx - perpY);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
+
+          // Intent arrow (or blocked X at dark gap)
+          const vg = visualGuards[g.id];
+          const gxPx = (vg.x + 0.5) * TILE;
+          const gyPx = (vg.y + 0.5) * TILE;
+          const arrowTipX = gxPx + g.dx * 36;
+          const arrowTipY = gyPx + g.dy * 36;
+          ctx.save();
+          if (g.halted) {
+            ctx.strokeStyle = '#fb7185';
+            ctx.lineWidth = 3;
+            const bx = (g.x + 0.5 + g.dx * 0.55) * TILE;
+            const by = (g.y + 0.5 + g.dy * 0.55) * TILE;
+            ctx.beginPath();
+            ctx.moveTo(bx - 7, by - 7);
+            ctx.lineTo(bx + 7, by + 7);
+            ctx.moveTo(bx + 7, by - 7);
+            ctx.lineTo(bx - 7, by + 7);
+            ctx.stroke();
+          } else {
+            ctx.strokeStyle = '#fb7185';
+            ctx.fillStyle = '#fb7185';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.moveTo(gxPx + g.dx * 18, gyPx + g.dy * 18);
+            ctx.lineTo(arrowTipX, arrowTipY);
+            ctx.stroke();
+            const ang = Math.atan2(g.dy, g.dx);
+            ctx.beginPath();
+            ctx.moveTo(arrowTipX, arrowTipY);
+            ctx.lineTo(arrowTipX - Math.cos(ang - 0.55) * 9, arrowTipY - Math.sin(ang - 0.55) * 9);
+            ctx.lineTo(arrowTipX - Math.cos(ang + 0.55) * 9, arrowTipY - Math.sin(ang + 0.55) * 9);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
         }
-        ctx.setLineDash([]);
-        ctx.restore();
-      }
 
-      // Draw plinth & lamp dome
-      ctx.save();
-      const px = layout.offsetX + lamp.pos.x * ts;
-      const py = layout.offsetY + lamp.pos.y * ts;
+        // 8. Draw Socketed Lamps
+        for (const key of ['gold', 'blue']) {
+          const lamp = s.lamps[key];
+          const lx = (lamp.x + 0.5) * TILE;
+          const ly = (lamp.y + 0.5) * TILE;
+          ctx.save();
+          if (lamp.active) {
+            const bob = Math.sin(t * 3 + (key === 'gold' ? 0 : 2)) * 2;
+            ctx.fillStyle = lamp.color;
+            ctx.shadowColor = lamp.color;
+            ctx.shadowBlur = 18;
+            ctx.beginPath();
+            ctx.arc(lx, ly - 5 + bob, 14, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
 
-      // Brass plinth base
-      ctx.fillStyle = '#332c22';
-      drawRoundedRect(px + ts * 0.2, py + ts * 0.2, ts * 0.6, ts * 0.6, 7);
-      ctx.fill();
-      ctx.strokeStyle = lit ? lamp.color : 'rgba(130, 140, 160, 0.35)';
-      ctx.lineWidth = 1.6;
-      drawRoundedRect(px + ts * 0.2, py + ts * 0.2, ts * 0.6, ts * 0.6, 7);
-      ctx.stroke();
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(lx - 3, ly - 9 + bob, 4, 0, Math.PI * 2);
+            ctx.fill();
 
-      if (lit) {
-        const pulse = 1 + 0.08 * Math.sin(t * 5 + (id === 'gold' ? 0 : 2));
-        ctx.fillStyle = lamp.color;
-        ctx.shadowColor = lamp.color;
-        ctx.shadowBlur = 14;
-        ctx.beginPath();
-        ctx.arc(lc.x, lc.y, ts * 0.19 * pulse, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.shadowBlur = 0;
+            // Socket base
+            ctx.fillStyle = '#475569';
+            ctx.fillRect(lx - 11, ly + 10, 22, 6);
 
-        ctx.fillStyle = '#fff9e6';
-        ctx.beginPath();
-        ctx.arc(lc.x - ts * 0.04, lc.y - ts * 0.04, ts * 0.07, 0, Math.PI * 2);
-        ctx.fill();
+            // Diegetic value + E prompt when adjacent
+            const isAdj = Math.abs(lamp.x - s.player.x) + Math.abs(lamp.y - s.player.y) === 1;
+            ctx.fillStyle = '#f8fafc';
+            ctx.font = '800 11px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(`$${lamp.value.toLocaleString()}`, lx, ly + 31);
+            if (isAdj && s.status === 'playing') {
+              ctx.fillStyle = '#fde047';
+              ctx.font = '800 10px Inter, sans-serif';
+              ctx.fillText('[E] BAG', lx, ly - 26);
+            }
+          } else {
+            // Empty darkened socket
+            ctx.strokeStyle = '#475569';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(lx, ly - 2, 10, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.fillStyle = '#64748b';
+            ctx.font = '700 10px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('BAGGED', lx, ly + 25);
+          }
+          ctx.restore();
+        }
 
-        // Value label above/on plinth
-        ctx.fillStyle = '#fff';
-        ctx.font = `800 ${Math.max(9, Math.floor(ts * 0.16))}px sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.fillText(`$${lamp.value.toLocaleString()}`, lc.x, py + ts * 0.14);
-
-        // [E] badge if player is orthogonally adjacent
-        if (game.status === 'playing' && getAdjacentLamp(game.player.x, game.player.y, game) === id) {
-          const bounce = Math.sin(t * 7) * 2;
-          const badgeY = py - 8 + bounce;
-          ctx.fillStyle = 'rgba(8, 12, 22, 0.92)';
-          drawRoundedRect(lc.x - ts * 0.44, badgeY - 11, ts * 0.88, 18, 5);
+        // 9. Draw Guards
+        for (const g of s.guards) {
+          if (g.fell) continue;
+          const vg = visualGuards[g.id];
+          const gx = (vg.x + 0.5) * TILE;
+          const gy = (vg.y + 0.5) * TILE;
+          ctx.save();
+          // Shadow
+          ctx.fillStyle = 'rgba(0,0,0,0.45)';
+          ctx.beginPath();
+          ctx.ellipse(gx, gy + 18, 17, 7, 0, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = lamp.color;
-          ctx.lineWidth = 1.4;
-          drawRoundedRect(lc.x - ts * 0.44, badgeY - 11, ts * 0.88, 18, 5);
+
+          // Guard body
+          ctx.fillStyle = '#be123c';
+          ctx.beginPath();
+          ctx.arc(gx, gy, 17, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#fda4af';
+          ctx.lineWidth = 2;
           ctx.stroke();
-          ctx.fillStyle = lamp.color;
-          ctx.font = `800 ${Math.max(9, Math.floor(ts * 0.17))}px sans-serif`;
-          ctx.fillText(`[E] BAG`, lc.x, badgeY + 2);
+
+          // Cap visor pointing in facing direction
+          const ang = Math.atan2(g.dy, g.dx);
+          ctx.fillStyle = '#1e293b';
+          ctx.beginPath();
+          ctx.arc(gx + Math.cos(ang) * 7, gy + Math.sin(ang) * 7, 7, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Halted badge
+          if (g.halted) {
+            ctx.fillStyle = '#fb7185';
+            ctx.beginPath();
+            ctx.arc(gx + 16, gy - 18, 10, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#0f172a';
+            ctx.font = '900 12px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('!', gx + 16, gy - 14);
+          }
+          ctx.restore();
         }
-      } else {
-        // Empty socket
-        ctx.fillStyle = '#121620';
-        ctx.beginPath();
-        ctx.arc(lc.x, lc.y, ts * 0.15, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#6c778f';
-        ctx.font = `700 ${Math.max(8, Math.floor(ts * 0.14))}px sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.fillText('EMPTY', lc.x, py + ts * 0.14);
-      }
 
-      ctx.restore();
-    }
-  }
+        // 10. Draw Thief (Player)
+        {
+          const px = (visualPlayer.x + 0.5) * TILE;
+          const py = (visualPlayer.y + 0.5) * TILE;
+          ctx.save();
+          // Shadow
+          ctx.fillStyle = 'rgba(0,0,0,0.45)';
+          ctx.beginPath();
+          ctx.ellipse(px, py + 18, 16, 6, 0, 0, Math.PI * 2);
+          ctx.fill();
 
-  function drawRouteHints(ts) {
-    // Draw clean architectural route cues in non-walkable margin spaces
-    ctx.save();
-    const blueCenter = tileCenter(4.5, 4);
-    if (game.lamps.blue) {
-      ctx.fillStyle = 'rgba(130, 224, 255, 0.85)';
-      ctx.font = `800 ${Math.max(9, Math.floor(ts * 0.16))}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.fillText('SHORTCUT · 3 TURNS →', blueCenter.x, blueCenter.y - ts * 0.16);
-    } else {
-      ctx.fillStyle = 'rgba(255, 110, 110, 0.65)';
-      ctx.font = `700 ${Math.max(9, Math.floor(ts * 0.15))}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.fillText('SHORTCUT COLLAPSED', blueCenter.x, blueCenter.y - ts * 0.16);
-    }
+          // Cloak
+          ctx.fillStyle = '#0f172a';
+          ctx.beginPath();
+          ctx.arc(px, py, 17, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#e2e8f0';
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
 
-    const stoneLabel = tileCenter(7.2, 6);
-    ctx.fillStyle = !game.lamps.blue ? 'rgba(255, 210, 110, 0.9)' : 'rgba(165, 180, 210, 0.55)';
-    ctx.font = `700 ${Math.max(9, Math.floor(ts * 0.16))}px sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.fillText('STONE HALL · 7 TURNS (TIMED PATROL)', stoneLabel.x, stoneLabel.y - ts * 0.06);
-    ctx.restore();
-  }
+          // Thief goggles / mask
+          ctx.fillStyle = '#f8fafc';
+          drawRoundedRect(px - 9, py - 6, 18, 8, 4);
+          ctx.fill();
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(px - 6, py - 4, 4, 4);
+          ctx.fillRect(px + 2, py - 4, 4, 4);
 
-  function drawGuardPatrolAndVision(grid, previewLampId, ts, t) {
-    const gp = getGuardPose(game.guard);
-    const nextG = stepGuardState(game.guard, grid);
-    const nextGp = getGuardPose(nextG);
+          // Carried lamp orbs
+          let orbOffset = -12;
+          if (!s.lamps.gold.active) {
+            ctx.fillStyle = '#f5b942';
+            ctx.beginPath();
+            ctx.arc(px + orbOffset, py + 12, 5, 0, Math.PI * 2);
+            ctx.fill();
+            orbOffset += 12;
+          }
+          if (!s.lamps.blue.active) {
+            ctx.fillStyle = '#38bdf8';
+            ctx.beginPath();
+            ctx.arc(px + orbOffset, py + 12, 5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
 
-    // 1. Draw the Stone Hall patrol circuit faintly on floor
-    ctx.save();
-    ctx.strokeStyle = 'rgba(255, 140, 110, 0.18)';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([4, 5]);
-    ctx.beginPath();
-    // Draw loop from node 3..18 -> 0 -> 1
-    const loopPts = [
-      ...PATROL_NODES.slice(3),
-      PATROL_NODES[0],
-      PATROL_NODES[1]
-    ];
-    loopPts.forEach((pt, idx) => {
-      const c = tileCenter(pt.x, pt.y);
-      if (idx === 0) ctx.moveTo(c.x, c.y);
-      else ctx.lineTo(c.x, c.y);
-    });
-    ctx.stroke();
+        // 11. Particles & Popups
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const pt = particles[i];
+          pt.age += dt;
+          if (pt.age >= pt.dur) {
+            particles.splice(i, 1);
+            continue;
+          }
+          pt.x += pt.vx * dt;
+          pt.y += pt.vy * dt;
+          pt.vy += 120 * dt;
+          ctx.save();
+          ctx.globalAlpha = 1 - pt.age / pt.dur;
+          ctx.fillStyle = pt.color;
+          ctx.fillRect(pt.x, pt.y, pt.size, pt.size);
+          ctx.restore();
+        }
 
-    // If Gold bridge is still lit, draw the exact bridge patrol spur (7,2 -> 6,2)
-    if (game.lamps.gold) {
-      const p7 = tileCenter(7, 2);
-      const p6 = tileCenter(6, 2);
-      ctx.strokeStyle = previewLampId === 'gold'
-        ? `rgba(255, 91, 107, ${0.65 + 0.35 * Math.sin(t * 8)})`
-        : 'rgba(255, 190, 90, 0.45)';
-      ctx.beginPath();
-      ctx.moveTo(p7.x, p7.y);
-      ctx.lineTo(p6.x, p6.y);
-      ctx.stroke();
+        for (let i = popups.length - 1; i >= 0; i--) {
+          const pop = popups[i];
+          pop.age += dt;
+          if (pop.age >= pop.dur) {
+            popups.splice(i, 1);
+            continue;
+          }
+          const alpha = 1 - Math.pow(pop.age / pop.dur, 2);
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = pop.color;
+          ctx.font = '800 14px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(pop.text, pop.x, pop.y - pop.age * 28);
+          ctx.restore();
+        }
 
-      if (previewLampId === 'gold') {
-        const cutPos = tileCenter(5.5, 2);
-        const labelY = cutPos.y - ts * 0.72;
-        ctx.setLineDash([]);
-        ctx.fillStyle = 'rgba(10, 14, 24, 0.88)';
-        drawRoundedRect(cutPos.x - ts * 0.75, labelY - 12, ts * 1.5, 18, 5);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(255, 91, 107, 0.75)';
-        ctx.lineWidth = 1.2;
-        drawRoundedRect(cutPos.x - ts * 0.75, labelY - 12, ts * 1.5, 18, 5);
-        ctx.stroke();
-        ctx.fillStyle = '#ff7280';
-        ctx.font = `800 ${Math.max(9, Math.floor(ts * 0.16))}px sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.fillText('✕ CUTS PATROL', cutPos.x, labelY + 1);
-      }
-    }
-    ctx.setLineDash([]);
-    ctx.restore();
+        // 12. End-of-Run Compact Overlay (never blocks R restart)
+        if (s.status !== 'playing') {
+          ctx.save();
+          ctx.fillStyle = 'rgba(6, 9, 16, 0.72)';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // 2. Current Guard Vision Beam (active lethal tiles)
-    const vision = computeGuardVision(gp.x, gp.y, gp.dir, grid);
-    ctx.save();
-    for (let i = 0; i < vision.length; i++) {
-      const vt = vision[i];
-      const px = layout.offsetX + vt.x * ts;
-      const py = layout.offsetY + vt.y * ts;
-      const intensity = 0.32 - i * 0.05;
-      ctx.fillStyle = `rgba(255, 88, 104, ${intensity})`;
-      drawRoundedRect(px + 3, py + 3, ts - 6, ts - 6, 5);
-      ctx.fill();
+          const cw = 430;
+          const ch = 220;
+          const cx = (canvas.width - cw) / 2;
+          const cy = (canvas.height - ch) / 2;
+          ctx.fillStyle = '#0f172a';
+          drawRoundedRect(cx, cy, cw, ch, 14);
+          ctx.fill();
+          ctx.strokeStyle = s.status === 'escaped' ? '#34d399' : '#f43f5e';
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(255, 110, 120, 0.52)';
-      ctx.lineWidth = 1.2;
-      drawRoundedRect(px + 3, py + 3, ts - 6, ts - 6, 5);
-      ctx.stroke();
-    }
+          ctx.textAlign = 'center';
+          ctx.fillStyle = s.status === 'escaped' ? '#34d399' : '#fb7185';
+          ctx.font = '900 26px Inter, sans-serif';
+          ctx.fillText(
+            s.status === 'escaped' ? 'HEIST COMPLETE' : 'CAUGHT BY PATROL',
+            canvas.width / 2,
+            cy + 52
+          );
 
-    // Sweeping soft beam gradient from guard flashlight
-    const gc = tileCenter(anim.gx, anim.gy);
-    const len = (vision.length + 0.55) * ts;
-    ctx.translate(gc.x, gc.y);
-    ctx.rotate(anim.gAngle);
-    const beamGrad = ctx.createLinearGradient(0, 0, len, 0);
-    beamGrad.addColorStop(0, 'rgba(255, 225, 165, 0.35)');
-    beamGrad.addColorStop(1, 'rgba(255, 91, 107, 0.02)');
-    ctx.fillStyle = beamGrad;
-    ctx.beginPath();
-    ctx.moveTo(ts * 0.12, -ts * 0.12);
-    ctx.lineTo(len, -ts * 0.42);
-    ctx.lineTo(len, ts * 0.42);
-    ctx.lineTo(ts * 0.12, ts * 0.12);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
+          ctx.fillStyle = '#e2e8f0';
+          ctx.font = '600 14px Inter, sans-serif';
+          ctx.fillText(s.outcomeReason, canvas.width / 2, cy + 84);
 
-    // 3. Next-turn Guard Move Intent Arrow (predictable patrol cue)
-    if (game.status === 'playing') {
-      ctx.save();
-      const curC = tileCenter(gp.x, gp.y);
-      const nxtC = tileCenter(nextGp.x, nextGp.y);
-      if (gp.x !== nextGp.x || gp.y !== nextGp.y) {
-        ctx.strokeStyle = 'rgba(255, 190, 95, 0.72)';
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.moveTo(curC.x, curC.y);
-        ctx.lineTo(nxtC.x, nxtC.y);
-        ctx.stroke();
+          if (s.status === 'escaped') {
+            ctx.fillStyle = '#fde047';
+            ctx.font = '800 22px Inter, sans-serif';
+            ctx.fillText(`PAYOUT: $${s.loot.toLocaleString()}  ·  ${s.turn} TURNS`, canvas.width / 2, cy + 124);
 
-        const ang = Math.atan2(nxtC.y - curC.y, nxtC.x - curC.x);
-        ctx.fillStyle = 'rgba(255, 190, 95, 0.85)';
-        ctx.beginPath();
-        ctx.moveTo(nxtC.x, nxtC.y);
-        ctx.lineTo(nxtC.x - Math.cos(ang - 0.5) * 8, nxtC.y - Math.sin(ang - 0.5) * 8);
-        ctx.lineTo(nxtC.x - Math.cos(ang + 0.5) * 8, nxtC.y - Math.sin(ang + 0.5) * 8);
-        ctx.closePath();
-        ctx.fill();
-      } else {
-        // Pivoting in place at gap
-        ctx.strokeStyle = 'rgba(255, 190, 95, 0.8)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(curC.x, curC.y, ts * 0.36, -0.4, Math.PI * 0.8);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-  }
+            if (s.escapedVia === 'shortcut') {
+              ctx.fillStyle = '#7dd3fc';
+              ctx.font = '500 13px Inter, sans-serif';
+              ctx.fillText('Tip: Steal BOTH lamps and time the Stone Hall for $4,000!', canvas.width / 2, cy + 154);
+            }
+          } else {
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = '500 13px Inter, sans-serif';
+            ctx.fillText('Use [Space] to wait or duck into the Stone Hall Alcove.', canvas.width / 2, cy + 126);
+          }
 
-  function drawActors(ts, t) {
-    // Draw Guard
-    {
-      const gp = getGuardPose(game.guard);
-      const gc = tileCenter(anim.gx, anim.gy);
-      ctx.save();
-      ctx.translate(gc.x, gc.y);
+          ctx.fillStyle = '#cbd5e1';
+          ctx.font = '700 13px Inter, sans-serif';
+          ctx.fillText('Press [R] to Reset Gallery', canvas.width / 2, cy + 190);
+          ctx.restore();
+        }
 
-      // Shadow
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-      ctx.beginPath();
-      ctx.ellipse(0, ts * 0.16, ts * 0.26, ts * 0.14, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Shoulders / coat
-      ctx.rotate(anim.gAngle);
-      ctx.fillStyle = '#3c4a6b';
-      drawRoundedRect(-ts * 0.2, -ts * 0.25, ts * 0.4, ts * 0.5, 8);
-      ctx.fill();
-      ctx.strokeStyle = '#ff6d7a';
-      ctx.lineWidth = 1.6;
-      drawRoundedRect(-ts * 0.2, -ts * 0.25, ts * 0.4, ts * 0.5, 8);
-      ctx.stroke();
-
-      // Guard peaked cap & brass badge
-      ctx.fillStyle = '#1b2438';
-      ctx.beginPath();
-      ctx.arc(0, 0, ts * 0.19, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ffbe3b';
-      ctx.beginPath();
-      ctx.arc(ts * 0.12, 0, ts * 0.045, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Flashlight nozzle
-      ctx.fillStyle = '#ffe5a3';
-      ctx.fillRect(ts * 0.18, -ts * 0.05, ts * 0.11, ts * 0.1);
-      ctx.restore();
-
-      // Question mark when stopped at collapsed gap
-      if (game.guard.gapStopped || (gp.x === 7 && gp.y === 2 && !game.lamps.gold)) {
-        ctx.save();
-        ctx.fillStyle = '#ffbe3b';
-        ctx.font = `800 ${Math.max(12, Math.floor(ts * 0.26))}px sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.fillText('?', gc.x, gc.y - ts * 0.34);
         ctx.restore();
-      }
-    }
-
-    // Draw Thief
-    {
-      const tc = tileCenter(anim.px + anim.bumpX, anim.py + anim.bumpY);
-      const bob = Math.sin(t * 4) * 1.2;
-      ctx.save();
-      ctx.translate(tc.x, tc.y + bob);
-
-      // Shadow
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-      ctx.beginPath();
-      ctx.ellipse(0, ts * 0.2 - bob, ts * 0.24, ts * 0.12, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Thief cloak
-      ctx.fillStyle = '#141a29';
-      ctx.beginPath();
-      ctx.arc(0, 0, ts * 0.25, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#d7e2f8';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      // Satchel loot glow indicators
-      if (!game.lamps.gold) {
-        ctx.fillStyle = '#ffbe3b';
-        ctx.beginPath();
-        ctx.arc(-ts * 0.16, ts * 0.12, ts * 0.065, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      if (!game.lamps.blue) {
-        ctx.fillStyle = '#46c8ff';
-        ctx.beginPath();
-        ctx.arc(ts * 0.16, ts * 0.12, ts * 0.065, 0, Math.PI * 2);
-        ctx.fill();
+        requestAnimationFrame(render);
       }
 
-      // Hood & bright visor eyes
-      ctx.fillStyle = '#0a0d16';
-      ctx.beginPath();
-      ctx.arc(0, -ts * 0.03, ts * 0.16, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#7ff5ff';
-      ctx.fillRect(-ts * 0.08, -ts * 0.05, ts * 0.05, ts * 0.04);
-      ctx.fillRect(ts * 0.03, -ts * 0.05, ts * 0.05, ts * 0.04);
-      ctx.restore();
-    }
-  }
-
-  function drawFX(ts) {
-    // Falling vanished floor shards
-    for (const sh of anim.shards) {
-      if (sh.age < sh.delay) continue;
-      const p = Math.min(1, (sh.age - sh.delay) / sh.dur);
-      const ease = p * p;
-      const cx = layout.offsetX + (sh.x + 0.5) * ts;
-      const cy = layout.offsetY + (sh.y + 0.5) * ts + ease * ts * 1.1;
-      const scale = 1 - ease * 0.65;
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(sh.rot * ease);
-      ctx.scale(scale, scale);
-      ctx.globalAlpha = 1 - ease;
-      ctx.fillStyle = sh.color;
-      drawRoundedRect(-ts * 0.42, -ts * 0.42, ts * 0.84, ts * 0.84, 6);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Sparks / dust motes
-    for (const pt of anim.particles) {
-      const p = Math.min(1, pt.age / pt.dur);
-      ctx.save();
-      ctx.globalAlpha = 1 - p;
-      ctx.fillStyle = pt.color;
-      ctx.beginPath();
-      ctx.arc(
-        layout.offsetX + pt.x * ts,
-        layout.offsetY + pt.y * ts,
-        pt.size * (1 - p * 0.5),
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Floating popups
-    for (const pop of anim.popups) {
-      const p = Math.min(1, pop.age / pop.dur);
-      const px = layout.offsetX + pop.x * ts;
-      const py = layout.offsetY + (pop.y - p * 0.55) * ts;
-      ctx.save();
-      ctx.globalAlpha = p < 0.7 ? 1 : (1 - p) / 0.3;
-      ctx.font = `800 ${Math.max(11, Math.floor(ts * 0.2))}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(4, 6, 12, 0.85)';
-      ctx.fillText(pop.text, px + 1, py + 1);
-      ctx.fillStyle = pop.color;
-      ctx.fillText(pop.text, px, py);
-      ctx.restore();
-    }
-  }
-
-  let lastTs = performance.now();
-  function frame(now) {
-    const dt = Math.min(0.05, (now - lastTs) / 1000);
-    lastTs = now;
-    anim.time += dt;
-
-    // Smooth non-blocking tweening
-    const k = 1 - Math.exp(-22 * dt);
-    anim.px += (game.player.x - anim.px) * k;
-    anim.py += (game.player.y - anim.py) * k;
-
-    const gp = getGuardPose(game.guard);
-    anim.gx += (gp.x - anim.gx) * k;
-    anim.gy += (gp.y - anim.gy) * k;
-
-    const targetAngle = DIR_VEC[gp.dir].angle;
-    let diff = targetAngle - anim.gAngle;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
-    anim.gAngle += diff * (1 - Math.exp(-18 * dt));
-
-    anim.bumpX *= Math.exp(-18 * dt);
-    anim.bumpY *= Math.exp(-18 * dt);
-    anim.shake *= Math.exp(-12 * dt);
-
-    for (const sh of anim.shards) sh.age += dt;
-    anim.shards = anim.shards.filter(sh => sh.age < sh.delay + sh.dur);
-
-    for (const pt of anim.particles) {
-      pt.age += dt;
-      pt.x += pt.vx * dt;
-      pt.y += pt.vy * dt;
-      pt.vy += 1.6 * dt;
-    }
-    anim.particles = anim.particles.filter(pt => pt.age < pt.dur);
-
-    for (const pop of anim.popups) pop.age += dt;
-    anim.popups = anim.popups.filter(pop => pop.age < pop.dur);
-
-    const grid = buildGrid(game.lamps.gold, game.lamps.blue);
-    const adjLamp = game.status === 'playing' ? getAdjacentLamp(game.player.x, game.player.y, game) : null;
-    const previewLampId = hoveredLamp && game.lamps[hoveredLamp] ? hoveredLamp : adjLamp;
-
-    ctx.save();
-    if (anim.shake > 0.25) {
-      ctx.translate((Math.random() - 0.5) * anim.shake, (Math.random() - 0.5) * anim.shake);
-    }
-
-    drawBackdrop(layout.tileSize);
-    drawTiles(grid, previewLampId, layout.tileSize, anim.time);
-    if (hoveredTile && game.status === 'playing') {
-      const dx = Math.abs(hoveredTile.x - game.player.x);
-      const dy = Math.abs(hoveredTile.y - game.player.y);
-      if (dx + dy === 1 && isWalkable(grid[hoveredTile.y][hoveredTile.x])) {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(230, 235, 245, 0.42)';
-        ctx.lineWidth = 1.6;
-        drawRoundedRect(
-          layout.offsetX + hoveredTile.x * layout.tileSize + 4,
-          layout.offsetY + hoveredTile.y * layout.tileSize + 4,
-          layout.tileSize - 8,
-          layout.tileSize - 8,
-          6
-        );
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
-    drawLampTethersAndLamps(previewLampId, layout.tileSize, anim.time);
-    drawRouteHints(layout.tileSize);
-    drawGuardPatrolAndVision(grid, previewLampId, layout.tileSize, anim.time);
-    drawActors(layout.tileSize, anim.time);
-    drawFX(layout.tileSize);
-
-    ctx.restore();
-    requestAnimationFrame(frame);
-  }
-
-  // =========================================================================
-  // 8. INPUT HANDLERS (Keyboard + Mouse Hover/Click + HUD Buttons)
-  // =========================================================================
-  window.addEventListener('keydown', (e) => {
-    const key = e.key;
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Spacebar'].includes(key)) {
-      e.preventDefault();
-    }
-
-    const lower = key.toLowerCase();
-    if (lower === 'r') {
-      restartGame();
-      return;
-    }
-    if (lower === 'm') {
-      toggleMute();
-      return;
-    }
-
-    if (game.status !== 'playing') return;
-
-    if (key === 'ArrowUp' || lower === 'w') {
-      tryMove(0, -1);
-    } else if (key === 'ArrowDown' || lower === 's') {
-      tryMove(0, 1);
-    } else if (key === 'ArrowLeft' || lower === 'a') {
-      tryMove(-1, 0);
-    } else if (key === 'ArrowRight' || lower === 'd') {
-      tryMove(1, 0);
-    } else if (lower === 'e') {
-      tryBagLamp();
-    } else if (key === ' ') {
-      tryWait();
-    }
-  });
-
-  canvas.addEventListener('mousemove', (e) => {
-    const t = screenToTile(e.clientX, e.clientY);
-    hoveredTile = t;
-    hoveredLamp = null;
-    if (t) {
-      if (t.x === LAMPS.gold.pos.x && t.y === LAMPS.gold.pos.y) hoveredLamp = 'gold';
-      else if (t.x === LAMPS.blue.pos.x && t.y === LAMPS.blue.pos.y) hoveredLamp = 'blue';
-    }
-  });
-
-  canvas.addEventListener('mouseleave', () => {
-    hoveredTile = null;
-    hoveredLamp = null;
-  });
-
-  canvas.addEventListener('click', (e) => {
-    if (game.status !== 'playing') return;
-    const t = screenToTile(e.clientX, e.clientY);
-    if (!t) return;
-    const dx = t.x - game.player.x;
-    const dy = t.y - game.player.y;
-    if (dx === 0 && dy === 0) {
-      tryWait();
-      return;
-    }
-    if (Math.abs(dx) + Math.abs(dy) === 1) {
-      // Check if clicked tile is an adjacent lit lamp
-      if (
-        (game.lamps.gold && t.x === LAMPS.gold.pos.x && t.y === LAMPS.gold.pos.y) ||
-        (game.lamps.blue && t.x === LAMPS.blue.pos.x && t.y === LAMPS.blue.pos.y)
-      ) {
-        tryBagLamp();
-      } else {
-        tryMove(dx, dy);
-      }
-    }
-  });
-
-  function toggleMute() {
-    sfx.muted = !sfx.muted;
-    el.btnMute.innerHTML = `<kbd>M</kbd> Sound: ${sfx.muted ? 'Off' : 'On'}`;
-  }
-
-  document.getElementById('btnBag').addEventListener('click', () => tryBagLamp());
-  document.getElementById('btnWait').addEventListener('click', () => tryWait());
-  document.getElementById('btnRestart').addEventListener('click', () => restartGame());
-  document.getElementById('endRestartBtn').addEventListener('click', () => restartGame());
-  document.getElementById('btnMute').addEventListener('click', () => toggleMute());
-
-  window.addEventListener('resize', resizeCanvas);
-
-  // Expose read-only inspection helper for verification
-  window.__lightTheft = {
-    getState: () => JSON.parse(JSON.stringify({
-      ...game,
-      guardPose: getGuardPose(game.guard)
-    }))
-  };
-
-  // Boot directly onto the playable gallery floor
-  resizeCanvas();
-  syncVisualInstant();
-  updateUI();
-  requestAnimationFrame(frame);
-})();
-</script>
+      syncVisualPositionsInstant();
+      updateHUD();
+      requestAnimationFrame(render);
+    })(typeof globalThis !== 'undefined' ? globalThis : window);
+  </script>
 </body>
 </html>

@@ -918,10 +918,15 @@
       return;
     }
 
+    // Check Crawlway hatch & chute entry before movement so W on a crawlway ladder doesn't trigger a jump
+    if (checkHatchAndChuteTriggers()) {
+      return;
+    }
+
     // Normal platforming / swimming / crawlway movement
     updatePlayerMovement(dt);
 
-    // Check interactive world zones (Destination Crown Heart, East Conveyor, West Lift, Crawlway Hatches)
+    // Check interactive world zones (Destination Crown Heart, East Conveyor)
     checkWorldTriggers(dt);
   }
 
@@ -970,7 +975,7 @@
 
     // 2. West Pontoon (powered by Bladder)
     const bladderOn = state.sockets.bladder.hasOrgan;
-    state.pontoon.airPower += ((bladderOn ? 1 : 0) - state.pontoon.airPower) * Math.min(1, dt * 7);
+    state.pontoon.power += ((bladderOn ? 1 : 0) - state.pontoon.power) * Math.min(1, dt * 7);
     const pTarget = bladderOn ? state.pontoon.yUp + Math.sin(state.time * 2.6) * 1.4 : state.pontoon.yDown;
     state.pontoon.y += (pTarget - state.pontoon.y) * Math.min(1, dt * (bladderOn ? 6.5 : 4.5));
     if (bladderOn && Math.random() < dt * 10) {
@@ -1049,7 +1054,7 @@
 
     // 6. Ambient East Current particles
     if (Math.random() < dt * 36) {
-      spawnParticles(1018, Y_HUB_BULKHEAD + 14 + Math.random() * (Y_SUMP - Y_HUB_BULKHEAD - 26), 1, {
+      spawnParticles(1018, Y_HUB_BULKHEAD + 14 + Math.random() * (Y_EAST_TUNNEL_FLOOR - Y_HUB_BULKHEAD - 26), 1, {
         ang: Math.PI,
         spread: 0.08,
         color: '#8cf4ff',
@@ -1381,6 +1386,52 @@
     }
   }
 
+  function checkHatchAndChuteTriggers() {
+    const p = state.player;
+    const cx = p.x + p.w / 2;
+    const bot = p.y + p.h;
+
+    // Destination Dorsal Crawlway Drop-Hatch (press S/Down on x = 480..530, y = 225)
+    if (cx >= DEST_CHUTE_HATCH.x && cx <= DEST_CHUTE_HATCH.x + DEST_CHUTE_HATCH.w &&
+        Math.abs(bot - Y_DEST) < 10 && pressedDown()) {
+      audio.playCrawlway();
+      p.glide = {
+        type: 'chute',
+        t: 0,
+        dur: 0.72,
+        endInCrawlway: true,
+        pts: [
+          { x: 505, y: Y_DEST },
+          { x: 505, y: 420 },
+          { x: 505, y: Y_CRAWL_BOT },
+        ],
+      };
+      showToast('Descending Dry Maintenance Crawlway — leads to both sockets!', COL.brassLight, 2.8);
+      return true;
+    }
+
+    // Hub <-> Crawlway Ladder Hatches (West x=246, Center x=463, East x=683)
+    for (const h of HATCHES) {
+      const hx = h.x + h.w / 2;
+      if (Math.abs(cx - hx) < 24) {
+        if (Math.abs(bot - Y_HUB) < 12 && pressedDown()) {
+          audio.playCrawlway();
+          p.vx = 0; p.vy = 0; p.jumpBuf = 0; p.coyote = 0;
+          p.onLadder = { id: h.id, cx: hx, dir: 1 };
+          return true;
+        }
+        if (p.inCrawlway && Math.abs(bot - Y_CRAWL_BOT) < 22 && pressedUp()) {
+          audio.playCrawlway();
+          p.vx = 0; p.vy = 0; p.jumpBuf = 0; p.coyote = 0;
+          p.y = Y_CRAWL_BOT - PLAYER_H_CROUCH;
+          p.onLadder = { id: h.id, cx: hx, dir: -1 };
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   function checkWorldTriggers(dt) {
     const p = state.player;
     const cx = p.x + p.w / 2;
@@ -1441,45 +1492,6 @@
       };
       showToast('Riding East Return Conveyor back to East Dock!', COL.gill, 2.4);
       return;
-    }
-
-    // 3. Destination Dorsal Crawlway Drop-Hatch (press S/Down on x = 480..530, y = 225)
-    if (cx >= DEST_CHUTE_HATCH.x && cx <= DEST_CHUTE_HATCH.x + DEST_CHUTE_HATCH.w &&
-        Math.abs(bot - Y_DEST) < 10 && pressedDown()) {
-      audio.playCrawlway();
-      p.glide = {
-        type: 'chute',
-        t: 0,
-        dur: 0.72,
-        endInCrawlway: true,
-        pts: [
-          { x: 505, y: Y_DEST },
-          { x: 505, y: 420 },
-          { x: 505, y: Y_CRAWL_BOT },
-        ],
-      };
-      showToast('Descending Dry Maintenance Crawlway — leads to both sockets!', COL.brassLight, 2.8);
-      return;
-    }
-
-    // 4. Hub <-> Crawlway Ladder Hatches (West x=246, Center x=463, East x=683)
-    for (const h of HATCHES) {
-      const hx = h.x + h.w / 2;
-      if (Math.abs(cx - hx) < 24) {
-        if (Math.abs(bot - Y_HUB) < 12 && pressedDown()) {
-          audio.playCrawlway();
-          p.vx = 0; p.vy = 0; p.jumpBuf = 0; p.coyote = 0;
-          p.onLadder = { id: h.id, cx: hx, dir: 1 };
-          return;
-        }
-        if (p.inCrawlway && Math.abs(bot - Y_CRAWL_BOT) < 22 && pressedUp()) {
-          audio.playCrawlway();
-          p.vx = 0; p.vy = 0; p.jumpBuf = 0; p.coyote = 0;
-          p.y = Y_CRAWL_BOT - PLAYER_H_CROUCH;
-          p.onLadder = { id: h.id, cx: hx, dir: -1 };
-          return;
-        }
-      }
     }
   }
 
